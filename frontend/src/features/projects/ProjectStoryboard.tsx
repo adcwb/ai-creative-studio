@@ -114,34 +114,8 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
   const current = shots[shotIndex]
   const currentDirectors = current ? directorValues(current) : []
 
-  const body = (
+  const generationControls = (
     <>
-      {!project.storyboard && !editor.editingStoryboard && (
-        <div style={{ marginBottom: '12px' }}>
-          <StudioButton
-            variant="primary"
-            disabled={editor.locked}
-            onClick={() => {
-              editor.setShots([
-                {
-                  id: crypto.randomUUID(),
-                  scene_index: 0,
-                  description: translate('新镜头画面'),
-                  shot_size: 'medium',
-                  camera_movement: 'static',
-                  duration_seconds: 3,
-                  dialogue: '',
-                },
-              ])
-              setEditingIndex(0)
-              editor.setEditingStoryboard(true)
-            }}
-          >
-            {translate('手工建立镜头')}
-          </StudioButton>
-        </div>
-      )}
-
       <RuntimeModelPicker
         compact
         gatewayOnly
@@ -250,6 +224,38 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
                   : translate('生成模拟分镜')}
         </StudioButton>
       </section>
+    </>
+  )
+
+  const body = (
+    <>
+      {!project.storyboard && !editor.editingStoryboard && (
+        <div style={{ marginBottom: '12px' }}>
+          <StudioButton
+            variant="primary"
+            disabled={editor.locked}
+            onClick={() => {
+              editor.setShots([
+                {
+                  id: crypto.randomUUID(),
+                  scene_index: 0,
+                  description: translate('新镜头画面'),
+                  shot_size: 'medium',
+                  camera_movement: 'static',
+                  duration_seconds: 3,
+                  dialogue: '',
+                },
+              ])
+              setEditingIndex(0)
+              editor.setEditingStoryboard(true)
+            }}
+          >
+            {translate('手工建立镜头')}
+          </StudioButton>
+        </div>
+      )}
+
+      {!project.storyboard && generationControls}
 
       {project.storyboard || editor.editingStoryboard ? (
         <StoryboardEditor
@@ -295,6 +301,8 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
           </section>
         )
       )}
+
+      {project.storyboard && generationControls}
 
       <AnimaticWorkspace
         key={`${space}:${project.id}`}

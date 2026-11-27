@@ -124,10 +124,10 @@ test('history pages, original downloads and nested image viewing work on desktop
  const failedTask=await failed.json()
  await expect.poll(async()=> (await(await page.request.get(api+'/tasks/'+failedTask.id+query)).json()).status).toBe('failed')
  const failedCard=page.locator('.task-gallery .task').filter({hasText:'失败记录只显示简短状态'})
- await expect(failedCard.locator('.status')).toHaveText('执行失败')
- await expect(failedCard.locator('.task-error')).toHaveCount(0)
+ await expect(failedCard.getByText('执行失败',{exact:true})).toBeVisible()
+ await expect(failedCard.getByRole('alert')).toHaveCount(0)
  await failedCard.getByRole('button',{name:'查看详情',exact:true}).click()
- await expect(detail.locator('.task-error')).toBeVisible()
+ await expect(detail.locator('.detail-information').getByRole('alert')).toBeVisible()
  await expect(detail.getByRole('button',{name:'编辑后重试',exact:true})).toBeVisible()
 })
 

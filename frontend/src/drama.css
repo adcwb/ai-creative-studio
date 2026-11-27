@@ -453,6 +453,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .drama-focus-nav {
   display: flex;
