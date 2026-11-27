@@ -45,7 +45,7 @@ export function ProjectEditor(props: {
           {props.section === 'script' && <ProjectScript key={`${props.space}:${props.id}`} state={state} />}
           {props.section === 'storyboard' && <ProjectStoryboard state={state} />}
           {props.section === 'references' && <ProjectReferences space={props.space} projectId={editor.project.id} shots={editor.project.storyboard?.shots ?? []} disabled={editor.locked || editor.dirty} />}
-          {(props.section === 'production' || props.section === 'review') && <><ProductionBoard key={editor.project.id} project={editor.project} space={props.space} disabled={editor.locked || editor.dirty} onDirtyChange={state.setToolsDirty} />{props.section === 'review' && <Link className="button-link" to={`/publish/${editor.project.id}`}>{t('准备发布')}</Link>}</>}
+          {(props.section === 'production' || props.section === 'review') && <><ProductionBoard key={`${props.space}:${editor.project.id}:${props.section}`} project={editor.project} space={props.space} disabled={editor.locked || editor.dirty} onDirtyChange={state.setToolsDirty} showBatch={props.section === 'production'} />{props.section === 'review' && <Link className="button-link" to={`/publish/${editor.project.id}`}>{t('准备发布')}</Link>}</>}
           {props.section === 'media' && <ProjectMedia state={state} />}
           {props.section==='workflow'&&<Suspense fallback={<p role="status">{t('正在读取流程…')}</p>}><WorkflowStudio project={editor.project.id} space={props.space} projectVersion={editor.project.version}/></Suspense>}
           {props.section === 'avatar' && <DigitalHumanStudio key={editor.project.id} project={editor.project} space={props.space} disabled={editor.locked || editor.dirty || state.mediaDirty} onDirtyChange={state.setToolsDirty} />}

@@ -321,7 +321,7 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
 
       {project.storyboard && id && (
         <NextStepDock>
-          <Link className="button-link primary" to={`/projects/${id}/production`}>
+          <Link className="button-link primary" to={`/projects/${id}/production${current ? '?' + new URLSearchParams({shot: current.id}) : ''}`}>
             {translate('下一步：进入镜头制作')}
           </Link>
         </NextStepDock>

@@ -17130,6 +17130,423 @@
         "description": "Requires an authenticated organization creator, an enabled gateway model supporting this operation, the current model configuration version and applicable feature authorization. No prices, quotes, cost confirmation, reservations or budgets are required. Content moderation, credentials, authorization and duplicate-dispatch safeguards remain mandatory. Never falls back to local or mock results."
       }
     },
+    "/api/v1/projects/{id}/gateway-shot-batches": {
+      "post": {
+        "operationId": "gateway_planOrQueueShotBatch",
+        "summary": "Preview and queue storyboard image or video jobs for selected shots",
+        "description": "Derives inputs from the current storyboard and project. Images can use authorized bound references. Video accepts text or a shot-owned adopted image. Queue acceptance is per shot and candidates require explicit adoption. Use the creative job listing for progress.",
+        "parameters": [
+          {
+            "name": "space_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Organization ID authorized by the authenticated session. Demo mode alone accepts personal-demo/team-demo; client IDs never grant access."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "当前空间的项目 ID；未知或其他空间的对象均返回 404。"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            },
+            "description": "Use the same key and body to recover a confirmed batch submission. Each shot is queued idempotently."
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required in secure mode except login/register/SSO start."
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required and non-empty for writes in secure mode."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "expected_version",
+                  "shot_ids",
+                  "model_config_id",
+                  "model_config_version"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "image",
+                      "video"
+                    ]
+                  },
+                  "mode": {
+                    "enum": [
+                      "text",
+                      "adopted_image",
+                      "references"
+                    ],
+                    "description": "Omit for storyboard text and asset descriptions. Images can use references; video requires text or adopted_image."
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "shot_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "model_config_id": {
+                    "type": "string"
+                  },
+                  "model_config_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "ratio": {
+                    "type": "string",
+                    "description": "Image only. Defaults to 16:9."
+                  },
+                  "style": {
+                    "type": "string",
+                    "description": "Image only. Defaults to natural."
+                  },
+                  "plan_digest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "Omit for a read-only preview. Include the returned digest to queue. Replay a submit with the same body and key."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview, or submission with no accepted items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "plan_digest",
+                    "model",
+                    "items"
+                  ],
+                  "properties": {
+                    "plan_digest": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "shot_id"
+                        ],
+                        "properties": {
+                          "shot_id": {
+                            "type": "string"
+                          },
+                          "reference_asset_id": {
+                            "type": "string"
+                          },
+                          "references": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "warnings": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "quote": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "currency",
+                              "maximum_minor",
+                              "minor_units",
+                              "source",
+                              "expires_at",
+                              "contract"
+                            ],
+                            "properties": {
+                              "currency": {
+                                "type": "string"
+                              },
+                              "maximum_minor": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "minor_units": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "source": {
+                                "type": "string"
+                              },
+                              "expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "contract": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "image_references": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Authorized bound assets whose images are included in model input."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "One or more items accepted or replayed. Inspect individual item errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "plan_digest",
+                    "model",
+                    "items"
+                  ],
+                  "properties": {
+                    "plan_digest": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "shot_id"
+                        ],
+                        "properties": {
+                          "shot_id": {
+                            "type": "string"
+                          },
+                          "reference_asset_id": {
+                            "type": "string"
+                          },
+                          "references": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "warnings": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "quote": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "currency",
+                              "maximum_minor",
+                              "minor_units",
+                              "source",
+                              "expires_at",
+                              "contract"
+                            ],
+                            "properties": {
+                              "currency": {
+                                "type": "string"
+                              },
+                              "maximum_minor": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "minor_units": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "source": {
+                                "type": "string"
+                              },
+                              "expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "contract": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "image_references": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Authorized bound assets whose images are included in model input."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "空间、键或输入无效。JSON 语法/类型错误、未知字段、显式 null 为 invalid_json；规范化后的缺失必需值、长度或结构语义为 invalid_input。所有错误均拒绝写入。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "项目不存在或不属于当前空间；不泄露其他空间记录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Gateway selection required or model/version conflict. No fallback work is created. Cost quotes are not required for generation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Request body must use application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "达到请求/并发/记录限额。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "持久化失败；没有成功响应时保留同一请求键和 body 再试，不在浏览器伪造保存成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "供应商配置不可用；未接受新生成。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/gateway-creative-jobs": {
       "post": {
         "operationId": "gateway_createCreativeJob",

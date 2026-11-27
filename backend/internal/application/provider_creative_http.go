@@ -5,6 +5,7 @@ import (
 )
 
 func registerCreativeRoutes(mux *http.ServeMux, s *FileStore) {
+	registerShotBatches(mux, s)
 	registerDigitalHumanRoutes(mux, s)
 	registerAvatarReviewRoutes(mux, s)
 	registerAvatarCutRoutes(mux, s)

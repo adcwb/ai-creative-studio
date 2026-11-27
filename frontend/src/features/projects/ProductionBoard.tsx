@@ -12,7 +12,8 @@ import {libraryInputPayload,type LibraryInputSelection} from '../library/inputSe
 import {MediaLineage} from '../library/MediaLineage'
 import {creationPath, creationReady, gatewayCreationRequired} from '../../creationGateway'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import {ShotBatchWorkspace} from './ShotBatchWorkspace'
 import { ApiError, baseURL, errorMessage, request, kindLabels, type TaskInput } from '../../api'
 import type { DramaProject } from '../../drama'
 import { useI18n } from '../../i18n'
@@ -31,14 +32,20 @@ interface Job {director_source_version?:number;director_source_sha256?:string;li
 interface Capability {provider: string; model?: string; mode: string; ready: boolean; message?: string}
 interface Attempt {path: string; body: BodyInit; mime: string; key: string; purpose: string}
 
-export function ProductionBoard({project, space, onDirtyChange, disabled = false}: {project: DramaProject; space: string; onDirtyChange: (dirty: boolean) => void; disabled?: boolean}) {
+export function ProductionBoard({project, space, onDirtyChange, disabled = false, showBatch = false}: {project: DramaProject; space: string; onDirtyChange: (dirty: boolean) => void; disabled?: boolean; showBatch?: boolean}) {
   const {t, formatDate} = useI18n()
   const imageOnly = project.kind === 'image'
   const [media, setMedia] = useState<Media | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
   const [caps, setCaps] = useState<Record<string, Capability>>({})
   const [useDirector,setUseDirector]=useState(false)
-  const [shot, setShot] = useState('')
+  const [params] = useSearchParams()
+  const [shot, setShot] = useState(() => {
+    const id = params.get('shot') ?? ''
+    return project.storyboard?.shots.some(value => value.id === id) ? id : ''
+  })
+  const [batchPending, setBatchPending] = useState(false)
+  const singleEditor = useRef<HTMLDivElement>(null)
   const [kind, setKind] = useState('image')
   const [prompt, setPrompt] = useState('')
   const [promptSource, setPromptSource] = useState<TaskInput['prompt_source']>(undefined)
@@ -126,7 +133,7 @@ export function ProductionBoard({project, space, onDirtyChange, disabled = false
       throw failure
     }
   }, 2500, `${path}?${query}`)
-  useEffect(() => {onDirtyChange(uploadBusy || busy || uncertain || !!prompt.trim() || !!note.trim() || maskOpen || advanced || useDirector); return () => onDirtyChange(false)}, [uploadBusy, busy, uncertain, prompt, note, maskOpen, advanced, useDirector, onDirtyChange])
+  useEffect(() => {onDirtyChange(batchPending || uploadBusy || busy || uncertain || !!prompt.trim() || !!note.trim() || maskOpen || advanced || useDirector); return () => onDirtyChange(false)}, [batchPending, uploadBusy, busy, uncertain, prompt, note, maskOpen, advanced, useDirector, onDirtyChange])
   async function execute(attempt: Attempt) {
     if (flight.current) return
     // Old persisted synthetic attempts must not create new mock work after an upgrade.
@@ -180,12 +187,22 @@ export function ProductionBoard({project, space, onDirtyChange, disabled = false
     const url = `${baseURL}${asset.file_url}`
     return asset.kind === 'image' ? <img src={url} alt={asset.name} /> : asset.kind === 'video' ? <video controls preload="metadata" src={url} /> : <audio controls src={url} />
   }
+  function openShot(id: string, content: 'image' | 'video', assetId?: string) {
+    setShot(id); setFocus(assetId ?? ''); setCompare(''); setUseDirector(false)
+    setKind(content); setChoice(null)
+    setReference(''); setMask(''); setReferences([]); setFirstFrame(''); setLastFrame(''); setMotion('')
+    setLibraryInputs([]); setPromptSource(undefined); setPrompt('')
+    singleEditor.current?.focus({preventScroll: true})
+    singleEditor.current?.scrollIntoView({block:'start'})
+  }
   const visible = assets.filter(a => a.role !== 'mask' && (!shot || a.shot_id === shot))
   return <section className="production-board">
     <div className="production-toolbar"><div><h2>{t(imageOnly ? '图像编辑工作区' : '镜头制作')}</h2><p>{t('选择画面，继续修改、比较或采用。原始素材始终保留。')}</p></div>{!imageOnly && <Link className="button-link" to={`/projects/${project.id}/media`}>{t('进入剪辑与声音')}</Link>}</div>
     {error && <StudioError message={error} action={<StudioButton disabled={busy} onClick={() => void (uncertain && pending.current ? execute(pending.current) : load().catch(e => setError(errorMessage(e, t('素材读取失败')))))}>{t(uncertain ? '重试同一请求' : '刷新素材')}</StudioButton>} />}
     {uncertain && !error && <div role="alert" className="editing-note">{t('上次请求结果尚未确认。')}<StudioButton size="small" disabled={busy} onClick={() => pending.current && void execute(pending.current)}>{t('重试同一请求')}</StudioButton></div>}
     {notice && <p className="notice" role="status">{notice}</p>}
+    {showBatch && gatewayCreationRequired && !imageOnly && <ShotBatchWorkspace project={project} space={space} assets={assets} jobs={jobs} selections={media?.selections ?? []} currentShot={shot} disabled={locked || !media} onOpenShot={openShot} onQueued={() => void load().catch(failure => setError(errorMessage(failure, t('素材读取失败'))))} onPendingChange={setBatchPending} />}
+    <div ref={singleEditor} tabIndex={-1} />
     <div className="production-layout"><aside className="production-controls"><ProjectPromptPicker space={space} projectId={project.id} mediaVersion={media?.version ?? 1} disabled={locked || !media} currentPrompt={prompt} onApplied={value => {setKind('image'); setPrompt(value.prompt); setImageParameters({kind:value.kind,ratio:value.ratio,style:value.style}); setPromptSource(value.prompt_source); setChoice(null); setReference(value.reference_asset_ids.length === 1 ? value.reference_asset_ids[0] : ''); setReferences(value.reference_asset_ids.length > 1 ? value.reference_asset_ids : []); setMask(''); setFirstFrame(''); setLastFrame(''); setMotion(''); void load()}} />{promptSource && <p className="prompt-source-note">{t('已固定配方版本与参考图。修改参考组合前请解除来源关联。')} <StudioButton variant="text" size="small" onClick={() => setPromptSource(undefined)}>{t('解除来源关联')}</StudioButton></p>}<fieldset disabled={disabled||busy||uncertain}>
       {kind === 'image' && <div className="storyboard-fields"><label>{t('创作类型')}<StudioSelect aria-label={t('项目图像类型')} value={imageParameters.kind} onChange={val => setImageParameters(value => ({...value,kind:val as TaskInput['kind']}))} options={(['poster','portrait','general'] as const).map(k => ({value: k, label: t(kindLabels[k])}))} /></label><label>{t('画面比例')}<StudioSelect aria-label={t('项目图像比例')} value={imageParameters.ratio} onChange={val => setImageParameters(value => ({...value,ratio:val as TaskInput['ratio']}))} options={['1:1','4:5','16:9','9:16'].map(r => ({value: r, label: r}))} /></label><label>{t('视觉风格')}<StudioSelect aria-label={t('项目图像风格')} value={imageParameters.style} onChange={val => setImageParameters(value => ({...value,style:val as TaskInput['style']}))} options={[{value: 'natural', label: t('自然')}, {value: 'studio', label: t('影棚')}, {value: 'illustration', label: t('插画')}]} /></label></div>}
 
