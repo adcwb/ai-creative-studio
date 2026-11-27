@@ -7,9 +7,15 @@ coverage/
 playwright-report/
 test-results/
 /temp/
+/output/
+/.playwright-mcp/
+/.playwright-cli/
+/data/
 /.agent/
 /.agents/
 /.agents/*
+/CLAUDE.md
+/skills-lock.json
 backend/data/
 backend/bin/
 backend/temp/

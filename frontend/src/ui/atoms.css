@@ -53,3 +53,78 @@
 .studio-error-billing { margin: 0; color: var(--warning-text); font-size: var(--text-xs); }
 .studio-error-ids summary { cursor: pointer; font-size: var(--text-2xs); color: var(--ink-muted); }
 .studio-error-ids code { display: block; margin-top: 4px; font-size: var(--text-2xs); overflow-wrap: anywhere; }
+
+/* Studio Segmented */
+.user-workspace .studio-segmented {
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+/* Studio Status Tag with Breathing Indicator Dot */
+.user-workspace .studio-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.studio-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.studio-status-dot[data-status="succeeded"] {
+  background: var(--success-text);
+  box-shadow: 0 0 6px var(--success-text);
+}
+
+.studio-status-dot[data-status="failed"] {
+  background: var(--error-text);
+  box-shadow: 0 0 6px var(--error-text);
+}
+
+.studio-status-dot[data-status="queued"] {
+  background: var(--warning-text);
+  animation: studio-pulse 2s ease-in-out infinite;
+}
+
+.studio-status-dot[data-status="running"] {
+  background: var(--link);
+  box-shadow: 0 0 6px var(--link);
+  animation: studio-pulse 1.2s ease-in-out infinite;
+}
+
+.studio-status-dot[data-status="cancelled"] {
+  background: var(--ink-muted);
+}
+
+@keyframes studio-pulse {
+  0% { transform: scale(0.9); opacity: 0.6; }
+  50% { transform: scale(1.25); opacity: 1; }
+  100% { transform: scale(0.9); opacity: 0.6; }
+}
+
+/* Card Hoverable Effect */
+.user-workspace .studio-card.is-hoverable {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.user-workspace .studio-card.is-hoverable:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+
+/* Button Active State (for toolbars and tabs) */
+.user-workspace .studio-button.is-active {
+  background: var(--surface-soft);
+  color: var(--primary);
+  border-color: var(--primary);
+}

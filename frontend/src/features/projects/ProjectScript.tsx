@@ -10,6 +10,8 @@ import { NextStepDock } from '../../ui/NextStepDock'
 import { StudioWorkbench } from '../../ui/StudioWorkbench'
 import { StickyActionBar } from '../../ui/StickyActionBar'
 import { StudioProgress } from '../../ui/StudioProgress'
+import { StudioButton } from '../../ui/StudioButton'
+import { StudioStatusTag } from '../../ui/StudioTag'
 import { ReadingOutline, type OutlineEntry } from '../../reading/ReadingOutline'
 import { SceneNavigator } from '../../reading/SceneNavigator'
 import { FindInPage } from '../../reading/FindInPage'
@@ -107,7 +109,50 @@ export function ProjectScript({state}: {state: ProjectEditorState}) {
       {(editor.briefDirty || editor.editingScript || editor.editingStoryboard) && <p className="drama-help">{translate('请先保存或取消当前编辑，再生成剧本。')}</p>}
     </section>
     {project.script_brief && project.script_brief !== project.brief && <p className="editing-note">{translate('简报已更新，当前剧本仍保留原内容；需要按新简报创作时，可重新生成。')}</p>}
-    {editor.script ? <DramaScriptEditor provider={project.script_provider} script={editor.script} editing={editor.editingScript} disabled={editor.locked || toolsDirty || editor.briefDirty || editor.editingStoryboard || Boolean(editor.loadError)} dirty={editor.scriptDirty} onChange={editor.setScript} onEdit={() => editor.setEditingScript(true)} onCancel={editor.cancelScript} onSave={() => editor.submit('script')} /> : <section className="panel drama-no-script"><Icon name="script" /><h2>{translate('故事在等一个开场')}</h2><button disabled={editor.locked || toolsDirty || Boolean(editor.loadError)} onClick={() => {editor.setScript({...(project.structure_version === 2 ? {structure_version: 2 as const} : {}), title: project.title, logline: project.brief.slice(0, 300), characters: [], scenes: [{...(project.structure_version === 2 ? {id: crypto.randomUUID()} : {}), heading: translate('新场次'), action: translate('场景动作'), dialogue: [], episode_number: 1}]}); editor.setEditingScript(true)}}>{translate('开始手写剧本')}</button></section>}
+    {editor.script ? (
+      <DramaScriptEditor
+        provider={project.script_provider}
+        script={editor.script}
+        editing={editor.editingScript}
+        disabled={editor.locked || toolsDirty || editor.briefDirty || editor.editingStoryboard || Boolean(editor.loadError)}
+        dirty={editor.scriptDirty}
+        activeSceneIndex={sceneIndex}
+        onActiveSceneChange={jump}
+        onChange={editor.setScript}
+        onEdit={() => editor.setEditingScript(true)}
+        onCancel={editor.cancelScript}
+        onSave={() => editor.submit('script')}
+      />
+    ) : (
+      <section className="panel drama-no-script">
+        <Icon name="script" />
+        <h2>{translate('故事在等一个开场')}</h2>
+        <StudioButton
+          variant="primary"
+          disabled={editor.locked || toolsDirty || Boolean(editor.loadError)}
+          onClick={() => {
+            editor.setScript({
+              ...(project.structure_version === 2 ? { structure_version: 2 as const } : {}),
+              title: project.title,
+              logline: project.brief.slice(0, 300),
+              characters: [],
+              scenes: [
+                {
+                  ...(project.structure_version === 2 ? { id: crypto.randomUUID() } : {}),
+                  heading: translate('新场次'),
+                  action: translate('场景动作'),
+                  dialogue: [],
+                  episode_number: 1,
+                },
+              ],
+            })
+            editor.setEditingScript(true)
+          }}
+        >
+          {translate('开始手写剧本')}
+        </StudioButton>
+      </section>
+    )}
     <ProjectHistory project={project} space={space} disabled={editor.locked || editor.dirty || editor.editingScript} onRestore={() => editor.reload(true)} onDirtyChange={setToolsDirty} />
     {project.script && <NextStepDock><Link className="button-link primary" to={`/projects/${id}/storyboard`}>{translate('下一步：生成分镜')}</Link></NextStepDock>}
   </>
@@ -127,9 +172,22 @@ export function ProjectScript({state}: {state: ProjectEditorState}) {
           <div><dt>{translate('动作字数')}</dt><dd>{current.action.length}</dd></div>
         </dl></>}
       </div>}
-      toolbar={<StickyActionBar label={translate('剧本导航')} status={<span>{highlight >= 0 ? translate('已定位到匹配场次') : translate('滚动或点击大纲定位场次')}</span>}>
-        <SceneNavigator index={sceneIndex} total={scenes.length} onSelect={jump} unit={translate('场')} />
-      </StickyActionBar>}
+      toolbar={
+        <StickyActionBar
+          label={translate('剧本导航')}
+          status={
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <StudioStatusTag
+                status={editor.editingScript ? 'running' : 'succeeded'}
+                label={editor.editingScript ? translate('编辑中 · 尚未保存') : translate('已持久保存')}
+              />
+              <span>{highlight >= 0 ? translate('已定位到匹配场次') : translate('滚动或点击大纲定位场次')}</span>
+            </div>
+          }
+        >
+          <SceneNavigator index={sceneIndex} total={scenes.length} onSelect={jump} unit={translate('场')} />
+        </StickyActionBar>
+      }
       measure
     >{body}</StudioWorkbench>
   </>
