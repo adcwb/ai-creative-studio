@@ -673,8 +673,9 @@ export function DramaScriptEditor({
                 {editing ? (
                   <>
                     <div className="drama-scene-field-row">
-                      <label className="drama-field-label">{translate('角色名')}</label>
+                      <label className="drama-field-label" htmlFor={`${prefix}-character-name-${index}`}>{translate('角色名')}</label>
                       <StudioInput
+                        id={`${prefix}-character-name-${index}`}
                         value={character.name}
                         maxLength={40}
                         onChange={val => handleRenameCharacter(index, val)}
@@ -682,8 +683,9 @@ export function DramaScriptEditor({
                       />
                     </div>
                     <div className="drama-scene-field-row">
-                      <label className="drama-field-label">{translate('角色设定')}</label>
+                      <label className="drama-field-label" htmlFor={`${prefix}-character-description-${index}`}>{translate('角色设定')}</label>
                       <StudioTextArea
+                        id={`${prefix}-character-description-${index}`}
                         value={character.description}
                         maxLength={200}
                         rows={3}

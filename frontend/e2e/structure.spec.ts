@@ -1,6 +1,7 @@
 import {test, expect, type APIRequestContext} from '@playwright/test'
 import {randomUUID} from 'node:crypto'
 import type {DramaProject} from '../src/drama'
+import {expectControlValue} from './support/controls'
 
 const api = 'http://127.0.0.1:8081/api/v1', query = '?space_id=personal-demo'
 async function write(request: APIRequestContext, path: string, data: unknown, method = 'POST') {
@@ -31,7 +32,7 @@ test('explicit stable associations retain original scene references through rena
   await page.getByText('保留角色与场次关联',{exact:true}).click()
   const upgrade = page.getByRole('button', {name: '启用稳定关联', exact: true})
   await expect(upgrade).toBeEnabled()
-  await page.screenshot({path: `/tmp/structure-upgrade-${info.project.name}.png`, fullPage: true})
+  await page.screenshot({path: info.outputPath('structure-upgrade.png'), fullPage: true})
   const keys: string[] = [], bodies: string[] = []
   page.on('request', r => {if (r.method() === 'POST' && r.url().includes('/structure-upgrades?')) {keys.push(r.headers()['idempotency-key']); bodies.push(r.postData() ?? '')}})
   await page.route(`**/api/v1/projects/${original.id}/structure-upgrades?*`, async route => {await route.fetch(); await route.abort('failed')}, {times: 1})
@@ -44,9 +45,16 @@ test('explicit stable associations retain original scene references through rena
   await expect(upgrade).toHaveCount(0)
   expect(keys).toHaveLength(2); expect(keys[0]).toBe(keys[1]); expect(bodies[0]).toBe(bodies[1])
   await page.getByRole('button', {name: '编辑剧本', exact: true}).click()
-  await page.getByRole('textbox', {name: '角色名', exact: true}).fill('秋生')
-  await page.getByRole('button', {name: '上移场次', exact: true}).nth(1).click()
-  await expect(page.getByRole('combobox', {name: '对白角色', exact: true})).toHaveValue(accepted.script!.characters[0].id!)
+  await page.getByRole('button', {name: '角色设定与管理', exact: true}).click()
+  const characters = page.getByRole('dialog', {name: '角色设定与管理'})
+  await characters.getByRole('textbox', {name: '角色名', exact: true}).fill('秋生')
+  await page.keyboard.press('Escape')
+  await expect(characters).toBeHidden()
+  const firstScene = page.locator('.drama-scene').first()
+  await firstScene.locator('.drama-scene-card-header').click()
+  await firstScene.getByRole('button', {name: '下移场次', exact: true}).click()
+  await expect(page.getByRole('textbox', {name: '第 2 场标题', exact: true})).toHaveValue('河边相遇')
+  await expectControlValue(page.getByRole('combobox', {name: '对白角色', exact: true}), accepted.script!.characters[0].id!)
   await page.getByRole('button', {name: '保存剧本', exact: true}).click()
   await expect(page.getByRole('button', {name: '编辑剧本', exact: true})).toBeEnabled()
   const changed = await read(request, original.id)
@@ -64,7 +72,7 @@ test('explicit stable associations retain original scene references through rena
   expect(board.storyboard!.shots[0].scene_id).toBe(accepted.script!.scenes[0].id)
   expect(board.storyboard!.shots[0].scene_id).not.toBe(changed.script!.scenes[0].id)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({path: `/tmp/structure-board-${info.project.name}.png`, fullPage: true})
+  await page.screenshot({path: info.outputPath('structure-board.png'), fullPage: true})
   expect(modelCalls).toBe(0); expect(errors).toEqual([])
 })
 

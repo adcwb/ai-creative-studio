@@ -55,6 +55,7 @@ function DramaSceneCardComponent({
   onUpdateDialogueCharacter,
   onDeleteDialogue,
 }: DramaSceneCardProps) {
+  const fieldId = React.useId()
   const sceneNumber = String(sceneIndex + 1).padStart(2, '0')
   const sceneId = scene.id ?? String(sceneIndex)
 
@@ -176,8 +177,9 @@ function DramaSceneCardComponent({
             <div className="drama-scene-edit-fields">
               {!episodeLabel && (
                 <div className="drama-scene-field-row">
-                  <label className="drama-field-label">{translate('所属集数')}</label>
+                  <label className="drama-field-label" htmlFor={`${fieldId}-episode`}>{translate('所属集数')}</label>
                   <StudioInput
+                    id={`${fieldId}-episode`}
                     value={String(scene.episode_number ?? 1)}
                     onChange={val => onUpdateEpisodeNumber(sceneIndex, Number(val) || 1)}
                     placeholder={translate('所属集数')}
@@ -186,10 +188,11 @@ function DramaSceneCardComponent({
               )}
 
               <div className="drama-scene-field-row">
-                <label className="drama-field-label">
+                <label className="drama-field-label" htmlFor={`${fieldId}-heading`}>
                   {translate('第 {p0} 场标题', { p0: sceneIndex + 1 })}
                 </label>
                 <StudioInput
+                  id={`${fieldId}-heading`}
                   value={scene.heading}
                   onChange={val => onUpdateHeading(sceneIndex, val)}
                   maxLength={100}
@@ -198,10 +201,11 @@ function DramaSceneCardComponent({
               </div>
 
               <div className="drama-scene-field-row">
-                <label className="drama-field-label">
+                <label className="drama-field-label" htmlFor={`${fieldId}-action`}>
                   {translate('第 {p0} 场动作', { p0: sceneIndex + 1 })}
                 </label>
                 <StudioTextArea
+                  id={`${fieldId}-action`}
                   value={scene.action}
                   onChange={val => onUpdateAction(sceneIndex, val)}
                   maxLength={1000}

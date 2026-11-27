@@ -17,24 +17,28 @@ export function useReadingPosition(count: number, param = 'scene') {
   useEffect(() => {write.current = setParams}, [setParams])
   useEffect(() => {latest.current = index}, [index])
 
+  const select = useCallback((value: number) => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+    pending.current = null
+    if (value === latest.current) return
+    write.current(previous => {
+      const next = new URLSearchParams(previous)
+      if (value <= 0) next.delete(param)
+      else next.set(param, String(value + 1))
+      return next
+    }, {replace: true})
+  }, [param])
+
   const publish = useCallback((next: number) => {
-    if (next === latest.current) return
     pending.current = next
     if (timer.current) return
     timer.current = setTimeout(() => {
-      timer.current = null
       const value = pending.current
-      pending.current = null
-      if (value === null || value === latest.current) return
-      write.current(previous => {
-        const next = new URLSearchParams(previous)
-        if (value <= 0) next.delete(param)
-        else next.set(param, String(value + 1))
-        return next
-      }, {replace: true})
+      if (value !== null) select(value)
     }, 400)
-  }, [param])
+  }, [select])
 
   useEffect(() => () => {if (timer.current) clearTimeout(timer.current)}, [])
-  return {index, publish}
+  return {index, publish, select}
 }

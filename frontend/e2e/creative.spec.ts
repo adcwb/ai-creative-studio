@@ -72,6 +72,7 @@ test('shots can be added reordered removed and restored from persisted history',
   await page.getByLabel('第 4 镜画面描述', {exact: true}).fill('新增镜头：合成灯光特写')
   await page.getByRole('button', {name: '上移第 4 镜', exact: true}).click()
   await expectControlValue(page.getByLabel('第 3 镜画面描述', {exact: true}), '新增镜头：合成灯光特写')
+  await page.locator('.storyboard-shot').nth(3).getByRole('button', {name: '编辑本镜', exact: true}).click()
   await page.getByRole('button', {name: '删除第 4 镜', exact: true}).click()
   await page.getByRole('button', {name: '保存分镜', exact: true}).click()
   await expect(page.getByRole('button', {name: '编辑分镜', exact: true})).toBeVisible()
