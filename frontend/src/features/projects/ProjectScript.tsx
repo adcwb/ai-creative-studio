@@ -25,7 +25,9 @@ export function ProjectScript({state}: {state: ProjectEditorState}) {
   const [confirmation, setConfirmation] = useState<number | null>(null)
   const [context, setContext] = useState<WritingReview>({id: '', ready: true, changed: false})
   const scenes = useMemo(() => editor.script?.scenes ?? [], [editor.script])
-  const {index: sceneIndex, publish, select} = useReadingPosition(scenes.length)
+  const {index: readingIndex, publish, select} = useReadingPosition(scenes.length)
+  const [editingIndex, setEditingIndex] = useState(0)
+  const sceneIndex = editor.editingScript ? editingIndex : readingIndex
   const outline = useRef<ReadingCanvasHandle | null>(null)
   const [highlight, setHighlight] = useState(-1)
   const publishRef = useRef(publish)
@@ -33,10 +35,11 @@ export function ProjectScript({state}: {state: ProjectEditorState}) {
 
   const jump = useCallback((next: number) => {
     setHighlight(next)
+    if (editor.editingScript) setEditingIndex(next)
     select(next)
     outline.current?.scrollToIndex(next)
     document.querySelectorAll<HTMLElement>('.drama-scene')[next]?.scrollIntoView({behavior: 'instant', block: 'start'})
-  }, [select])
+  }, [editor.editingScript, select])
 
   // Scrolling the prose drives the outline and the URL, so the reader always
   // knows which scene they are in without touching the outline.
@@ -121,7 +124,8 @@ export function ProjectScript({state}: {state: ProjectEditorState}) {
         onActiveSceneChange={jump}
         onChange={editor.setScript}
         onEdit={() => {
-          select(sceneIndex)
+          setEditingIndex(readingIndex)
+          select(readingIndex)
           editor.setEditingScript(true)
         }}
         onCancel={editor.cancelScript}

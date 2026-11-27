@@ -229,8 +229,8 @@ function StoryboardShotCardComponent({
               </label>
               <StudioInput
                 id={`shot-duration-${shotIndex}`}
-                value={String(shot.duration_seconds || '')}
-                onChange={val => onChange(shotIndex, { duration_seconds: Number(val) || 1 })}
+                value={String(shot.duration_seconds)}
+                onChange={val => onChange(shotIndex, { duration_seconds: Number(val) || 0 })}
                 placeholder="3"
               />
             </div>

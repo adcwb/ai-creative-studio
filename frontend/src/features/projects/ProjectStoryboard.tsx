@@ -38,7 +38,9 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
   } = state
 
   const shots = useMemo(() => editor.shots ?? [], [editor.shots])
-  const { index: shotIndex, publish, select } = useReadingPosition(shots.length)
+  const { index: readingIndex, publish, select } = useReadingPosition(shots.length)
+  const [editingIndex, setEditingIndex] = useState(0)
+  const shotIndex = editor.editingStoryboard ? editingIndex : readingIndex
   const outline = useRef<ReadingCanvasHandle | null>(null)
   const [highlight, setHighlight] = useState(-1)
   const publishRef = useRef(publish)
@@ -49,11 +51,12 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
   const jump = useCallback(
     (next: number) => {
       setHighlight(next)
+      if (editor.editingStoryboard) setEditingIndex(next)
       select(next)
       outline.current?.scrollToIndex(next)
       document.querySelectorAll<HTMLElement>('.storyboard-shot')[next]?.scrollIntoView({ behavior: 'instant', block: 'start' })
     },
-    [select]
+    [editor.editingStoryboard, select]
   )
 
   useEffect(() => {
@@ -130,6 +133,7 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
                   dialogue: '',
                 },
               ])
+              setEditingIndex(0)
               editor.setEditingStoryboard(true)
             }}
           >
@@ -275,7 +279,8 @@ export function ProjectStoryboard({ state }: { state: ProjectEditorState }) {
           onActiveShotChange={jump}
           onChange={editor.setShots}
           onEdit={() => {
-            select(shotIndex)
+            setEditingIndex(readingIndex)
+            select(readingIndex)
             editor.setEditingStoryboard(true)
           }}
           onCancel={editor.cancelStoryboard}
