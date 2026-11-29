@@ -20,11 +20,13 @@ import { StudioField } from '../../design-system/components/StudioField'
 import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
+import { useStudioTheme } from '../../design-system/themeContext'
 import { useI18n } from '../../i18n'
 import {
   createCanvasBoard,
   createCanvasEdge,
   createCanvasNode,
+  deleteCanvasEdge,
   deleteCanvasNode,
   exportCanvasBoardPackage,
   generateCanvasMultiModel,
@@ -71,6 +73,7 @@ const COMPARE_SLOTS = [
 
 export function CanvasStudioPage() {
   const { t } = useI18n()
+  const { appearance } = useStudioTheme()
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string; name?: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
@@ -95,6 +98,8 @@ export function CanvasStudioPage() {
     'image_generate',
   ])
   const [edgeKind, setEdgeKind] = useState<CanvasEdgeKind>('character_ref')
+  const [sourceNodeId, setSourceNodeId] = useState('')
+  const [targetNodeId, setTargetNodeId] = useState('')
 
   // Poster non-destructive layer editor state
   const [editingPosterNode, setEditingPosterNode] = useState<CanvasNode | null>(null)
@@ -258,9 +263,40 @@ export function CanvasStudioPage() {
         source: edge.source_node_id,
         target: edge.target_node_id,
         label: edge.label || edge.edge_kind,
+        animated: true,
+        style: { stroke: 'var(--studio-accent)', strokeWidth: 2 },
+        labelStyle: { fill: 'var(--studio-ink)', fontSize: 11, fontWeight: 600 },
+        labelBgStyle: { fill: 'var(--studio-surface-2)' },
       })),
     [backendEdges],
   )
+
+  const handleQuickConnect = async () => {
+    if (!activeBoardId || !sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId) return
+    setError(null)
+    try {
+      const edge = await createCanvasEdge(activeBoardId, {
+        source_node_id: sourceNodeId,
+        target_node_id: targetNodeId,
+        edge_kind: edgeKind,
+      })
+      setBackendEdges((prev) => [...prev, edge])
+      setNotice(`${t('已创建节点连线')}: ${edge.edge_kind}`)
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  const handleDeleteEdge = async (edgeId: string) => {
+    if (!activeBoardId) return
+    setError(null)
+    try {
+      await deleteCanvasEdge(activeBoardId, edgeId)
+      setBackendEdges((prev) => prev.filter((e) => e.id !== edgeId))
+    } catch (err) {
+      setError(err)
+    }
+  }
 
   const handleCreateBoard = async () => {
     const title = newBoardTitle.trim()
@@ -625,6 +661,57 @@ export function CanvasStudioPage() {
         </StudioButton>
       </div>
 
+      {activeBoardId && (
+        <div className="studio-canvas-wirebar" data-testid="canvas-wire-bar">
+          <div className="studio-canvas-topbar-group">
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+              {t('节点连线')}
+            </span>
+            <StudioSelect
+              size="small"
+              aria-label={t('选择起点节点')}
+              value={sourceNodeId}
+              options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
+              onChange={setSourceNodeId}
+            />
+            <span style={{ color: 'var(--studio-muted)' }}>→</span>
+            <StudioSelect
+              size="small"
+              aria-label={t('选择目标节点')}
+              value={targetNodeId}
+              options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
+              onChange={setTargetNodeId}
+            />
+            <StudioButton
+              size="small"
+              variant="primary"
+              disabled={!sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId}
+              onClick={() => void handleQuickConnect()}
+            >
+              {t('连接节点')}
+            </StudioButton>
+          </div>
+          {backendEdges.length > 0 && (
+            <div className="studio-canvas-edge-list">
+              {backendEdges.map((edge) => {
+                const src = backendNodes.find((n) => n.id === edge.source_node_id)?.title || edge.source_node_id
+                const tgt = backendNodes.find((n) => n.id === edge.target_node_id)?.title || edge.target_node_id
+                return (
+                  <StudioButton
+                    key={edge.id}
+                    size="small"
+                    variant="text"
+                    onClick={() => void handleDeleteEdge(edge.id)}
+                  >
+                    {`${src} → ${tgt} (${edge.edge_kind}) ×`}
+                  </StudioButton>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div
         className={`studio-canvas-stage${dropActive ? ' is-drop-active' : ''}`}
         data-testid="canvas-drop-zone"
@@ -637,19 +724,43 @@ export function CanvasStudioPage() {
             <StudioEmpty title={t('暂无画板')} description={t('在上方输入名称创建一个无限设计画板，或从右侧资产抽屉直接拖入资产')} />
           </div>
         ) : (
-          <ReactFlow
-            nodes={flowNodes}
-            edges={flowEdges}
-            nodeTypes={canvasNodeTypes}
-            onNodesChange={handleNodesChange}
-            onNodeDragStop={handleNodeDragStop}
-            onConnect={handleConnect}
-            fitView
-          >
-            <Background />
-            <Controls />
-            <MiniMap />
-          </ReactFlow>
+          <>
+            <ReactFlow
+              colorMode={appearance}
+              nodes={flowNodes}
+              edges={flowEdges}
+              nodeTypes={canvasNodeTypes}
+              onNodesChange={handleNodesChange}
+              onNodeDragStop={handleNodeDragStop}
+              onConnect={handleConnect}
+              fitView
+            >
+              <Background color={appearance === 'dark' ? '#2a2b2d' : '#d4d6db'} />
+              <Controls />
+              <MiniMap
+                bgColor={appearance === 'dark' ? '#151516' : '#f4f4f6'}
+                maskColor={appearance === 'dark' ? 'rgba(14, 14, 15, 0.72)' : 'rgba(250, 250, 251, 0.72)'}
+                nodeColor={appearance === 'dark' ? '#5c68d4' : '#4a55c2'}
+              />
+            </ReactFlow>
+            <div className="studio-canvas-quick-dock" data-testid="canvas-quick-add-dock">
+              <StudioButton size="small" onClick={() => void handleAddNode('prompt_generator')}>
+                {`+ ${t('提示词节点')}`}
+              </StudioButton>
+              <StudioButton size="small" onClick={() => void handleAddNode('image_artboard')}>
+                {`+ ${t('图像画板')}`}
+              </StudioButton>
+              <StudioButton size="small" onClick={() => void handleAddNode('poster_composer')}>
+                {`+ ${t('海报分层合成')}`}
+              </StudioButton>
+              <StudioButton size="small" onClick={() => void handleAddNode('comfy_app')}>
+                {`+ ${t('ComfyUI 应用')}`}
+              </StudioButton>
+              <StudioButton size="small" onClick={() => void handleAddNode('sticky_note')}>
+                {`+ ${t('便签')}`}
+              </StudioButton>
+            </div>
+          </>
         )}
       </div>
 

@@ -125,6 +125,26 @@ describe('CanvasStudioPage', () => {
         )
       }
       if (url.endsWith('/api/v1/canvas/boards/board_1/nodes') && method === 'POST') {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { node_type?: string }
+        if (parsed.node_type === 'sticky_note') {
+          return Response.json(
+            {
+              id: 'node_sticky_1',
+              board_id: 'board_1',
+              node_type: 'sticky_note',
+              title: '便签',
+              pos_x: 100,
+              pos_y: 100,
+              width: 240,
+              height: 160,
+              locked: false,
+              data_json: { text: '' },
+              created_at: '',
+              updated_at: '',
+            },
+            { status: 201 },
+          )
+        }
         return Response.json(
           {
             id: 'node_drop_1',
@@ -173,6 +193,15 @@ describe('CanvasStudioPage', () => {
     renderCanvasPage()
 
     await waitFor(() => expect(screen.getByText('春季海报合成')).toBeTruthy())
+    expect(screen.getByTestId('canvas-wire-bar')).toBeTruthy()
+    expect(screen.getByTestId('canvas-quick-add-dock')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '+ 便签' }))
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/canvas/boards/board_1/nodes'),
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    )
 
     const promptInput = screen.getByLabelText('多模型并发生成提示词')
     fireEvent.change(promptInput, { target: { value: '极简银色金属科技产品海报' } })

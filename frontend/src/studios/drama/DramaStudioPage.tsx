@@ -14,6 +14,8 @@ import {
   checkDramaContinuity,
   createDramaEpisode,
   createDramaSeries,
+  generateDramaFromScene,
+  generateEpisodeStoryboard,
   generateShotCandidate,
   getDramaSeriesDetail,
   listDramaSeries,
@@ -79,6 +81,13 @@ export function DramaStudioPage() {
   const [shotAction, setShotAction] = useState('')
   const [shotDialogue, setShotDialogue] = useState('')
   const [shotDuration, setShotDuration] = useState('4')
+
+  // LLM scene-to-script & auto-storyboard state
+  const [sceneIdea, setSceneIdea] = useState('')
+  const [genre, setGenre] = useState('赛博科幻')
+  const [targetShots, setTargetShots] = useState('4')
+  const [generatingLLM, setGeneratingLLM] = useState(false)
+  const [engineNotice, setEngineNotice] = useState('')
 
   const loadEpisodeShots = useCallback(async (episodeId: string) => {
     if (!episodeId) {
@@ -291,6 +300,58 @@ export function DramaStudioPage() {
     }
   }
 
+  const handleGenerateFromScene = async (autoStoryboard: boolean) => {
+    if (!activeSeriesId || !sceneIdea.trim()) return
+    setGeneratingLLM(true)
+    setError(null)
+    try {
+      const res = await generateDramaFromScene(activeSeriesId, {
+        scene_idea: sceneIdea.trim(),
+        genre,
+        target_shots: Number(targetShots) || 4,
+        auto_storyboard: autoStoryboard,
+      })
+      setEpisodes((prev) => [...prev, res.episode])
+      setActiveEpisodeId(res.episode.id)
+      setActiveParagraphId(res.episode.paragraphs_json?.[0]?.id ?? '')
+      if (res.assets?.length) {
+        setAssets((prev) => {
+          const map = new Map(prev.map((a) => [a.id, a]))
+          res.assets.forEach((a) => map.set(a.id, a))
+          return Array.from(map.values())
+        })
+      }
+      if (res.shots) {
+        setShots(res.shots)
+      }
+      setSceneIdea('')
+      setEngineNotice(
+        `${t('AI 漫剧生成完成')} · ${res.engine_source === 'builtin_planner' || res.engine_source === 'eino_planner_fallback' ? t('内建编剧规划引擎') : `${t('LLM 大模型生成')} (${res.engine_source})`}`,
+      )
+    } catch (err) {
+      setError(err)
+    } finally {
+      setGeneratingLLM(false)
+    }
+  }
+
+  const handleAutoStoryboard = async () => {
+    if (!activeEpisodeId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await generateEpisodeStoryboard(activeEpisodeId)
+      setShots((prev) => [...prev, ...(res.shots ?? [])])
+      setEngineNotice(
+        `${t('已自动拆解十要素分镜')}: ${(res.shots ?? []).length} · ${res.engine_source}`,
+      )
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleAssetDrop = async (event: DragEvent<HTMLDivElement>) => {
     const raw = event.dataTransfer?.getData(STUDIO_ASSET_DRAG_MIME)
     if (!raw || !activeSeriesId) return
@@ -369,6 +430,11 @@ export function DramaStudioPage() {
       </div>
 
       {error ? <StudioError error={error} /> : null}
+      {engineNotice && (
+        <div>
+          <StudioTag tone="success">{engineNotice}</StudioTag>
+        </div>
+      )}
 
       {conflicts !== null && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -401,7 +467,82 @@ export function DramaStudioPage() {
           description={t('在上方创建一个故事圣经漫剧系列，随后录入剧本、固定三视图与十要素分镜')}
         />
       ) : (
-        <div className="studio-drama-columns">
+        <>
+          <div className="studio-drama-stepper">
+            <div className={`studio-drama-step${activeSeriesId ? ' is-done' : ''}`}>
+              <StudioTag>01</StudioTag>
+              <span>{t('场景灵感创意')}</span>
+            </div>
+            <div className={`studio-drama-step${activeEpisodeId ? ' is-done' : ''}`}>
+              <StudioTag>02</StudioTag>
+              <span>{t('AI 剧本与角色圣经')}</span>
+            </div>
+            <div className={`studio-drama-step${shots.length > 0 ? ' is-done' : ''}`}>
+              <StudioTag>03</StudioTag>
+              <span>{t('十要素分镜板')}</span>
+            </div>
+            <div className={`studio-drama-step${pushedProjectId ? ' is-done' : ''}`}>
+              <StudioTag>04</StudioTag>
+              <span>{t('连续性检查与剪辑')}</span>
+            </div>
+          </div>
+
+          <section className="studio-drama-ai-card" data-testid="drama-llm-scene-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <strong>{t('AI 场景灵感一键生成漫剧（LLM）')}</strong>
+              <div className="studio-drama-group">
+                <StudioSelect
+                  size="small"
+                  aria-label={t('漫剧题材风格')}
+                  value={genre}
+                  options={[
+                    { label: t('赛博科幻'), value: '赛博科幻' },
+                    { label: t('现代职场科普'), value: '现代职场科普' },
+                    { label: t('古风悬疑'), value: '古风悬疑' },
+                    { label: t('品牌微电影'), value: '品牌微电影' },
+                  ]}
+                  onChange={setGenre}
+                />
+                <StudioSelect
+                  size="small"
+                  aria-label={t('目标分镜数')}
+                  value={targetShots}
+                  options={[
+                    { label: `4 ${t('镜头')}`, value: '4' },
+                    { label: `6 ${t('镜头')}`, value: '6' },
+                    { label: `8 ${t('镜头')}`, value: '8' },
+                  ]}
+                  onChange={setTargetShots}
+                />
+              </div>
+            </div>
+            <StudioTextArea
+              rows={2}
+              value={sceneIdea}
+              aria-label={t('输入简单场景创意')}
+              onChange={setSceneIdea}
+              placeholder={t('输入一个简单场景或故事梗概（如：空间站深夜能源警报响起），自动通过 LLM 生成多段剧本、固定角色圣经与十要素分镜')}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <StudioButton
+                disabled={!sceneIdea.trim()}
+                loading={generatingLLM}
+                onClick={() => void handleGenerateFromScene(false)}
+              >
+                {t('仅生成剧本与角色圣经')}
+              </StudioButton>
+              <StudioButton
+                variant="primary"
+                disabled={!sceneIdea.trim()}
+                loading={generatingLLM}
+                onClick={() => void handleGenerateFromScene(true)}
+              >
+                {t('LLM 一键生成剧本与全套分镜')}
+              </StudioButton>
+            </div>
+          </section>
+
+          <div className="studio-drama-columns">
           {/* Left Column: Script Source Anchors */}
           <div className="studio-drama-col">
             <StudioCard title={t('剧本原文溯源锚点')} eyebrow={`${activeEpisode?.paragraphs_json?.length ?? 0} ${t('段落')}`}>
@@ -424,7 +565,7 @@ export function DramaStudioPage() {
                     </button>
                   )
                 })}
-                <hr style={{ borderColor: 'var(--studio-border)', width: '100%' }} />
+                <hr style={{ borderColor: 'var(--studio-hairline)', width: '100%' }} />
                 <StudioInput
                   value={epTitle}
                   onChange={setEpTitle}
@@ -447,7 +588,20 @@ export function DramaStudioPage() {
 
           {/* Center Column: Ten-Element Director Storyboard Cards */}
           <div className="studio-drama-col">
-            <StudioCard title={t('十要素导演分镜板')} eyebrow={`${shots.length} ${t('镜头')}`}>
+            <StudioCard
+              title={t('十要素导演分镜板')}
+              eyebrow={`${shots.length} ${t('镜头')}`}
+              extra={
+                <StudioButton
+                  size="small"
+                  disabled={!activeEpisodeId}
+                  loading={busy}
+                  onClick={() => void handleAutoStoryboard()}
+                >
+                  {t('LLM 自动拆解十要素分镜')}
+                </StudioButton>
+              }
+            >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="studio-ten-grid">
                   <StudioField label={t('镜头名称')}>
@@ -583,6 +737,7 @@ export function DramaStudioPage() {
             </StudioCard>
           </div>
         </div>
+        </>
       )}
     </div>
   )

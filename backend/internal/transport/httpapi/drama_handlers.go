@@ -250,3 +250,45 @@ func handlePushDramaEpisodeToEditor(svc *dramaapp.Service) http.HandlerFunc {
 		WriteJSON(w, http.StatusCreated, map[string]any{"editor_project_id": projID, "clips_count": count})
 	}
 }
+
+func handleGenerateDramaFromScene(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.GenerateFromSceneInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.GenerateEpisodeFromScene(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, res)
+	}
+}
+
+func handleGenerateDramaStoryboard(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		res, err := svc.GenerateStoryboardFromEpisode(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, res)
+	}
+}

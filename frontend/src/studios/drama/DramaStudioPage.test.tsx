@@ -125,6 +125,54 @@ describe('DramaStudioPage', () => {
       if (url.endsWith('/api/v1/drama/episodes/ep_1/push-editor') && method === 'POST') {
         return Response.json({ editor_project_id: 'ed_proj_88', clips_count: 1 }, { status: 201 })
       }
+      if (url.endsWith('/api/v1/drama/series/ser_1/generate-script') && method === 'POST') {
+        return Response.json(
+          {
+            episode: {
+              id: 'ep_llm',
+              series_id: 'ser_1',
+              episode_number: 2,
+              title: '第2集 · AI 警报危机',
+              script_text: '林岚：反应堆冷却异常，立刻切换备用链路！',
+              paragraphs_json: [
+                { id: 'para_llm_1', index: 1, speaker: '林岚', text: '反应堆冷却异常，立刻切换备用链路！' },
+              ],
+              created_at: '',
+              updated_at: '',
+            },
+            assets: [],
+            shots: [
+              {
+                id: 'shot_llm_1',
+                episode_id: 'ep_llm',
+                sequence_no: 1,
+                source_paragraph_id: 'para_llm_1',
+                title: 'AI 生成主控室警报镜头',
+                ten_elements_json: {
+                  shot_size: '特写',
+                  camera_angle: '平视',
+                  camera_movement: '缓慢推进',
+                  subject_action: '林岚注视红色告警控制台',
+                  dialogue: '反应堆冷却异常，立刻切换备用链路！',
+                  lighting: '红蓝警示交替光',
+                  atmosphere: '紧张科幻',
+                  sound_fx: '警报蜂鸣声',
+                  duration_sec: 4,
+                  aspect_ratio: '16:9',
+                },
+                pinned_assets_json: [],
+                candidates_json: [],
+                selected_candidate_id: '',
+                status: 'draft',
+                created_at: '',
+                updated_at: '',
+              },
+            ],
+            engine_source: 'gpt-4o',
+          },
+          { status: 201 },
+        )
+      }
       return Response.json({})
     })
 
@@ -144,5 +192,14 @@ describe('DramaStudioPage', () => {
     // Push to Editor
     fireEvent.click(screen.getByRole('button', { name: '一键推送至剪辑台' }))
     await waitFor(() => expect(screen.getByText(/ed_proj_88/)).toBeTruthy())
+
+    // LLM one-click scene -> script + storyboard generation
+    fireEvent.change(screen.getByLabelText('输入简单场景创意'), {
+      target: { value: '空间站深夜能源异常警报' },
+    })
+    const llmBtn = await waitFor(() => screen.getByRole('button', { name: 'LLM 一键生成剧本与全套分镜' }))
+    fireEvent.click(llmBtn)
+    await waitFor(() => expect(screen.getByText('#1 AI 生成主控室警报镜头')).toBeTruthy())
+    expect(screen.getByText(/AI 漫剧生成完成/)).toBeTruthy()
   })
 })

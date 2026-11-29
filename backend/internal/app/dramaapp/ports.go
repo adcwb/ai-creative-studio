@@ -87,3 +87,73 @@ type Store interface {
 	GetShot(ctx context.Context, episodeID, shotID string) (*drama.Shot, error)
 	UpsertShot(ctx context.Context, sh drama.Shot) (*drama.Shot, error)
 }
+
+type GeneratedAssetSpec struct {
+	Kind        drama.AssetKind `json:"kind"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	VoiceID     string          `json:"voice_id,omitempty"`
+}
+
+type GeneratedShotSpec struct {
+	ParagraphIndex int               `json:"paragraph_index"`
+	Title          string            `json:"title"`
+	TenElements    drama.TenElements `json:"ten_elements"`
+}
+
+type GenerateScriptRequest struct {
+	SeriesTitle  string `json:"series_title"`
+	WorldSetting string `json:"world_setting"`
+	StyleGuide   string `json:"style_guide"`
+	SceneIdea    string `json:"scene_idea"`
+	Genre        string `json:"genre"`
+	TargetShots  int    `json:"target_shots"`
+}
+
+type GeneratedScriptResult struct {
+	EpisodeTitle string               `json:"episode_title"`
+	ScriptText   string               `json:"script_text"`
+	Assets       []GeneratedAssetSpec `json:"assets"`
+	Shots        []GeneratedShotSpec  `json:"shots"`
+	EngineSource string               `json:"engine_source"`
+}
+
+type GenerateStoryboardRequest struct {
+	SeriesTitle string                  `json:"series_title"`
+	Episode     drama.Episode           `json:"episode"`
+	Assets      []drama.BibleAsset      `json:"assets"`
+	Paragraphs  []drama.ScriptParagraph `json:"paragraphs"`
+	TargetShots int                     `json:"target_shots"`
+}
+
+type GenerateStoryboardResult struct {
+	Shots        []GeneratedShotSpec `json:"shots"`
+	EngineSource string              `json:"engine_source"`
+}
+
+type ScriptGenerator interface {
+	GenerateScript(ctx context.Context, req GenerateScriptRequest) (*GeneratedScriptResult, error)
+	GenerateStoryboard(ctx context.Context, req GenerateStoryboardRequest) (*GenerateStoryboardResult, error)
+}
+
+type GenerateFromSceneInput struct {
+	EpisodeNumber  int    `json:"episode_number,omitempty"`
+	EpisodeTitle   string `json:"episode_title,omitempty"`
+	SceneIdea      string `json:"scene_idea"`
+	Genre          string `json:"genre,omitempty"`
+	TargetShots    int    `json:"target_shots,omitempty"`
+	AutoStoryboard bool   `json:"auto_storyboard"`
+}
+
+type GenerateFromSceneResult struct {
+	Episode      drama.Episode      `json:"episode"`
+	Assets       []drama.BibleAsset `json:"assets"`
+	Shots        []drama.Shot       `json:"shots"`
+	EngineSource string             `json:"engine_source"`
+}
+
+type GenerateStoryboardResultPayload struct {
+	EpisodeID    string       `json:"episode_id"`
+	Shots        []drama.Shot `json:"shots"`
+	EngineSource string       `json:"engine_source"`
+}

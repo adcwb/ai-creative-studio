@@ -332,4 +332,65 @@ describe('AdminShell and IAM console', () => {
     expect(screen.getByText('role:role_designer')).toBeTruthy()
     expect(screen.getByText('req_12345')).toBeTruthy()
   })
+
+  it('supports collapsible tree navigation and expand/collapse all in AdminShell', () => {
+    useSessionStore.setState({
+      status: 'ready',
+      session: {
+        authenticated: true,
+        user: {
+          id: 'usr_admin',
+          username: 'admin',
+          display_name: '超级管理员',
+          email: 'admin@studio.corp',
+          status: 'active',
+          auth_provider: 'local',
+          role_codes: ['super_admin'],
+          group_ids: [],
+          created_at: '2026-11-28T00:00:00Z',
+        },
+        permissions: ['menu:admin:console', 'iam:departments:manage'],
+        data_scope: 5,
+        is_super_admin: true,
+        csrf_token: 'csrf_admin',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: [],
+      },
+      error: undefined,
+    })
+
+    render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/admin/catalog/providers']}>
+          <Routes>
+            <Route path="/admin" element={<AdminShell />}>
+              <Route path="catalog/providers" element={<div>Providers View</div>} />
+              <Route path="iam/departments" element={<div>Departments View</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    const catalogToggle = screen.getByTestId('admin-tree-group-catalog')
+    expect(catalogToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('供应商与 GPU 算力节点')).toBeTruthy()
+
+    const opsToggle = screen.getByTestId('admin-tree-group-ops')
+    expect(opsToggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(opsToggle)
+    expect(opsToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('用量台账与安全审计')).toBeNull()
+
+    fireEvent.click(opsToggle)
+    expect(opsToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('用量台账与安全审计')).toBeTruthy()
+
+    const toggleAll = screen.getByTestId('admin-tree-toggle-all')
+    expect(toggleAll.textContent).toBe('全部收起')
+    fireEvent.click(toggleAll)
+    expect(screen.queryByText('用量台账与安全审计')).toBeNull()
+    expect(toggleAll.textContent).toBe('全部展开')
+  })
 })

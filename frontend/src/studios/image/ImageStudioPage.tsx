@@ -1,0 +1,547 @@
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
+import { Link, useOutletContext } from 'react-router-dom'
+import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
+import { StudioButton } from '../../design-system/components/StudioButton'
+import { StudioCard } from '../../design-system/components/StudioCard'
+import { StudioEmpty } from '../../design-system/components/StudioEmpty'
+import { StudioError } from '../../design-system/components/StudioError'
+import { StudioField } from '../../design-system/components/StudioField'
+import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
+import { StudioSelect } from '../../design-system/components/StudioSelect'
+import { StudioTag } from '../../design-system/components/StudioTag'
+import { useI18n } from '../../i18n'
+import { createLibraryAsset } from '../../services/assets'
+import {
+  listOwnTasks,
+  listPublicSlots,
+  submitTask,
+  type ResolvedSlotView,
+  type TaskItem,
+} from '../../services/catalog'
+import { useShellStore } from '../../stores/shell'
+import './image.css'
+
+interface StylePreset {
+  id: string
+  title: string
+  subtitle: string
+  prompt: string
+  negativePrompt: string
+  aspectRatio: string
+}
+
+const IMAGE_PRESETS: StylePreset[] = [
+  {
+    id: 'product',
+    title: '商业产品主视觉',
+    subtitle: '极简影棚光影 · 金属玻璃质感',
+    prompt: '极简工业设计旗舰硬件产品特写，拉丝钛金属与磨砂玻璃材质，中性灰影棚三点布光，85mm 定焦微距，纯净背景，高解析细节',
+    negativePrompt: '杂乱背景，低清晰度，畸变，水印',
+    aspectRatio: '16:9',
+  },
+  {
+    id: 'poster',
+    title: '品牌宣发海报',
+    subtitle: '留白构图 · 适配海报图层叠加',
+    prompt: '现代科技品牌发布会主视觉海报底图，上部预留文字排版安全区，深邃曜石质感搭配克制光线，高对比几何构图',
+    negativePrompt: '杂乱文字，logo 涂抹，过曝',
+    aspectRatio: '3:4',
+  },
+  {
+    id: 'architecture',
+    title: '极简建筑摄影',
+    subtitle: 'D65 自然光 · 几何纵深',
+    prompt: '当代美术馆清水混凝土建筑中庭，D65 标准日光斜射光影，建筑摄影移轴透视，无畸变，柔和氛围',
+    negativePrompt: '行人喧闹，色彩失真，HDR 过度',
+    aspectRatio: '16:9',
+  },
+  {
+    id: 'character',
+    title: '角色三视图设定',
+    subtitle: '故事圣经 · 统一服饰与比例',
+    prompt: '企业科普虚拟主讲人正面、侧面、背面三视图设定图，统一中性灰白底图，干练深蓝科技风工装外套，面部五官清晰稳定',
+    negativePrompt: '多头多手，比例失调，背景杂物',
+    aspectRatio: '1:1',
+  },
+]
+
+const FALLBACK_IMAGE_SLOTS: Array<{ label: string; value: string; ratios: string[]; resolutions: string[]; maxRef: number }> = [
+  {
+    label: '文生图主力引擎 (canvas_text_to_image)',
+    value: 'canvas_text_to_image',
+    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4'],
+    resolutions: ['1k', '2k'],
+    maxRef: 4,
+  },
+  {
+    label: '图像生成标准引擎 (image_generate)',
+    value: 'image_generate',
+    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4'],
+    resolutions: ['1k', '2k'],
+    maxRef: 4,
+  },
+]
+
+/**
+ * Dedicated Image Creation Studio with capability-aware parameters, presets, reference drop, and history reuse.
+ */
+export function ImageStudioPage() {
+  const { t } = useI18n()
+  const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
+  const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
+
+  const [slots, setSlots] = useState<ResolvedSlotView[]>([])
+  const [tasks, setTasks] = useState<TaskItem[]>([])
+  const [slotCode, setSlotCode] = useState('canvas_text_to_image')
+  const [prompt, setPrompt] = useState('')
+  const [negativePrompt, setNegativePrompt] = useState('')
+  const [aspectRatio, setAspectRatio] = useState('16:9')
+  const [resolution, setResolution] = useState('1k')
+  const [batchCount, setBatchCount] = useState('1')
+  const [seed, setSeed] = useState('')
+  const [refInputUrl, setRefInputUrl] = useState('')
+  const [refImages, setRefImages] = useState<Array<{ id: string; name: string; url: string }>>([])
+  const [dropActive, setDropActive] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState<unknown>(null)
+
+  const refreshAll = useCallback(async () => {
+    setError(null)
+    try {
+      const [slotList, taskList] = await Promise.all([listPublicSlots(), listOwnTasks()])
+      const imageSlots = slotList.filter(
+        (item) =>
+          item.binding.modality === 'image_generation' ||
+          item.binding.modality === 'image_inpaint' ||
+          item.binding.slot_code.includes('image'),
+      )
+      setSlots(imageSlots)
+      if (imageSlots[0] && !imageSlots.some((s) => s.binding.slot_code === slotCode)) {
+        setSlotCode(imageSlots[0].binding.slot_code)
+      }
+      setTasks(
+        taskList.filter(
+          (tk) =>
+            tk.slot_code.includes('image') || tk.slot_code.startsWith('canvas_'),
+        ),
+      )
+    } catch (err) {
+      setError(err)
+    }
+  }, [slotCode])
+
+  useEffect(() => {
+    void refreshAll()
+  }, [refreshAll])
+
+  const activeSlot = useMemo(
+    () => slots.find((s) => s.binding.slot_code === slotCode) ?? null,
+    [slotCode, slots],
+  )
+
+  const allowedRatios = useMemo(() => {
+    const specRatios = activeSlot?.primary?.capability_spec.aspectRatios
+    if (specRatios && specRatios.length > 0) return specRatios
+    return ['1:1', '16:9', '9:16', '4:3', '3:4']
+  }, [activeSlot])
+
+  const allowedResolutions = useMemo(() => {
+    const specRes = activeSlot?.primary?.capability_spec.resolutions
+    if (specRes && specRes.length > 0) return specRes
+    return ['1k', '2k']
+  }, [activeSlot])
+
+  const maxRefImages = activeSlot?.primary?.capability_spec.maxReferenceImages ?? 4
+
+  useEffect(() => {
+    if (!allowedRatios.includes(aspectRatio)) {
+      setAspectRatio(allowedRatios[0] ?? '16:9')
+    }
+  }, [allowedRatios, aspectRatio])
+
+  useEffect(() => {
+    if (!allowedResolutions.includes(resolution)) {
+      setResolution(allowedResolutions[0] ?? '1k')
+    }
+  }, [allowedResolutions, resolution])
+
+  const slotOptions = useMemo(() => {
+    if (slots.length > 0) {
+      return slots.map((s) => ({
+        label: `${s.binding.display_name || s.binding.slot_code}${s.model_code ? ` · ${s.model_code}` : ''}`,
+        value: s.binding.slot_code,
+      }))
+    }
+    return FALLBACK_IMAGE_SLOTS.map((s) => ({ label: s.label, value: s.value }))
+  }, [slots])
+
+  const handleApplyPreset = (preset: StylePreset) => {
+    setPrompt(t(preset.prompt))
+    setNegativePrompt(t(preset.negativePrompt))
+    if (allowedRatios.includes(preset.aspectRatio)) {
+      setAspectRatio(preset.aspectRatio)
+    }
+    setNotice(`${t('已应用视觉模板')}: ${t(preset.title)}`)
+  }
+
+  const handleEnhancePrompt = () => {
+    const base = prompt.trim()
+    if (!base) return
+    if (base.includes('8K')) return
+    setPrompt(`${base}，商业影棚级布光，精细材质纹理，构图稳定`)
+    setNotice(t('已优化图像提示词细节描述'))
+  }
+
+  const handleAddReferenceUrl = () => {
+    const url = refInputUrl.trim()
+    if (!url || refImages.length >= maxRefImages) return
+    setRefImages((prev) => [
+      ...prev,
+      { id: `ref_${Date.now()}`, name: url.split('/').pop() || url, url },
+    ])
+    setRefInputUrl('')
+  }
+
+  const handleReferenceDrop = (event: DragEvent<HTMLDivElement>) => {
+    setDropActive(false)
+    const raw = event.dataTransfer?.getData(STUDIO_ASSET_DRAG_MIME)
+    if (!raw || refImages.length >= maxRefImages) return
+    event.preventDefault()
+    try {
+      const asset = JSON.parse(raw) as StudioAssetItem
+      setRefImages((prev) => [
+        ...prev,
+        {
+          id: asset.id,
+          name: asset.name,
+          url: `s3://studio/assets/${asset.id}`,
+        },
+      ])
+      setNotice(`${t('已添加参考图')}: ${asset.name}`)
+    } catch {
+      // ignore invalid drag payload
+    }
+  }
+
+  const handleSubmit = async () => {
+    if (!prompt.trim()) return
+    const count = Math.min(4, Math.max(1, Number(batchCount) || 1))
+    setBusy(true)
+    setError(null)
+    try {
+      const created: TaskItem[] = []
+      const baseSeed = seed.trim() ? Number(seed.trim()) : undefined
+      for (let i = 0; i < count; i += 1) {
+        const task = await submitTask({
+          idempotency_key: `img_${Date.now()}_${i}`,
+          workspace_id: workspaceId,
+          slot_code: slotCode,
+          capability_id: activeSlot?.primary?.id ?? undefined,
+          params: {
+            prompt: prompt.trim(),
+            aspect_ratio: aspectRatio,
+            resolution,
+            reference_image_count: refImages.length,
+            extra: {
+              negative_prompt: negativePrompt.trim() || undefined,
+              seed: baseSeed !== undefined && !Number.isNaN(baseSeed) ? baseSeed + i : undefined,
+              reference_urls: refImages.map((r) => r.url),
+            },
+          },
+        })
+        created.push(task)
+      }
+      setTasks((prev) => [...created, ...prev])
+      setNotice(`${t('已提交图像生成任务')}: ${created.length}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleReuseTask = (task: TaskItem) => {
+    const payload = (task.payload_json ?? {}) as Record<string, unknown>
+    const params = (payload.params as Record<string, unknown> | undefined) ?? payload
+    if (typeof params.prompt === 'string') setPrompt(params.prompt)
+    if (typeof params.aspect_ratio === 'string' && allowedRatios.includes(params.aspect_ratio)) {
+      setAspectRatio(params.aspect_ratio)
+    }
+    if (typeof params.resolution === 'string' && allowedResolutions.includes(params.resolution)) {
+      setResolution(params.resolution)
+    }
+    setSlotCode(task.slot_code)
+    setNotice(t('已回填该任务创作参数'))
+  }
+
+  const handleSaveToAssets = async (task: TaskItem) => {
+    setError(null)
+    try {
+      const resultUrl =
+        typeof task.result_json?.media_url === 'string'
+          ? task.result_json.media_url
+          : `s3://studio/renders/${task.id}.png`
+      const promptText = String(
+        ((task.payload_json?.params as Record<string, unknown> | undefined)?.prompt ??
+          task.payload_json?.prompt ??
+          task.id),
+      )
+      await createLibraryAsset({
+        workspace_id: workspaceId,
+        scope: 'dept',
+        kind: 'prop',
+        name: promptText.slice(0, 28) || task.id,
+        media_url: resultUrl,
+        meta: task.slot_code,
+      })
+      setNotice(`${t('已保存至企业素材库')}: ${task.id}`)
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  return (
+    <div className="studio-image-page">
+      <header className="studio-page-header">
+        <div>
+          <h1>{t('图像创作工作台')}</h1>
+          <p>{t('描述画面主体、预设构图模板与参考图约束，快速生成可复用企业图像资产。')}</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <StudioTag>{`${tasks.length} ${t('次创作探索')}`}</StudioTag>
+          <Link to="/studio/canvas">
+            <StudioButton>{t('进入无限画布精修')}</StudioButton>
+          </Link>
+        </div>
+      </header>
+
+      {error ? <StudioError error={error} /> : null}
+      {notice && (
+        <div>
+          <StudioTag tone="success">{notice}</StudioTag>
+        </div>
+      )}
+
+      <div className="studio-image-grid">
+        <StudioCard
+          title={t('图像生成控制台')}
+          eyebrow={activeSlot?.model_code || slotCode}
+          extra={
+            <StudioButton size="small" disabled={!prompt.trim()} onClick={handleEnhancePrompt}>
+              {t('增强描述词')}
+            </StudioButton>
+          }
+        >
+          <div className="studio-form-stack">
+            <StudioField label={t('生成模型槽位')}>
+              {(props) => (
+                <StudioSelect
+                  id={props.id}
+                  value={slotCode}
+                  options={slotOptions}
+                  onChange={setSlotCode}
+                />
+              )}
+            </StudioField>
+
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--studio-muted)' }}>
+                {t('企业视觉预设模板')}
+              </div>
+              <div className="studio-image-presets">
+                {IMAGE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="studio-image-preset-btn"
+                    onClick={() => handleApplyPreset(preset)}
+                  >
+                    <strong>{t(preset.title)}</strong>
+                    <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t(preset.subtitle)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <StudioField label={t('画面提示词')} required>
+              {(props) => (
+                <StudioTextArea
+                  {...props}
+                  rows={3}
+                  value={prompt}
+                  onChange={setPrompt}
+                  placeholder={t('描述画面主体、场景材质、光线构图与摄影风格')}
+                />
+              )}
+            </StudioField>
+
+            <StudioField label={t('反向提示词（排除元素）')}>
+              {(props) => (
+                <StudioInput
+                  {...props}
+                  value={negativePrompt}
+                  onChange={setNegativePrompt}
+                  placeholder={t('例如：水印，低画质，多余手指，背景杂物')}
+                />
+              )}
+            </StudioField>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+              <StudioField label={t('画幅比例')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={aspectRatio}
+                    options={allowedRatios.map((r) => ({ label: r, value: r }))}
+                    onChange={setAspectRatio}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('输出分辨率')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={resolution}
+                    options={allowedResolutions.map((r) => ({ label: r.toUpperCase(), value: r }))}
+                    onChange={setResolution}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('生成张数')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={batchCount}
+                    options={['1', '2', '3', '4'].map((n) => ({ label: `${n} ${t('张')}`, value: n }))}
+                    onChange={setBatchCount}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('随机种子（选填）')}>
+                {(props) => (
+                  <StudioInput {...props} type="number" value={seed} onChange={setSeed} placeholder="Auto" />
+                )}
+              </StudioField>
+            </div>
+
+            <div
+              className={`studio-image-ref-zone${dropActive ? ' is-drop-active' : ''}`}
+              data-testid="image-ref-drop-zone"
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types?.includes(STUDIO_ASSET_DRAG_MIME)) {
+                  e.preventDefault()
+                  setDropActive(true)
+                }
+              }}
+              onDragLeave={() => setDropActive(false)}
+              onDrop={handleReferenceDrop}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>
+                  {`${t('参考图约束')} (${refImages.length} / ${maxRefImages})`}
+                </span>
+                <span style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
+                  {t('支持从左侧资产抽屉拖入参考图')}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <StudioInput
+                  value={refInputUrl}
+                  aria-label={t('参考图地址')}
+                  placeholder="s3://studio/assets/ref.png"
+                  onChange={setRefInputUrl}
+                />
+                <StudioButton
+                  disabled={!refInputUrl.trim() || refImages.length >= maxRefImages}
+                  onClick={handleAddReferenceUrl}
+                >
+                  {t('添加参考图')}
+                </StudioButton>
+              </div>
+              {refImages.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {refImages.map((ref) => (
+                    <StudioButton
+                      key={ref.id}
+                      size="small"
+                      onClick={() => setRefImages((prev) => prev.filter((item) => item.id !== ref.id))}
+                    >
+                      {`${ref.name} ×`}
+                    </StudioButton>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <StudioButton
+              variant="primary"
+              block
+              loading={busy}
+              disabled={!prompt.trim()}
+              onClick={() => void handleSubmit()}
+            >
+              {t('生成图像')}
+            </StudioButton>
+          </div>
+        </StudioCard>
+
+        <StudioCard
+          title={t('图像探索历史与任务队列')}
+          eyebrow={`${tasks.length} ${t('条记录')}`}
+          extra={
+            <StudioButton size="small" onClick={() => void refreshAll()}>
+              {t('刷新')}
+            </StudioButton>
+          }
+        >
+          {tasks.length === 0 ? (
+            <StudioEmpty
+              title={t('暂无图像探索记录')}
+              description={t('在左侧选择预设或输入画面描述词，点击“生成图像”提交任务。')}
+            />
+          ) : (
+            <div className="studio-image-task-list">
+              {tasks.map((task) => {
+                const payload = (task.payload_json ?? {}) as Record<string, unknown>
+                const params = (payload.params as Record<string, unknown> | undefined) ?? payload
+                const taskPrompt = String(params.prompt ?? task.slot_code)
+                const ratio = String(params.aspect_ratio ?? '16:9')
+                const res = String(params.resolution ?? '1k')
+                return (
+                  <div key={task.id} className="studio-image-task-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span className="studio-mono" style={{ fontSize: 12 }}>
+                        {task.id}
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <StudioTag>{task.slot_code}</StudioTag>
+                        <StudioTag>{`${ratio} · ${res}`}</StudioTag>
+                        <StudioTag tone={task.status === 'succeeded' ? 'success' : task.status === 'failed' ? 'error' : 'warning'}>
+                          {task.status}
+                        </StudioTag>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 13 }}>{taskPrompt}</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      <StudioButton size="small" onClick={() => handleReuseTask(task)}>
+                        {t('复用参数')}
+                      </StudioButton>
+                      <StudioButton size="small" onClick={() => void handleSaveToAssets(task)}>
+                        {t('保存至素材库')}
+                      </StudioButton>
+                      <Link to="/studio/canvas">
+                        <StudioButton size="small">{t('送入无限画布')}</StudioButton>
+                      </Link>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </StudioCard>
+      </div>
+    </div>
+  )
+}

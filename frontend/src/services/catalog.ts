@@ -302,6 +302,28 @@ export async function listOwnTasks(status?: string): Promise<TaskItem[]> {
   return res.items
 }
 
+export function submitTask(payload: {
+  idempotency_key: string
+  workspace_id: string
+  slot_code: string
+  capability_id?: string | null
+  params: {
+    prompt?: string
+    aspect_ratio?: string
+    resolution?: string
+    duration_seconds?: number
+    reference_image_count?: number
+    requires_inpaint_mask?: boolean
+    extra?: Record<string, unknown>
+  }
+}): Promise<TaskItem> {
+  return request<TaskItem>('/tasks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
 export async function listAllTasks(status?: string): Promise<TaskItem[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   const res = await request<{ items: TaskItem[] }>(`/admin/ops/tasks${query}`)

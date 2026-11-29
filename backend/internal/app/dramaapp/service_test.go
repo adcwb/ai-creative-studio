@@ -223,3 +223,44 @@ func TestContinuityBlocksStaleAssetAndPushesCleanEpisode(t *testing.T) {
 		t.Fatalf("expected clean push to editor, got proj=%q count=%d err=%v", projID, count, err)
 	}
 }
+
+func TestGenerateEpisodeFromSceneAndStoryboard(t *testing.T) {
+	store := newMemDramaStore()
+	editor := &fakeEditorPusher{}
+	svc := NewService(store, nil, editor, nil)
+	ctx := context.Background()
+	actor := iam.SubjectContext{
+		UserID:        "u1",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope: iam.ScopeDept,
+			PermissionSet: map[string]bool{
+				PermissionWorkspaceRead:  true,
+				PermissionWorkspaceWrite: true,
+			},
+		},
+	}
+
+	ser, err := svc.CreateSeries(ctx, actor, CreateSeriesInput{WorkspaceID: "ws_1", Title: "星港迷航"})
+	if err != nil {
+		t.Fatalf("CreateSeries failed: %v", err)
+	}
+
+	genRes, err := svc.GenerateEpisodeFromScene(ctx, actor, ser.ID, GenerateFromSceneInput{
+		SceneIdea:      "空间站深夜能源异常警报",
+		Genre:          "赛博科幻",
+		TargetShots:    4,
+		AutoStoryboard: true,
+	})
+	if err != nil {
+		t.Fatalf("GenerateEpisodeFromScene failed: %v", err)
+	}
+	if len(genRes.Episode.Paragraphs) == 0 || len(genRes.Assets) < 2 || len(genRes.Shots) == 0 {
+		t.Fatalf("expected paragraphs, assets, and shots, got ep=%d assets=%d shots=%d", len(genRes.Episode.Paragraphs), len(genRes.Assets), len(genRes.Shots))
+	}
+
+	sbRes, err := svc.GenerateStoryboardFromEpisode(ctx, actor, genRes.Episode.ID)
+	if err != nil || len(sbRes.Shots) == 0 {
+		t.Fatalf("expected generated storyboard shots, got len=%d err=%v", len(sbRes.Shots), err)
+	}
+}

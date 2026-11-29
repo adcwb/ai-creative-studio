@@ -3,7 +3,7 @@ import { canAccessAvatarStudio } from '../permissions'
 import type { SessionPayload } from '../services/iam'
 
 export interface StudioDomainNavItem {
-  id: 'home' | 'canvas' | 'drama' | 'editor' | 'audio' | 'avatar'
+  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'avatar'
   path: string
   label: string
   icon: IconName
@@ -13,6 +13,7 @@ export interface StudioDomainNavItem {
 
 export const STUDIO_DOMAINS: readonly StudioDomainNavItem[] = [
   { id: 'home', path: '/studio', label: '灵感首页', icon: 'spark', phase: 'Phase 1' },
+  { id: 'image', path: '/studio/image', label: '图像创作', icon: 'image', phase: 'Phase 3' },
   { id: 'canvas', path: '/studio/canvas', label: '无限画布', icon: 'layers', phase: 'Phase 3' },
   { id: 'drama', path: '/studio/drama', label: '漫剧工坊', icon: 'clapper', phase: 'Phase 4' },
   { id: 'editor', path: '/studio/editor', label: '剪辑合成', icon: 'timeline', phase: 'Phase 4' },
@@ -42,6 +43,7 @@ export interface AdminNavItem {
 export interface AdminNavGroup {
   key: string
   label: string
+  icon: IconName
   items: readonly AdminNavItem[]
 }
 
@@ -49,6 +51,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
     key: 'iam',
     label: '组织与权限',
+    icon: 'users',
     items: [
       { path: '/admin/iam/departments', label: '部门与成员管理' },
       { path: '/admin/iam/groups', label: '跨部门项目组' },
@@ -58,6 +61,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
     key: 'catalog',
     label: '模型与算力中心',
+    icon: 'cube',
     items: [
       { path: '/admin/catalog/providers', label: '供应商与 GPU 算力节点' },
       { path: '/admin/catalog/models', label: '模型能力目录' },
@@ -67,6 +71,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
     key: 'agentic',
     label: 'Agent · Skills · MCP',
+    icon: 'spark',
     items: [
       { path: '/admin/agent/skills', label: 'Skills 技能仓库' },
       { path: '/admin/agent/mcp', label: 'MCP 服务网关' },
@@ -76,6 +81,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
     key: 'ops',
     label: '运营监控与审计',
+    icon: 'shield',
     items: [
       { path: '/admin/ops/tasks', label: '异步任务与异常补偿' },
       { path: '/admin/ops/audit', label: '用量台账与安全审计' },

@@ -59,7 +59,7 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-pill: 999px;
-  --shell-topbar-height: 44px;
+  --shell-topbar-height: 48px;
   --shell-rail-width: 56px;
   --shell-inspector-width: 340px;
   --z-sticky: 20;
@@ -221,6 +221,31 @@ code {
   background: var(--studio-surface-2);
   color: var(--studio-ink);
   box-shadow: var(--studio-shadow-card);
+}
+
+.language-picker {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.language-picker select:where(:not([class*="ant-"])) {
+  width: auto;
+  min-width: 96px;
+  height: 28px;
+  padding: 0 26px 0 10px;
+  font-size: var(--text-xs);
+  line-height: 26px;
+  border: 1px solid var(--studio-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--studio-surface-2);
+  color: var(--studio-ink);
+  cursor: pointer;
+}
+
+.language-picker select:where(:not([class*="ant-"])):hover {
+  border-color: var(--studio-border-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -216,3 +216,44 @@ export async function pushEpisodeToEditor(
     { method: 'POST', body: '{}' },
   )
 }
+
+export interface GenerateDramaFromSceneResult {
+  episode: DramaEpisode
+  assets: BibleAsset[]
+  shots: DramaShot[]
+  engine_source: string
+}
+
+export interface GenerateDramaStoryboardResult {
+  episode_id: string
+  shots: DramaShot[]
+  engine_source: string
+}
+
+export async function generateDramaFromScene(
+  seriesId: string,
+  input: {
+    scene_idea: string
+    genre?: string
+    target_shots?: number
+    auto_storyboard: boolean
+  },
+): Promise<GenerateDramaFromSceneResult> {
+  return request<GenerateDramaFromSceneResult>(
+    `/drama/series/${encodeURIComponent(seriesId)}/generate-script`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function generateEpisodeStoryboard(
+  episodeId: string,
+): Promise<GenerateDramaStoryboardResult> {
+  return request<GenerateDramaStoryboardResult>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/generate-storyboard`,
+    { method: 'POST', body: '{}' },
+  )
+}

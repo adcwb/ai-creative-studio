@@ -17,6 +17,8 @@ export function StudioSelect({
   disabled,
   label,
   required,
+  size,
+  popupMatchSelectWidth = false,
   'aria-label': ariaLabel,
   'aria-describedby': describedBy,
   'aria-invalid': invalid,
@@ -29,6 +31,8 @@ export function StudioSelect({
   disabled?: boolean
   label?: string
   required?: boolean
+  size?: 'small' | 'middle' | 'large'
+  popupMatchSelectWidth?: boolean | number
   'aria-label'?: string
   'aria-describedby'?: string
   'aria-invalid'?: boolean | 'true' | 'false'
@@ -55,6 +59,7 @@ export function StudioSelect({
       virtual={false}
       suffix={<Icon name="chevron" />}
       onChange={onChange}
+      size={size}
       disabled={disabled}
       aria-label={ariaLabel ?? label}
       aria-describedby={describedBy}
@@ -63,7 +68,8 @@ export function StudioSelect({
       status={invalid ? 'error' : undefined}
       className="studio-select"
       classNames={{ input: 'studio-select-input' }}
-      popupMatchSelectWidth
+      popupMatchSelectWidth={popupMatchSelectWidth}
+      styles={{ popup: { root: { minWidth: 220 } } }}
       showSearch={{ optionFilterProp: 'label' }}
     />
   )

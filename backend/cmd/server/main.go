@@ -160,6 +160,7 @@ func run(parent context.Context) (resultErr error) {
 		audioService = audioapp.NewService(postgres.NewAudioRepo(pool), audioTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
 		editorService = editorapp.NewService(postgres.NewEditorRepo(pool), jianying.NewBuilder(), editorRenderBridge{svc: catalogService}, cryptoTokenGenerator{})
 		dramaService = dramaapp.NewService(postgres.NewDramaRepo(pool), dramaTaskBridge{svc: catalogService}, dramaEditorBridge{svc: editorService}, cryptoTokenGenerator{})
+		dramaService.SetScriptGenerator(einort.NewDramaScriptGenerator(catalogService, nil))
 		avatarService = avatarapp.NewService(postgres.NewAvatarRepo(pool), avatarTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
 		assetService = assetapp.NewService(postgres.NewAssetRepo(pool), cryptoTokenGenerator{})
 	}

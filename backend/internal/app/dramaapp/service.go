@@ -16,14 +16,20 @@ const (
 )
 
 type Service struct {
-	store  Store
-	tasks  TaskDispatcher
-	editor EditorPusher
-	ids    IDGenerator
+	store     Store
+	tasks     TaskDispatcher
+	editor    EditorPusher
+	ids       IDGenerator
+	scriptGen ScriptGenerator
 }
 
 func NewService(store Store, tasks TaskDispatcher, editor EditorPusher, ids IDGenerator) *Service {
 	return &Service{store: store, tasks: tasks, editor: editor, ids: ids}
+}
+
+// SetScriptGenerator injects an optional LLM screenplay & storyboard generator.
+func (s *Service) SetScriptGenerator(gen ScriptGenerator) {
+	s.scriptGen = gen
 }
 
 func requireRead(actor iam.SubjectContext) error {
@@ -448,4 +454,286 @@ func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectCont
 		return "", 0, err
 	}
 	return projID, len(clips), nil
+}
+
+// GenerateEpisodeFromScene turns a short creative scene prompt into a structured episode script,
+// Story Bible fixed assets, and optional linked 10-element storyboard shots.
+func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.SubjectContext, seriesID string, in GenerateFromSceneInput) (*GenerateFromSceneResult, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	idea := strings.TrimSpace(in.SceneIdea)
+	if idea == "" {
+		return nil, drama.ErrValidation("scene_idea", "场景创意描述不能为空")
+	}
+	ser, err := s.store.GetSeries(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+
+	targetShots := in.TargetShots
+	if targetShots <= 0 || targetShots > 12 {
+		targetShots = 4
+	}
+	genre := strings.TrimSpace(in.Genre)
+	if genre == "" {
+		genre = "现代科技漫剧"
+	}
+
+	var generated *GeneratedScriptResult
+	if s.scriptGen != nil {
+		generated, err = s.scriptGen.GenerateScript(ctx, GenerateScriptRequest{
+			SeriesTitle:  ser.Title,
+			WorldSetting: ser.WorldSetting,
+			StyleGuide:   ser.StyleGuide,
+			SceneIdea:    idea,
+			Genre:        genre,
+			TargetShots:  targetShots,
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		generated = fallbackGenerateScript(ser.Title, idea, genre, targetShots)
+	}
+
+	existingEps, err := s.store.ListEpisodes(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	epNumber := in.EpisodeNumber
+	if epNumber <= 0 {
+		epNumber = len(existingEps) + 1
+	}
+	epTitle := strings.TrimSpace(in.EpisodeTitle)
+	if epTitle == "" {
+		epTitle = strings.TrimSpace(generated.EpisodeTitle)
+	}
+	if epTitle == "" {
+		epTitle = fmt.Sprintf("第%d集", epNumber)
+	}
+
+	existingAssets, err := s.store.ListAssets(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	persistedAssets := make([]drama.BibleAsset, 0, len(generated.Assets))
+	for _, spec := range generated.Assets {
+		var matchID string
+		for _, ea := range existingAssets {
+			if strings.EqualFold(ea.Name, spec.Name) && ea.Kind == spec.Kind {
+				matchID = ea.ID
+				break
+			}
+		}
+		saved, upsertErr := s.UpsertAsset(ctx, actor, seriesID, UpsertAssetInput{
+			ID:          matchID,
+			Kind:        spec.Kind,
+			Name:        spec.Name,
+			Description: spec.Description,
+			VoiceID:     spec.VoiceID,
+		})
+		if upsertErr != nil {
+			return nil, upsertErr
+		}
+		persistedAssets = append(persistedAssets, *saved)
+	}
+
+	ep, err := s.CreateEpisode(ctx, actor, seriesID, CreateEpisodeInput{
+		EpisodeNumber: epNumber,
+		Title:         epTitle,
+		ScriptText:    generated.ScriptText,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var persistedShots []drama.Shot
+	if in.AutoStoryboard {
+		persistedShots, err = s.persistGeneratedShots(ctx, actor, ep, persistedAssets, generated.Shots)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if persistedShots == nil {
+		persistedShots = []drama.Shot{}
+	}
+
+	return &GenerateFromSceneResult{
+		Episode:      *ep,
+		Assets:       persistedAssets,
+		Shots:        persistedShots,
+		EngineSource: generated.EngineSource,
+	}, nil
+}
+
+// GenerateStoryboardFromEpisode decomposes an existing episode's script paragraphs into linked 10-element shots.
+func (s *Service) GenerateStoryboardFromEpisode(ctx context.Context, actor iam.SubjectContext, episodeID string) (*GenerateStoryboardResultPayload, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	assets, err := s.store.ListAssets(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+
+	var genRes *GenerateStoryboardResult
+	if s.scriptGen != nil {
+		genRes, err = s.scriptGen.GenerateStoryboard(ctx, GenerateStoryboardRequest{
+			SeriesTitle: ser.Title,
+			Episode:     *ep,
+			Assets:      assets,
+			Paragraphs:  ep.Paragraphs,
+			TargetShots: len(ep.Paragraphs),
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		genRes = fallbackGenerateStoryboard(ep.Paragraphs)
+	}
+
+	savedShots, err := s.persistGeneratedShots(ctx, actor, ep, assets, genRes.Shots)
+	if err != nil {
+		return nil, err
+	}
+	return &GenerateStoryboardResultPayload{
+		EpisodeID:    ep.ID,
+		Shots:        savedShots,
+		EngineSource: genRes.EngineSource,
+	}, nil
+}
+
+func (s *Service) persistGeneratedShots(ctx context.Context, actor iam.SubjectContext, ep *drama.Episode, assets []drama.BibleAsset, specs []GeneratedShotSpec) ([]drama.Shot, error) {
+	var pins []drama.AssetPinRef
+	for _, ast := range assets {
+		if ast.Kind == drama.AssetCharacter {
+			pins = append(pins, drama.AssetPinRef{
+				AssetID:       ast.ID,
+				AssetKind:     ast.Kind,
+				PinnedVersion: ast.LockedVer,
+				VoiceID:       ast.VoiceID,
+			})
+			break
+		}
+	}
+
+	saved := make([]drama.Shot, 0, len(specs))
+	for idx, spec := range specs {
+		paraID := ""
+		if len(ep.Paragraphs) > 0 {
+			pIdx := spec.ParagraphIndex
+			if pIdx < 0 || pIdx >= len(ep.Paragraphs) {
+				pIdx = idx % len(ep.Paragraphs)
+			}
+			paraID = ep.Paragraphs[pIdx].ID
+		}
+		ten := spec.TenElements
+		if ten.DurationSec <= 0 {
+			ten.DurationSec = 4
+		}
+		if ten.AspectRatio == "" {
+			ten.AspectRatio = "16:9"
+		}
+		sh, err := s.UpsertShot(ctx, actor, ep.ID, UpsertShotInput{
+			SequenceNo:        idx + 1,
+			SourceParagraphID: paraID,
+			Title:             spec.Title,
+			TenElements:       ten,
+			PinnedAssets:      pins,
+		})
+		if err != nil {
+			return nil, err
+		}
+		saved = append(saved, *sh)
+	}
+	return saved, nil
+}
+
+func fallbackGenerateScript(seriesTitle, sceneIdea, genre string, targetShots int) *GeneratedScriptResult {
+	scriptLines := []string{
+		fmt.Sprintf("旁白：在《%s》（%s）的世界中，故事围绕“%s”拉开帷幕。", seriesTitle, genre, sceneIdea),
+		"主角林岚：所有传感器都已校准，这一次我们必须在窗口期内完成部署。",
+		"搭档沈默：核心算力与画面通道全部就绪，主控屏信号稳定。",
+		"旁白：灯光聚焦主舞台，画面逐渐拉升，一场面向未来的创作序章正式开启。",
+	}
+	scriptText := strings.Join(scriptLines, "\n")
+	paras := drama.SplitScriptParagraphs(scriptText)
+	sb := fallbackGenerateStoryboard(paras)
+	if targetShots > 0 && len(sb.Shots) > targetShots {
+		sb.Shots = sb.Shots[:targetShots]
+	}
+	return &GeneratedScriptResult{
+		EpisodeTitle: "第1集 · " + trimTitle(sceneIdea, 16),
+		ScriptText:   scriptText,
+		Assets: []GeneratedAssetSpec{
+			{
+				Kind:        drama.AssetCharacter,
+				Name:        "林岚",
+				Description: "主角视觉导演，深灰极简工装外套，佩戴AR光学目镜",
+				VoiceID:     "voice_corp_narrator",
+			},
+			{
+				Kind:        drama.AssetScene,
+				Name:        trimTitle(sceneIdea, 18),
+				Description: fmt.Sprintf("%s核心主场景，低饱和光学暗房搭配冷暖双色光影", genre),
+			},
+		},
+		Shots:        sb.Shots,
+		EngineSource: "builtin_planner",
+	}
+}
+
+func fallbackGenerateStoryboard(paragraphs []drama.ScriptParagraph) *GenerateStoryboardResult {
+	movements := []string{"缓慢推进", "平摇横移", "轻微跟拍", "拉远全景"}
+	sizes := []string{"全景", "中近景", "特写", "大远景"}
+	shots := make([]GeneratedShotSpec, 0, len(paragraphs))
+	for i, p := range paragraphs {
+		dialogue := p.Text
+		if p.Speaker != "" {
+			dialogue = p.Speaker + "：" + p.Text
+		}
+		shots = append(shots, GeneratedShotSpec{
+			ParagraphIndex: i,
+			Title:          fmt.Sprintf("镜头 %d · %s", i+1, trimTitle(p.Text, 12)),
+			TenElements: drama.TenElements{
+				ShotSize:       sizes[i%len(sizes)],
+				CameraAngle:    "平视",
+				CameraMovement: movements[i%len(movements)],
+				SubjectAction:  p.Text,
+				Dialogue:       dialogue,
+				Lighting:       "柔和侧逆光",
+				Atmosphere:     "沉浸叙事感",
+				SoundFX:        "环境氛围音",
+				DurationSec:    4,
+				AspectRatio:    "16:9",
+			},
+		})
+	}
+	return &GenerateStoryboardResult{
+		Shots:        shots,
+		EngineSource: "builtin_planner",
+	}
+}
+
+func trimTitle(s string, maxRunes int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxRunes {
+		return string(r)
+	}
+	return string(r[:maxRunes])
 }

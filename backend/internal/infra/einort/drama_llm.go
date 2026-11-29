@@ -1,0 +1,189 @@
+package einort
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
+)
+
+// DramaScriptGenerator implements dramaapp.ScriptGenerator backed by configured LLM slots
+// ("drama.script" -> "copilot.planner") with a deterministic structured fallback when offline.
+type DramaScriptGenerator struct {
+	resolver   SlotResolver
+	httpClient *http.Client
+}
+
+var _ dramaapp.ScriptGenerator = (*DramaScriptGenerator)(nil)
+
+func NewDramaScriptGenerator(resolver SlotResolver, client *http.Client) *DramaScriptGenerator {
+	if client == nil {
+		client = &http.Client{Timeout: 45 * time.Second}
+	}
+	return &DramaScriptGenerator{resolver: resolver, httpClient: client}
+}
+
+func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.GenerateScriptRequest) (*dramaapp.GeneratedScriptResult, error) {
+	if slot := g.resolveLiveSlot(ctx); slot != nil {
+		prompt := fmt.Sprintf(
+			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，输出严格 JSON（不加 markdown 代码块）：\n"+
+				`{"episode_title":"第1集 ...","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":4,"aspect_ratio":"16:9"}}]}`,
+			req.SeriesTitle, req.WorldSetting, req.StyleGuide, req.Genre, req.SceneIdea,
+		)
+		if raw, err := g.callJSONCompletion(ctx, slot, prompt); err == nil {
+			var parsed dramaapp.GeneratedScriptResult
+			if jsonErr := json.Unmarshal([]byte(stripMarkdownFence(raw)), &parsed); jsonErr == nil && strings.TrimSpace(parsed.ScriptText) != "" {
+				parsed.EngineSource = slot.Model.ModelCode
+				return &parsed, nil
+			}
+		}
+	}
+	return buildStructuredScriptFallback(req), nil
+}
+
+func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req dramaapp.GenerateStoryboardRequest) (*dramaapp.GenerateStoryboardResult, error) {
+	if slot := g.resolveLiveSlot(ctx); slot != nil {
+		paraBytes, _ := json.Marshal(req.Paragraphs)
+		prompt := fmt.Sprintf(
+			"你是漫剧分镜导演。将系列《%s》分集《%s》的剧本段落 %s 拆解为逐镜十要素分镜数组，输出严格 JSON："+
+				`{"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":4,"aspect_ratio":"16:9"}}]}`,
+			req.SeriesTitle, req.Episode.Title, string(paraBytes),
+		)
+		if raw, err := g.callJSONCompletion(ctx, slot, prompt); err == nil {
+			var parsed dramaapp.GenerateStoryboardResult
+			if jsonErr := json.Unmarshal([]byte(stripMarkdownFence(raw)), &parsed); jsonErr == nil && len(parsed.Shots) > 0 {
+				parsed.EngineSource = slot.Model.ModelCode
+				return &parsed, nil
+			}
+		}
+	}
+	return buildStructuredStoryboardFallback(req.Paragraphs), nil
+}
+
+func (g *DramaScriptGenerator) resolveLiveSlot(ctx context.Context) *catalogapp.ResolvedSlotExecution {
+	if g.resolver == nil {
+		return nil
+	}
+	for _, code := range []string{"drama.script", "copilot.planner"} {
+		slot, err := g.resolver.ResolveSlotExecution(ctx, code)
+		if err == nil && slot != nil && slot.Provider.BaseURL != "" && slot.APIKey != "" {
+			return slot
+		}
+	}
+	return nil
+}
+
+func (g *DramaScriptGenerator) callJSONCompletion(ctx context.Context, slot *catalogapp.ResolvedSlotExecution, prompt string) (string, error) {
+	endpoint := strings.TrimRight(slot.Provider.BaseURL, "/") + "/chat/completions"
+	bodyMap := map[string]any{
+		"model": slot.Model.ModelCode,
+		"messages": []map[string]string{
+			{"role": "system", "content": "Always reply with valid JSON only."},
+			{"role": "user", "content": prompt},
+		},
+	}
+	rawBody, _ := json.Marshal(bodyMap)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+slot.APIKey)
+	resp, err := g.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("upstream drama llm HTTP %d", resp.StatusCode)
+	}
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	var decoded struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rawResp, &decoded); err != nil || len(decoded.Choices) == 0 {
+		return "", fmt.Errorf("invalid completion payload")
+	}
+	return decoded.Choices[0].Message.Content, nil
+}
+
+func stripMarkdownFence(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "```") {
+		if idx := strings.Index(trimmed, "\n"); idx != -1 {
+			trimmed = trimmed[idx+1:]
+		}
+		trimmed = strings.TrimSuffix(trimmed, "```")
+	}
+	return strings.TrimSpace(trimmed)
+}
+
+func buildStructuredScriptFallback(req dramaapp.GenerateScriptRequest) *dramaapp.GeneratedScriptResult {
+	idea := strings.TrimSpace(req.SceneIdea)
+	genre := strings.TrimSpace(req.Genre)
+	if genre == "" {
+		genre = "现代科技漫剧"
+	}
+	lines := []string{
+		fmt.Sprintf("旁白：围绕「%s」开启《%s》全新一集，风格基调定为%s。", idea, req.SeriesTitle, genre),
+		"林岚：所有视觉参数已经锁定，注意保持角色设定与光影连贯。",
+		"沈默：核心设备响应稳定，画面信号与声纹同步切入主时间轴。",
+		"旁白：镜头缓慢推进定格主视觉，全片进入高能推进节点。",
+	}
+	scriptText := strings.Join(lines, "\n")
+	paras := drama.SplitScriptParagraphs(scriptText)
+	sb := buildStructuredStoryboardFallback(paras)
+	if req.TargetShots > 0 && len(sb.Shots) > req.TargetShots {
+		sb.Shots = sb.Shots[:req.TargetShots]
+	}
+	return &dramaapp.GeneratedScriptResult{
+		EpisodeTitle: "第1集 · " + string([]rune(idea)[:min(len([]rune(idea)), 14)]),
+		ScriptText:   scriptText,
+		Assets: []dramaapp.GeneratedAssetSpec{
+			{Kind: drama.AssetCharacter, Name: "林岚", Description: "主角视觉导演，深蓝科技外套，三视图一致锁定", VoiceID: "voice_corp_narrator"},
+			{Kind: drama.AssetScene, Name: string([]rune(idea)[:min(len([]rune(idea)), 16)]), Description: fmt.Sprintf("%s核心主场景", genre)},
+		},
+		Shots:        sb.Shots,
+		EngineSource: "eino_planner_fallback",
+	}
+}
+
+func buildStructuredStoryboardFallback(paragraphs []drama.ScriptParagraph) *dramaapp.GenerateStoryboardResult {
+	sizes := []string{"全景", "中近景", "特写", "大远景"}
+	moves := []string{"缓慢推进", "平摇横移", "跟拍", "拉远"}
+	shots := make([]dramaapp.GeneratedShotSpec, 0, len(paragraphs))
+	for i, p := range paragraphs {
+		shots = append(shots, dramaapp.GeneratedShotSpec{
+			ParagraphIndex: i,
+			Title:          fmt.Sprintf("分镜 %d", i+1),
+			TenElements: drama.TenElements{
+				ShotSize:       sizes[i%len(sizes)],
+				CameraAngle:    "平视",
+				CameraMovement: moves[i%len(moves)],
+				SubjectAction:  p.Text,
+				Dialogue:       p.Text,
+				Lighting:       "柔和侧逆光",
+				Atmosphere:     "沉浸质感",
+				SoundFX:        "环境氛围音",
+				DurationSec:    4,
+				AspectRatio:    "16:9",
+			},
+		})
+	}
+	return &dramaapp.GenerateStoryboardResult{Shots: shots, EngineSource: "eino_planner_fallback"}
+}

@@ -100,6 +100,8 @@ export function StudioShell() {
           </span>
           <div className="studio-workspace-select">
             <StudioSelect
+              size="small"
+              popupMatchSelectWidth={false}
               aria-label={t('切换工作空间')}
               value={activeWorkspace?.id ?? ''}
               options={workspaceOptions}
@@ -253,7 +255,7 @@ export function StudioShell() {
             <Panel
               id="studio-inspector-panel"
               defaultSize="26%"
-              minSize="260px"
+              minSize="280px"
               maxSize="480px"
             >
               <aside className="studio-inspector-rail" aria-label={t('参数检查器')}>

@@ -118,7 +118,7 @@ export function LanguagePicker() {
   const { requestedLocale, setLocale, t } = useI18n()
   return (
     <label className="language-picker">
-      {t('语言')}
+      <span className="sr-only">{t('语言')}</span>
       <select
         aria-label={t('界面语言')}
         value={requestedLocale}

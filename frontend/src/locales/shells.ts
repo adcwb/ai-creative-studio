@@ -55,6 +55,10 @@ const messages: Record<string, string> = {
   '参考图上限': 'Max Reference Images',
   '支持蒙版局部重绘': 'Supports Inpaint Mask',
   '提示词上限': 'Max Prompt Chars',
+  '功能导航': 'Navigation',
+  '全部展开': 'Expand All',
+  '全部收起': 'Collapse All',
+  '图像创作': 'Image Studio',
 }
 
 export default messages

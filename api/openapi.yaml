@@ -1744,6 +1744,28 @@ paths:
         "201":
           description: Created episode
 
+  /api/v1/drama/series/{id}/generate-script:
+    post:
+      tags: [Drama]
+      operationId: generateDramaEpisodeFromScene
+      summary: Generate episode screenplay, Story Bible assets, and optional storyboard via LLM
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Generated episode script, assets, and storyboard shots
+
+  /api/v1/drama/episodes/{id}/generate-storyboard:
+    post:
+      tags: [Drama]
+      operationId: generateDramaStoryboard
+      summary: Decompose episode script paragraphs into 10-element storyboard shots via LLM
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Generated storyboard shots
+
   /api/v1/drama/episodes/{id}/shots:
     get:
       tags: [Drama]

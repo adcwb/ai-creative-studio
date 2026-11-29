@@ -26,6 +26,7 @@ import { ObsCleanStagePage } from './studios/avatar/ObsCleanStagePage'
 import { CanvasStudioPage } from './studios/canvas/CanvasStudioPage'
 import { DramaStudioPage } from './studios/drama/DramaStudioPage'
 import { EditorStudioPage } from './studios/editor/EditorStudioPage'
+import { ImageStudioPage } from './studios/image/ImageStudioPage'
 import { StudioHomePage } from './studios/StudioPages'
 
 export function AuthGate() {
@@ -85,6 +86,7 @@ const router = createBrowserRouter([
         element: <StudioShell />,
         children: [
           { index: true, element: <StudioHomePage /> },
+          { path: 'image', element: <ImageStudioPage /> },
           { path: 'canvas', element: <CanvasStudioPage /> },
           { path: 'drama', element: <DramaStudioPage /> },
           { path: 'editor', element: <EditorStudioPage /> },

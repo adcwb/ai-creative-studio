@@ -283,6 +283,11 @@ func TestPhase4DramaPushToEditorAndJianYingZipHTTP(t *testing.T) {
 	if recEp.Code != 201 {
 		t.Fatalf("create episode failed: %d %s", recEp.Code, recEp.Body.String())
 	}
+
+	recGen := doJSON(http.MethodPost, "/api/v1/drama/series/"+ser.ID+"/generate-script", `{"scene_idea":"AI摄影棚极速部署","auto_storyboard":true}`, cookie, sess.CSRFToken)
+	if recGen.Code != 201 {
+		t.Fatalf("generate-script failed: %d %s", recGen.Code, recGen.Body.String())
+	}
 	var ep drama.Episode
 	_ = json.Unmarshal(recEp.Body.Bytes(), &ep)
 
