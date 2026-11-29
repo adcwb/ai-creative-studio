@@ -1,0 +1,98 @@
+package editorapp
+
+import (
+	"context"
+	"testing"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/mediaengine/jianying"
+)
+
+type memEditorStore struct {
+	projects map[string]editor.Project
+}
+
+func newMemEditorStore() *memEditorStore {
+	return &memEditorStore{projects: make(map[string]editor.Project)}
+}
+
+func (m *memEditorStore) ListProjects(_ context.Context, wsID string) ([]editor.Project, error) {
+	var out []editor.Project
+	for _, p := range m.projects {
+		if p.WorkspaceID == wsID {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (m *memEditorStore) GetProject(_ context.Context, id string) (*editor.Project, error) {
+	p, ok := m.projects[id]
+	if !ok {
+		return nil, editor.ErrNotFound("剪辑项目不存在")
+	}
+	return &p, nil
+}
+
+func (m *memEditorStore) CreateProject(_ context.Context, p editor.Project) (*editor.Project, error) {
+	m.projects[p.ID] = p
+	return &p, nil
+}
+
+func (m *memEditorStore) UpdateProject(_ context.Context, p editor.Project) (*editor.Project, error) {
+	m.projects[p.ID] = p
+	return &p, nil
+}
+
+func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
+	store := newMemEditorStore()
+	svc := NewService(store, jianying.NewBuilder(), nil, nil)
+	ctx := context.Background()
+	actor := iam.SubjectContext{
+		UserID:        "u1",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope: iam.ScopeDept,
+			PermissionSet: map[string]bool{
+				PermissionWorkspaceRead:  true,
+				PermissionWorkspaceWrite: true,
+			},
+		},
+	}
+	noWrite := iam.SubjectContext{
+		UserID:        "u_ro",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope:  iam.ScopeDept,
+			PermissionSet: map[string]bool{PermissionWorkspaceRead: true},
+		},
+	}
+	if _, err := svc.CreateProject(ctx, noWrite, CreateProjectInput{WorkspaceID: "ws_demo", Title: "RO"}); err == nil {
+		t.Fatal("expected read-only user to be blocked on CreateProject")
+	}
+
+	proj, err := svc.ImportFromDrama(ctx, actor, "ws_demo", "量子黎明 · 第1集", []DramaClipImport{
+		{ShotID: "sh1", Title: "镜头1", MediaURL: "s3://studio/s1.mp4", DurationMS: 3000, Dialogue: "开机自检完成。", VoiceID: "voice_corp_narrator"},
+		{ShotID: "sh2", Title: "镜头2", MediaURL: "s3://studio/s2.mp4", DurationMS: 3000},
+	})
+	if err != nil {
+		t.Fatalf("ImportFromDrama failed: %v", err)
+	}
+	if len(proj.Tracks) != 4 || editor.ComputeTotalDurationMS(*proj) != 5600 {
+		t.Fatalf("unexpected imported project tracks/duration: %+v dur=%d", proj.Tracks, editor.ComputeTotalDurationMS(*proj))
+	}
+
+	taskID, updated, err := svc.TriggerRenderMP4(ctx, actor, proj.ID)
+	if err != nil || taskID == "" || updated.LastRenderURL == "" {
+		t.Fatalf("TriggerRenderMP4 failed: err=%v task=%q", err, taskID)
+	}
+
+	filename, rawZip, err := svc.ExportJianYingDraft(ctx, actor, proj.ID)
+	if err != nil || filename == "" {
+		t.Fatalf("ExportJianYingDraft failed: %v", err)
+	}
+	if err := jianying.ValidateDraftZip(rawZip, *updated); err != nil {
+		t.Fatalf("exported draft validation failed: %v", err)
+	}
+}

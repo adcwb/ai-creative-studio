@@ -36,7 +36,7 @@ type Detail struct {
 }
 
 func Configure(service string) {
-	if service != "api" && service != "worker" {
+	if service != "api" && service != "worker" && service != "studio-admin" {
 		service = "backend"
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", service))
@@ -46,7 +46,7 @@ func Configure(service string) {
 // errors that may contain database credentials, private paths or addresses.
 func StartupFailure(component string) {
 	switch component {
-	case "deployment_config", "tracing", "storage", "blob_storage", "execution", "providers", "pipeline", "authentication", "audit", "metrics", "worker_config", "worker_runtime", "serve":
+	case "deployment_config", "tracing", "database", "migration", "envelope", "blob_storage", "authentication", "http", "metrics", "worker_config", "worker_runtime", "serve":
 	default:
 		component = "unknown"
 	}
@@ -73,13 +73,29 @@ func For(code string, status int) Detail {
 	switch {
 	case code == "provider_timeout" || code == "execution_interrupted" || code == "internal_panic":
 		d.Category, d.Suggestion = "interrupted", "执行结果可能不确定。请核对已有任务和上游记录，确认后再决定是否显式重试。"
-	case code == "provider_not_ready" || code == "provider_unavailable" || code == "gateway_target_denied" || code == "gateway_model_required" || code == "model_selection_required" || code == "unsupported_capability":
+	case code == "department_cycle_denied":
+		if status == 409 {
+			d.Category, d.Suggestion = "conflict", "不能将部门移动至其自身或下级子部门下，请重新选择目标上级部门。"
+		} else {
+			d.Category, d.Suggestion = "input", "不能将部门移动至其自身或下级子部门下，请重新选择目标上级部门。"
+		}
+	case code == "department_not_empty" || code == "email_already_exists" || code == "role_in_use":
+		d.Category, d.Suggestion = "conflict", "目标资源存在关联或冲突，请刷新核对当前状态后再操作。"
+	case code == "invalid_data_scope" || code == "capability_constraint_violation":
+		d.Category, d.Suggestion = "input", "请核对数据范围级别或能力约束参数后重试。"
+	case code == "registration_domain_denied" || code == "registration_disabled" || code == "permission_denied" || code == "avatar_admin_required" || code == "user_disabled":
+		d.Category, d.Suggestion = "access", "当前操作受访问控制或账号策略限制，请核对登录身份、邮箱域名及角色权限。"
+	case code == "database_unavailable":
+		d.Category, d.Suggestion = "storage", "数据库暂不可用，请由管理员检查 PostgreSQL 连接及健康状态。"
+	case code == "envelope_error":
+		d.Category, d.Suggestion = "configuration", "请检查 KEK 密钥配置及信封加密状态。"
+	case code == "provider_not_ready" || code == "provider_unavailable" || code == "gateway_target_denied" || code == "gateway_model_required" || code == "unsupported_capability":
 		d.Category, d.Suggestion = "configuration", "请核对已启用的网关、模型能力、功能绑定及部署允许的目标地址；本地配置就绪不代表已经验证上游服务。"
-	case strings.HasPrefix(code, "provider_") || code == "invalid_provider_response" || code == "gateway_catalog_unavailable":
+	case strings.HasPrefix(code, "provider_") || code == "gateway_catalog_unavailable":
 		d.Category, d.Suggestion = "upstream", "请核对网关厂商、地址、模型和输入参数，并用上游请求编号查询供应商记录；此分类不能确定上游内部原因。"
 	case strings.Contains(code, "storage") || strings.Contains(code, "audit") || strings.Contains(code, "persistence"):
 		d.Category, d.Suggestion = "storage", "请由管理员检查存储及审计可用性；写入结果可能不确定，先刷新核对已有记录。"
-	case code == "startup_failed" || code == "model_key_unavailable" || strings.Contains(code, "config") || code == "provider_not_ready":
+	case code == "startup_failed" || code == "model_key_unavailable" || strings.Contains(code, "config"):
 		d.Category, d.Suggestion = "configuration", "请核对部署配置、数据库与目录权限、模型能力和功能绑定；不要在诊断信息中提供密钥或令牌。"
 	case status == 401 || status == 403 || strings.Contains(code, "denied") || strings.Contains(code, "auth"):
 		d.Category, d.Suggestion = "access", "请核对当前登录会话、工作空间和操作权限，必要时联系管理员。"
@@ -90,7 +106,7 @@ func For(code string, status int) Detail {
 	}
 	// A classification/hint is not proof of a supplier's internal root cause.
 	switch code {
-	case "invalid_json", "invalid_input", "invalid_key", "version_conflict", "idempotency_conflict":
+	case "invalid_json", "invalid_input", "invalid_key", "invalid_data_scope", "department_cycle_denied", "version_conflict", "idempotency_conflict", "email_already_exists", "department_not_empty", "role_in_use":
 		d.CauseKnown = true
 	}
 	return d
@@ -171,7 +187,7 @@ func Event(ctx context.Context, event, code, ref string, upstream *Upstream, kin
 	}
 	if len(kinds) > 0 {
 		switch kinds[0] {
-		case "image", "script", "storyboard", "creative", "alignment", "export", "story_check":
+		case "image", "script", "creative", "export", "video", "audio":
 			args = append(args, "task_kind", kinds[0])
 		}
 	}

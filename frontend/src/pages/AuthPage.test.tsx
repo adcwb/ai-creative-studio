@@ -1,0 +1,81 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { StudioTheme } from '../design-system/StudioTheme'
+import { useSessionStore } from '../stores/session'
+import { AuthPage } from './AuthPage'
+
+describe('AuthPage self-registration and login', () => {
+  it('renders self-registration with corporate domain hint and zero bulk-import UI', async () => {
+    useSessionStore.setState({
+      status: 'ready',
+      session: {
+        authenticated: false,
+        permissions: [],
+        data_scope: 0,
+        is_super_admin: false,
+        csrf_token: 'csrf_anon',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: ['studio.corp'],
+      },
+      error: undefined,
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          user: {
+            id: 'usr_1',
+            username: 'alice',
+            display_name: 'Alice',
+            email: 'alice@studio.corp',
+            status: 'pending_assignment',
+            auth_provider: 'local',
+            role_codes: ['designer'],
+            group_ids: [],
+            created_at: '2026-11-28T00:00:00Z',
+          },
+          permissions: ['menu:studio:home'],
+          data_scope: 1,
+          is_super_admin: false,
+          csrf_token: 'csrf_1',
+          workspaces: [],
+          registration_enabled: true,
+          allowed_email_domains: ['studio.corp'],
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const { container } = render(
+      <StudioTheme appearance="dark">
+        <AuthPage />
+      </StudioTheme>,
+    )
+
+    expect(screen.queryByRole('button', { name: /导入/ })).toBeNull()
+    expect(container.querySelector('input[type="file"]')).toBeNull()
+    fireEvent.click(screen.getByText('自主注册'))
+    expect(screen.getByText(/studio\.corp/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText(/企业邮箱/), {
+      target: { value: 'alice@studio.corp' },
+    })
+    fireEvent.change(screen.getByLabelText(/姓名 \/ 昵称/), {
+      target: { value: 'Alice' },
+    })
+    fireEvent.change(screen.getByLabelText(/密码/), {
+      target: { value: 'correct-horse-battery-staple' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '注册并登录' }))
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/auth/register'),
+        expect.objectContaining({ method: 'POST' }),
+      )
+    })
+  })
+})

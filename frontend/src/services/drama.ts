@@ -1,0 +1,218 @@
+import { request } from '../api'
+
+export type AssetKind = 'character' | 'scene' | 'prop'
+
+export interface DramaSeries {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  dept_id: string
+  title: string
+  world_setting: string
+  style_guide: string
+  created_at: string
+  updated_at: string
+}
+
+export interface BibleAsset {
+  id: string
+  series_id: string
+  kind: AssetKind
+  name: string
+  description: string
+  locked_version: number
+  ref_image_urls: string[]
+  voice_id?: string
+  style_tokens: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ScriptParagraph {
+  id: string
+  index: number
+  speaker?: string
+  text: string
+}
+
+export interface DramaEpisode {
+  id: string
+  series_id: string
+  episode_number: number
+  title: string
+  script_text: string
+  paragraphs_json: ScriptParagraph[]
+  created_at: string
+  updated_at: string
+}
+
+export interface TenElements {
+  shot_size: string
+  camera_angle: string
+  camera_movement: string
+  subject_action: string
+  dialogue: string
+  lighting: string
+  atmosphere: string
+  sound_fx: string
+  duration_sec: number
+  aspect_ratio: string
+}
+
+export interface AssetPinRef {
+  asset_id: string
+  asset_kind: AssetKind
+  pinned_version: number
+  voice_id?: string
+}
+
+export interface ShotCandidate {
+  id: string
+  task_id: string
+  slot_code: string
+  media_url: string
+  seed?: number
+  selected: boolean
+}
+
+export interface DramaShot {
+  id: string
+  episode_id: string
+  sequence_no: number
+  source_paragraph_id: string
+  title: string
+  ten_elements_json: TenElements
+  pinned_assets_json: AssetPinRef[]
+  candidates_json: ShotCandidate[]
+  selected_candidate_id: string
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ContinuityConflict {
+  shot_id: string
+  shot_title: string
+  asset_id?: string
+  code: string
+  message: string
+}
+
+export interface SeriesDetail {
+  series: DramaSeries
+  assets: BibleAsset[]
+  episodes: DramaEpisode[]
+}
+
+export async function listDramaSeries(workspaceId: string): Promise<DramaSeries[]> {
+  const res = await request<{ items: DramaSeries[] }>(
+    `/drama/series?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export async function createDramaSeries(input: {
+  workspace_id: string
+  title: string
+  world_setting?: string
+  style_guide?: string
+}): Promise<DramaSeries> {
+  return request<DramaSeries>('/drama/series', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function getDramaSeriesDetail(seriesId: string): Promise<SeriesDetail> {
+  return request<SeriesDetail>(`/drama/series/${encodeURIComponent(seriesId)}`)
+}
+
+export async function upsertBibleAsset(
+  seriesId: string,
+  input: {
+    id?: string
+    kind: AssetKind
+    name: string
+    description?: string
+    ref_image_urls?: string[]
+    voice_id?: string
+    style_tokens?: string[]
+  },
+): Promise<BibleAsset> {
+  return request<BibleAsset>(`/drama/series/${encodeURIComponent(seriesId)}/assets`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function createDramaEpisode(
+  seriesId: string,
+  input: { episode_number: number; title: string; script_text: string },
+): Promise<DramaEpisode> {
+  return request<DramaEpisode>(`/drama/series/${encodeURIComponent(seriesId)}/episodes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function listDramaShots(episodeId: string): Promise<DramaShot[]> {
+  const res = await request<{ items: DramaShot[] }>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/shots`,
+  )
+  return res.items ?? []
+}
+
+export async function upsertDramaShot(
+  episodeId: string,
+  input: {
+    id?: string
+    sequence_no: number
+    source_paragraph_id?: string
+    title: string
+    ten_elements_json: TenElements
+    pinned_assets_json?: AssetPinRef[]
+    candidates_json?: ShotCandidate[]
+    selected_candidate_id?: string
+    status?: string
+  },
+): Promise<DramaShot> {
+  return request<DramaShot>(`/drama/episodes/${encodeURIComponent(episodeId)}/shots`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function checkDramaContinuity(episodeId: string): Promise<ContinuityConflict[]> {
+  const res = await request<{ conflicts: ContinuityConflict[] }>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/continuity`,
+  )
+  return res.conflicts ?? []
+}
+
+export async function generateShotCandidate(
+  episodeId: string,
+  shotId: string,
+  slot_code?: string,
+): Promise<{ task_id: string; shot: DramaShot }> {
+  return request<{ task_id: string; shot: DramaShot }>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/shots/${encodeURIComponent(shotId)}/generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot_code }),
+    },
+  )
+}
+
+export async function pushEpisodeToEditor(
+  episodeId: string,
+): Promise<{ editor_project_id: string; clips_count: number }> {
+  return request<{ editor_project_id: string; clips_count: number }>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/push-editor`,
+    { method: 'POST', body: '{}' },
+  )
+}

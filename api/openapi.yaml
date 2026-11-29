@@ -1,0 +1,2903 @@
+openapi: "3.1.0"
+info:
+  title: 映创 · Enterprise Creative Studio v2 API
+  version: "2.0.0"
+  description: >
+    Clean-room Enterprise AI Creative Studio v2 HTTP contract under /api/v1/*.
+    Self-registration only (no bulk user import or admin-create-user endpoints).
+servers:
+  - url: /
+    description: Same-origin API server
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Workspaces
+  - name: Assets
+  - name: AdminIAM
+  - name: Catalog
+  - name: Tasks
+  - name: Agentic
+  - name: Avatars
+  - name: Canvas
+  - name: Audio
+  - name: Drama
+  - name: Editor
+
+paths:
+  /api/v1/healthz:
+    get:
+      tags: [Health]
+      operationId: getHealthz
+      summary: Service and database liveness/readiness check
+      responses:
+        "200":
+          description: Service health status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/v1/auth/session:
+    get:
+      tags: [Auth]
+      operationId: getAuthSession
+      summary: Get current browser session, CSRF token, permissions, data scope, and workspaces
+      responses:
+        "200":
+          description: Current session state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPayload"
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      summary: Self-register a new employee account (Argon2id + optional corporate email domain suffix check)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created and session established via studio_session cookie
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPayload"
+        "400":
+          description: Invalid registration input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Registration disabled, domain suffix denied, or origin check failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Email already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Authentication rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Authenticate with email or username/employee_no and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated session established via studio_session cookie
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPayload"
+        "400":
+          description: Invalid login payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: User disabled/locked or origin check failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Authentication rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutUser
+      summary: Revoke current session and clear studio_session cookie
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated]
+                properties:
+                  authenticated:
+                    type: boolean
+                    const: false
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+
+  /api/v1/workspaces:
+    get:
+      tags: [Workspaces]
+      operationId: listWorkspaces
+      summary: List personal, department, and cross-department group workspaces visible to the current user
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Accessible workspaces
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Workspace"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/v1/admin/iam/departments:
+    get:
+      tags: [AdminIAM]
+      operationId: listDepartments
+      summary: List enterprise organization department tree
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, disabled]
+        - name: include_disabled
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Department list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Department"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    post:
+      tags: [AdminIAM]
+      operationId: createDepartment
+      summary: Create an organization department node
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDepartmentRequest"
+      responses:
+        "201":
+          description: Department created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Department"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/departments/{id}:
+    patch:
+      tags: [AdminIAM]
+      operationId: updateDepartment
+      summary: Update department metadata or reparent subtree (with cycle prevention)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDepartmentRequest"
+      responses:
+        "200":
+          description: Updated department
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Department"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+    delete:
+      tags: [AdminIAM]
+      operationId: deleteDepartment
+      summary: Delete an empty leaf department
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Department deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, id]
+                properties:
+                  deleted:
+                    type: boolean
+                  id:
+                    type: string
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/users:
+    get:
+      tags: [AdminIAM]
+      operationId: listIamUsers
+      summary: List self-registered employees for department, group, and role assignment
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: dept_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_assignment, active, disabled, locked]
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated employee list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserSummary"
+                  total:
+                    type: integer
+                    minimum: 0
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+
+  /api/v1/admin/iam/users/{id}:
+    patch:
+      tags: [AdminIAM]
+      operationId: updateIamUser
+      summary: Assign department, roles, cross-department groups, or account status for a self-registered user
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserAssignmentRequest"
+      responses:
+        "200":
+          description: Updated user assignment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSummary"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/groups:
+    get:
+      tags: [AdminIAM]
+      operationId: listGroups
+      summary: List cross-department project/creative groups
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: include_archived
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Group list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Group"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    post:
+      tags: [AdminIAM]
+      operationId: createGroup
+      summary: Create a cross-department project/creative group
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGroupRequest"
+      responses:
+        "201":
+          description: Group created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/groups/{id}:
+    patch:
+      tags: [AdminIAM]
+      operationId: updateGroup
+      summary: Update cross-department group metadata, roles, or archive status
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGroupRequest"
+      responses:
+        "200":
+          description: Group updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/groups/{id}/members:
+    get:
+      tags: [AdminIAM]
+      operationId: listGroupMembers
+      summary: List members and member roles for a cross-department group
+      security:
+        - SessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Group members list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [group_id, members]
+                properties:
+                  group_id:
+                    type: string
+                  members:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GroupMember"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    put:
+      tags: [AdminIAM]
+      operationId: replaceGroupMembers
+      summary: Replace member list for a cross-department group
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [members]
+              properties:
+                members:
+                  type: array
+                  items:
+                    type: object
+                    required: [user_id, member_role]
+                    properties:
+                      user_id:
+                        type: string
+                      member_role:
+                        type: string
+                        enum: [owner, lead, member]
+      responses:
+        "200":
+          description: Updated group members
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [group_id, members]
+                properties:
+                  group_id:
+                    type: string
+                  members:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GroupMember"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/admin/iam/roles:
+    get:
+      tags: [AdminIAM]
+      operationId: listRoles
+      summary: List RBAC roles with permission sets and 5-level data scope
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Role list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Role"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    post:
+      tags: [AdminIAM]
+      operationId: createRole
+      summary: Create a custom RBAC role
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRoleRequest"
+      responses:
+        "201":
+          description: Role created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/roles/{id}:
+    patch:
+      tags: [AdminIAM]
+      operationId: updateRole
+      summary: Update role permissions, resource grants, and 5-level data scope
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRoleRequest"
+      responses:
+        "200":
+          description: Role updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/admin/iam/permissions:
+    get:
+      tags: [AdminIAM]
+      operationId: listPermissionCatalog
+      summary: List permission catalog and 5-level data scope definitions
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Permission catalog and data scopes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [permissions, data_scopes]
+                properties:
+                  permissions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PermissionCatalogItem"
+                  data_scopes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DataScopeDefinition"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+
+  /api/v1/admin/iam/audit-logs:
+    get:
+      tags: [AdminIAM]
+      operationId: listIamAuditLogs
+      summary: Query IAM security audit logs
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: actor_user_id
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: IAM audit log entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditLogEntry"
+                  total:
+                    type: integer
+                    minimum: 0
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+
+  /api/v1/avatars:
+    get:
+      tags: [Avatars]
+      operationId: listAvatarsGuard
+      summary: Phase 1 digital human studio route guard (strictly super_admin only)
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Placeholder response for super_admin only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AvatarPlaceholderResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          description: Access denied for non-super_admin (avatar_admin_required / permission_denied)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/avatars/{id}:
+    get:
+      tags: [Avatars]
+      operationId: getAvatarGuard
+      summary: Phase 1 digital human detail route guard (strictly super_admin only)
+      security:
+        - SessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Placeholder response for super_admin only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AvatarPlaceholderResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          description: Access denied for non-super_admin (avatar_admin_required / permission_denied)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/catalog/slots:
+    get:
+      tags: [Catalog]
+      operationId: listPublicSlotBindings
+      summary: List semantic business model slots visible to the authenticated creator
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Visible semantic slot bindings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ResolvedSlotView"
+
+  /api/v1/admin/catalog/providers:
+    get:
+      tags: [Catalog]
+      operationId: listProviders
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Provider list (credentials masked)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Provider" }
+    post:
+      tags: [Catalog]
+      operationId: createProvider
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Provider created with KEK-encrypted credentials
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+
+  /api/v1/admin/catalog/providers/{id}:
+    patch:
+      tags: [Catalog]
+      operationId: updateProvider
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Updated provider
+    delete:
+      tags: [Catalog]
+      operationId: deleteProvider
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Deleted provider
+
+  /api/v1/admin/catalog/providers/{id}/probe:
+    post:
+      tags: [Catalog]
+      operationId: probeProvider
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Read-only connectivity probe succeeded
+
+  /api/v1/admin/catalog/nodes:
+    get:
+      tags: [Catalog]
+      operationId: listComputeNodes
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: GPU compute node pool
+    post:
+      tags: [Catalog]
+      operationId: createComputeNode
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: GPU node registered
+
+  /api/v1/admin/catalog/nodes/{id}:
+    patch:
+      tags: [Catalog]
+      operationId: updateComputeNode
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Compute node updated
+
+  /api/v1/admin/catalog/nodes/{id}/heartbeat:
+    post:
+      tags: [Catalog]
+      operationId: recordNodeHeartbeat
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Heartbeat recorded
+
+  /api/v1/admin/catalog/nodes/{id}/probe:
+    post:
+      tags: [Catalog]
+      operationId: probeComputeNode
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: GPU node probe succeeded
+
+  /api/v1/admin/catalog/models:
+    get:
+      tags: [Catalog]
+      operationId: listModels
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Model registry and capabilities
+    post:
+      tags: [Catalog]
+      operationId: createModel
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Model registered
+
+  /api/v1/admin/catalog/models/{id}:
+    patch:
+      tags: [Catalog]
+      operationId: updateModel
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Model updated
+
+  /api/v1/admin/catalog/models/{id}/capabilities:
+    post:
+      tags: [Catalog]
+      operationId: upsertModelCapability
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Model capability spec saved
+
+  /api/v1/admin/catalog/slots:
+    get:
+      tags: [Catalog]
+      operationId: listAdminSlotBindings
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: All semantic slot bindings
+
+  /api/v1/admin/catalog/slots/{slotCode}:
+    put:
+      tags: [Catalog]
+      operationId: updateSlotBinding
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: slotCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Slot binding updated without downtime
+
+  /api/v1/tasks:
+    get:
+      tags: [Tasks]
+      operationId: listOwnTasks
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Caller async tasks
+    post:
+      tags: [Tasks]
+      operationId: submitTask
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Enqueued via single PG transaction after capability_spec pre-flight validation
+        "400":
+          description: capability_constraint_violation or invalid_input
+
+  /api/v1/tasks/{id}:
+    get:
+      tags: [Tasks]
+      operationId: getTask
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Task status
+
+  /api/v1/tasks/{id}/cancel:
+    post:
+      tags: [Tasks]
+      operationId: cancelTask
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Cancelled task
+
+  /api/v1/admin/ops/tasks:
+    get:
+      tags: [Tasks]
+      operationId: listAllTasks
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Enterprise async tasks
+
+  /api/v1/admin/ops/tasks/reclaim:
+    post:
+      tags: [Tasks]
+      operationId: reclaimExpiredTaskLeases
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Expired leases reclaimed
+
+  /api/v1/admin/ops/usage:
+    get:
+      tags: [Tasks]
+      operationId: listUsageSummaries
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Enterprise usage ledger grouped by dept, slot, model
+
+  /api/v1/agent/skills:
+    get:
+      tags: [Agentic]
+      operationId: listVisibleSkills
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Visible SKILL.md entries for @Skill invocation
+
+  /api/v1/agent/mcp:
+    get:
+      tags: [Agentic]
+      operationId: listVisibleMCPServers
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Role-permitted MCP servers and tool descriptors
+
+  /api/v1/admin/agent/skills:
+    get:
+      tags: [Agentic]
+      operationId: listAdminSkills
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: All enterprise SKILL.md packages
+    post:
+      tags: [Agentic]
+      operationId: createSkill
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: SKILL.md validated and created
+
+  /api/v1/admin/agent/skills/{id}/versions:
+    get:
+      tags: [Agentic]
+      operationId: listSkillVersions
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Immutable skill version history
+    post:
+      tags: [Agentic]
+      operationId: publishSkillVersion
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: New immutable skill version published
+
+  /api/v1/admin/agent/skills/{id}/dry-run:
+    post:
+      tags: [Agentic]
+      operationId: dryRunSkill
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Skill dry-run trace
+
+  /api/v1/admin/agent/mcp:
+    get:
+      tags: [Agentic]
+      operationId: listAdminMCPServers
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: All MCP servers
+    post:
+      tags: [Agentic]
+      operationId: createMCPServer
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: MCP server registered (STDIO strictly allowlisted)
+
+  /api/v1/admin/agent/mcp/{id}:
+    patch:
+      tags: [Agentic]
+      operationId: updateMCPServer
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: MCP server updated
+    delete:
+      tags: [Agentic]
+      operationId: deleteMCPServer
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: MCP server deleted
+
+  /api/v1/admin/agent/mcp/{id}/probe:
+    post:
+      tags: [Agentic]
+      operationId: probeMCPServer
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: MCP server initialize + tools/list succeeded
+
+  /api/v1/copilot/runs:
+    get:
+      tags: [Agentic]
+      operationId: listCopilotRuns
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Recent Eino Copilot runs
+    post:
+      tags: [Agentic]
+      operationId: startCopilotRun
+      summary: Execute Right AI Copilot via CloudWeGo Eino ADK (supports text/event-stream SSE & Interrupt checkpoints)
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Streaming SSE or JSON CopilotRun
+
+  /api/v1/copilot/runs/{id}/resume:
+    post:
+      tags: [Agentic]
+      operationId: resumeCopilotRun
+      summary: Approve pending Interrupt checkpoint_id and resume Eino ADK execution
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Streaming SSE or completed CopilotRun
+
+  /api/v1/copilot/runs/{id}/reject:
+    post:
+      tags: [Agentic]
+      operationId: rejectCopilotRun
+      summary: Reject pending Interrupt checkpoint_id without mutating workspace assets
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Rejected CopilotRun
+
+  /api/v1/canvas/boards:
+    get:
+      tags: [Canvas]
+      operationId: listCanvasBoards
+      summary: List canvas boards scoped by workspace
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Canvas boards list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/CanvasBoard" }
+    post:
+      tags: [Canvas]
+      operationId: createCanvasBoard
+      summary: Create a new infinite design canvas board
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id, title]
+              properties:
+                workspace_id: { type: string }
+                title: { type: string }
+      responses:
+        "201":
+          description: Created canvas board
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasBoard" }
+
+  /api/v1/canvas/boards/{id}:
+    get:
+      tags: [Canvas]
+      operationId: getCanvasBoard
+      summary: Fetch board metadata, nodes, and edges snapshot
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Canvas board snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasBoardSnapshot" }
+
+  /api/v1/canvas/boards/{id}/nodes:
+    post:
+      tags: [Canvas]
+      operationId: createCanvasNode
+      summary: Create a node on the canvas board
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node_type, pos_x, pos_y]
+              properties:
+                node_type: { type: string, enum: [prompt_generator, image_artboard, poster_composer, comfy_app, sticky_note] }
+                title: { type: string }
+                pos_x: { type: number }
+                pos_y: { type: number }
+                width: { type: number }
+                height: { type: number }
+                data_json: { type: object, additionalProperties: true }
+      responses:
+        "201":
+          description: Created canvas node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasNode" }
+
+  /api/v1/canvas/boards/{id}/nodes/{nodeId}:
+    patch:
+      tags: [Canvas]
+      operationId: updateCanvasNode
+      summary: Update canvas node position, dimensions, lock state, or data_json
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: nodeId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                pos_x: { type: number }
+                pos_y: { type: number }
+                width: { type: number }
+                height: { type: number }
+                data_json: { type: object, additionalProperties: true }
+                locked: { type: boolean }
+      responses:
+        "200":
+          description: Updated canvas node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasNode" }
+    delete:
+      tags: [Canvas]
+      operationId: deleteCanvasNode
+      summary: Delete a canvas node
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: nodeId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted node confirmation
+
+  /api/v1/canvas/boards/{id}/nodes/{nodeId}/layers:
+    put:
+      tags: [Canvas]
+      operationId: replacePosterLayers
+      summary: Replace non-destructive editable text/logo layers on a poster composer node
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: nodeId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [layers]
+              properties:
+                layers:
+                  type: array
+                  items: { $ref: "#/components/schemas/PosterLayer" }
+      responses:
+        "200":
+          description: Updated poster node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasNode" }
+
+  /api/v1/canvas/boards/{id}/edges:
+    post:
+      tags: [Canvas]
+      operationId: createCanvasEdge
+      summary: Connect two canvas nodes with a typed semantic edge
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_node_id, target_node_id]
+              properties:
+                source_node_id: { type: string }
+                target_node_id: { type: string }
+                edge_kind: { type: string, enum: [character_ref, style_ref, composition_ref, generated_from, comfy_input, reference] }
+                label: { type: string }
+      responses:
+        "201":
+          description: Created canvas edge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasEdge" }
+
+  /api/v1/canvas/boards/{id}/edges/{edgeId}:
+    delete:
+      tags: [Canvas]
+      operationId: deleteCanvasEdge
+      summary: Delete a canvas edge
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: edgeId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted edge confirmation
+
+  /api/v1/canvas/boards/{id}/generate:
+    post:
+      tags: [Canvas]
+      operationId: generateMultiModelCanvas
+      summary: Trigger 1-4 concurrent model runs and materialize artboard nodes and edges
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt, targets]
+              properties:
+                source_node_id: { type: string }
+                prompt: { type: string }
+                aspect_ratio: { type: string }
+                resolution: { type: string }
+                reference_image_count: { type: integer }
+                targets:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [slot_code]
+                    properties:
+                      slot_code: { type: string }
+                      capability_id: { type: string }
+                      label: { type: string }
+      responses:
+        "201":
+          description: Enqueued generation tasks and materialized artboards
+
+  /api/v1/canvas/boards/{id}/nodes/{nodeId}/inpaint:
+    post:
+      tags: [Canvas]
+      operationId: triggerCanvasInpaintOrCutout
+      summary: Trigger localized inpaint or cutout task for an image artboard node
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: nodeId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [inpaint, cutout] }
+                prompt: { type: string }
+                mask_data: { type: string }
+                slot_code: { type: string }
+      responses:
+        "201":
+          description: Enqueued inpaint/cutout task id
+
+  /api/v1/canvas/boards/{id}/export:
+    get:
+      tags: [Canvas]
+      operationId: exportCanvasBoard
+      summary: Export layered JSON package preserving original asset URLs and editable layers
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Layered export package
+
+  /api/v1/audio/voices:
+    get:
+      tags: [Audio]
+      operationId: listAudioVoices
+      summary: List built-in and workspace-scoped voice profiles
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Voice profiles list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/VoiceProfile" }
+    post:
+      tags: [Audio]
+      operationId: cloneAudioVoice
+      summary: Register a 5-15s zero-shot cloned voice profile (CosyVoice Apache-2.0)
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id, name, reference_audio_url, reference_duration_sec]
+              properties:
+                workspace_id: { type: string }
+                scope: { type: string, enum: [self, group, dept, company] }
+                name: { type: string }
+                language: { type: string }
+                engine: { type: string, enum: [cosyvoice] }
+                reference_audio_url: { type: string }
+                reference_duration_sec: { type: number, minimum: 5, maximum: 15 }
+                reference_transcript: { type: string }
+                tags: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: Created voice profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceProfile" }
+
+  /api/v1/audio/voices/{id}:
+    delete:
+      tags: [Audio]
+      operationId: deleteAudioVoice
+      summary: Delete a custom voice profile (built-in voices cannot be deleted)
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Deleted voice confirmation
+
+  /api/v1/audio/dubbing:
+    get:
+      tags: [Audio]
+      operationId: listDubbingProjects
+      summary: List multi-character dubbing timelines in workspace
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Dubbing projects list
+    post:
+      tags: [Audio]
+      operationId: createDubbingProject
+      summary: Create a multi-character dubbing timeline
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id, title]
+              properties:
+                workspace_id: { type: string }
+                title: { type: string }
+                lines_json:
+                  type: array
+                  items: { $ref: "#/components/schemas/DubbingLine" }
+      responses:
+        "201":
+          description: Created dubbing project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DubbingProject" }
+
+  /api/v1/audio/dubbing/{id}:
+    put:
+      tags: [Audio]
+      operationId: updateDubbingProject
+      summary: Update dubbing project title and ordered lines
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines_json]
+              properties:
+                title: { type: string }
+                lines_json:
+                  type: array
+                  items: { $ref: "#/components/schemas/DubbingLine" }
+      responses:
+        "200":
+          description: Updated dubbing project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DubbingProject" }
+
+  /api/v1/audio/dubbing/{id}/lines/{lineId}/synthesize:
+    post:
+      tags: [Audio]
+      operationId: synthesizeDubbingLine
+      summary: Dispatch TTS synthesis task for a specific dubbing line
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: lineId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Enqueued synthesis task and updated project
+
+  /api/v1/audio/transcripts:
+    get:
+      tags: [Audio]
+      operationId: listAudioTranscripts
+      summary: List ASR transcripts in workspace
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Transcripts list
+    post:
+      tags: [Audio]
+      operationId: createAudioTranscript
+      summary: Submit audio/video for FunASR speaker diarization and word-timestamp transcription
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id, title, source_media_url]
+              properties:
+                workspace_id: { type: string }
+                title: { type: string }
+                source_media_url: { type: string }
+                language: { type: string }
+                hotwords: { type: array, items: { type: string } }
+                diarization_enabled: { type: boolean }
+      responses:
+        "201":
+          description: Created transcript and queued ASR task
+
+  /api/v1/audio/transcripts/{id}/segments:
+    put:
+      tags: [Audio]
+      operationId: updateTranscriptSegments
+      summary: Update transcript segment texts, speakers, and word timestamps
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [segments_json]
+              properties:
+                segments_json:
+                  type: array
+                  items: { $ref: "#/components/schemas/TranscriptSegment" }
+      responses:
+        "200":
+          description: Updated transcript
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transcript" }
+
+  /api/v1/audio/transcripts/{id}/export:
+    get:
+      tags: [Audio]
+      operationId: exportTranscriptSubtitles
+      summary: Export transcript as .srt or .vtt subtitles
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: format
+          in: query
+          schema: { type: string, enum: [srt, vtt], default: srt }
+      responses:
+        "200":
+          description: Subtitle payload
+          content:
+            text/plain:
+              schema: { type: string }
+            text/vtt:
+              schema: { type: string }
+
+  /api/v1/drama/series:
+    get:
+      tags: [Drama]
+      operationId: listDramaSeries
+      summary: List Story Bible drama series in workspace
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Series list
+    post:
+      tags: [Drama]
+      operationId: createDramaSeries
+      summary: Create a new Story Bible drama series
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace_id, title]
+              properties:
+                workspace_id: { type: string }
+                title: { type: string }
+                world_setting: { type: string }
+                style_guide: { type: string }
+      responses:
+        "201":
+          description: Created series
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DramaSeries" }
+
+  /api/v1/drama/series/{id}:
+    get:
+      tags: [Drama]
+      operationId: getDramaSeriesDetail
+      summary: Fetch series, version-locked Bible assets, and episodes
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Series detail payload
+
+  /api/v1/drama/series/{id}/assets:
+    put:
+      tags: [Drama]
+      operationId: upsertDramaBibleAsset
+      summary: Create or update a version-locked character, scene, or prop asset
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DramaBibleAssetInput" }
+      responses:
+        "200":
+          description: Saved asset with incremented locked_version
+
+  /api/v1/drama/series/{id}/episodes:
+    post:
+      tags: [Drama]
+      operationId: createDramaEpisode
+      summary: Create an episode and parse traceable script paragraphs
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Created episode
+
+  /api/v1/drama/episodes/{id}/shots:
+    get:
+      tags: [Drama]
+      operationId: listDramaShots
+      summary: List ordered 10-element storyboard shots for an episode
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Episode shots list
+    put:
+      tags: [Drama]
+      operationId: upsertDramaShot
+      summary: Create or update a 10-element storyboard shot
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Saved shot
+
+  /api/v1/drama/episodes/{id}/continuity:
+    get:
+      tags: [Drama]
+      operationId: checkDramaContinuity
+      summary: Validate cross-shot Bible lock versions, voice bindings, and paragraph links
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Continuity conflict list
+
+  /api/v1/drama/episodes/{id}/shots/{shotId}/generate:
+    post:
+      tags: [Drama]
+      operationId: generateDramaShotCandidate
+      summary: Dispatch generation task for a storyboard shot candidate
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: shotId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Dispatched candidate generation task
+
+  /api/v1/drama/episodes/{id}/push-editor:
+    post:
+      tags: [Drama]
+      operationId: pushDramaEpisodeToEditor
+      summary: Validate continuity and push ordered video/voice/subtitle clips into Editor
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Created editor project id and pushed clip count
+
+  /api/v1/editor/projects:
+    get:
+      tags: [Editor]
+      operationId: listEditorProjects
+      summary: List multi-track timeline editor projects in workspace
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Editor projects list
+    post:
+      tags: [Editor]
+      operationId: createEditorProject
+      summary: Create a new multi-track timeline editor project
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Created editor project
+
+  /api/v1/editor/projects/{id}:
+    get:
+      tags: [Editor]
+      operationId: getEditorProject
+      summary: Fetch an editor project
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Editor project
+    put:
+      tags: [Editor]
+      operationId: updateEditorProject
+      summary: Update timeline tracks, clips, transitions, and ducking configuration
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Updated editor project
+
+  /api/v1/editor/projects/{id}/render:
+    post:
+      tags: [Editor]
+      operationId: triggerEditorRenderMP4
+      summary: Enqueue segmented FFmpeg 1080p-4K MP4 render task
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Queued MP4 render task
+
+  /api/v1/editor/projects/{id}/export/jianying:
+    get:
+      tags: [Editor]
+      operationId: exportJianYingDraftZip
+      summary: Export portable Jianying Pro .zip draft archive (microsecond timeline + relative assets)
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Binary zip archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+
+  /api/v1/avatars/profiles:
+    get:
+      tags: [Avatars]
+      operationId: listAvatarProfiles
+      summary: List digital human profiles (Admin-Only avatar:* / super_admin)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: Avatar profiles list }
+        "403": { description: Non-admin blocked with avatar_admin_required }
+    post:
+      tags: [Avatars]
+      operationId: createAvatarProfile
+      summary: Register digital human identity & voice binding with mandatory AI watermark
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Created avatar profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AvatarProfile" }
+
+  /api/v1/avatars/jobs:
+    get:
+      tags: [Avatars]
+      operationId: listAvatarJobs
+      summary: List explainer synthesis jobs (Admin-Only)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: Avatar jobs list }
+    post:
+      tags: [Avatars]
+      operationId: createAvatarScienceJob
+      summary: Enqueue 1080p MuseTalk 1.5 or EchoMimicV2 science explainer job with mandatory AI watermark
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Created avatar job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AvatarJob" }
+
+  /api/v1/avatars/webrtc/signal:
+    post:
+      tags: [Avatars]
+      operationId: negotiateAvatarWebRTC
+      summary: Negotiate WebRTC SDP offer/answer for SoulX-FlashHead + Silero VAD barge-in chat (Admin-Only)
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200": { description: WebRTC SDP answer with VAD barge-in negotiation }
+
+  /api/v1/avatars/live:
+    get:
+      tags: [Avatars]
+      operationId: listAvatarLiveSessions
+      summary: List live director sessions (Admin-Only)
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Live sessions list }
+    post:
+      tags: [Avatars]
+      operationId: startAvatarLiveSession
+      summary: Start an anti-ban live broadcast director session (OBS clean or RTMP push)
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Started live session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AvatarLiveSession" }
+
+  /api/v1/avatars/live/{id}/danmaku:
+    post:
+      tags: [Avatars]
+      operationId: enqueueAvatarLiveDanmaku
+      summary: Push viewer danmaku into priority Agent interjection queue
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200": { description: Updated live session }
+
+  /api/v1/avatars/live/{id}/state:
+    post:
+      tags: [Avatars]
+      operationId: switchAvatarLiveState
+      summary: Switch live director state including instant human mic takeover
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200": { description: Updated live session }
+
+  /api/v1/assets:
+    get:
+      tags: [Assets]
+      operationId: listEnterpriseAssets
+      summary: List enterprise library assets filtered by 5-level RBAC DataScope
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Scoped assets list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/EnterpriseAsset" }
+    post:
+      tags: [Assets]
+      operationId: createEnterpriseAsset
+      summary: Register a scoped character, scene, prop, brand, or audio asset
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Created enterprise asset
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnterpriseAsset" }
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: studio_session
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    BadRequestError:
+      description: Invalid input payload
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    UnauthorizedError:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ForbiddenError:
+      description: Permission, origin, or CSRF denied
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFoundError:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ConflictError:
+      description: Resource conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+
+  schemas:
+    ErrorDetail:
+      type: object
+      required:
+        - code
+        - message
+        - request_id
+        - correlation_id
+        - category
+        - suggestion
+        - cause_known
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+        correlation_id:
+          type: string
+        category:
+          type: string
+        suggestion:
+          type: string
+        cause_known:
+          type: boolean
+        field:
+          type: string
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+
+    HealthResponse:
+      type: object
+      required: [status, version, db]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        version:
+          type: string
+        db:
+          type: string
+          enum: [ok, unavailable, unconfigured]
+
+    DataScope:
+      type: integer
+      enum: [1, 2, 3, 4, 5]
+      description: "1=SELF, 2=GROUP, 3=DEPT, 4=DEPT_AND_CHILDREN, 5=ALL_PUBLIC"
+
+    DataScopeDefinition:
+      type: object
+      required: [level, code, label]
+      properties:
+        level:
+          $ref: "#/components/schemas/DataScope"
+        code:
+          type: string
+          enum: [SELF, GROUP, DEPT, DEPT_AND_CHILDREN, ALL_PUBLIC]
+        label:
+          type: string
+
+    UserSummary:
+      type: object
+      required:
+        - id
+        - username
+        - display_name
+        - email
+        - status
+        - auth_provider
+        - role_codes
+        - group_ids
+        - created_at
+      properties:
+        id:
+          type: string
+        employee_no:
+          type: ["string", "null"]
+        username:
+          type: string
+        display_name:
+          type: string
+        email:
+          type: string
+          format: email
+        avatar_url:
+          type: ["string", "null"]
+        primary_dept_id:
+          type: ["string", "null"]
+        primary_dept_name:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [pending_assignment, active, disabled, locked]
+        auth_provider:
+          type: string
+          enum: [local, oidc]
+        role_codes:
+          type: array
+          items:
+            type: string
+        group_ids:
+          type: array
+          items:
+            type: string
+        last_login_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    Workspace:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [personal, dept, group]
+        dept_id:
+          type: ["string", "null"]
+        group_id:
+          type: ["string", "null"]
+        role:
+          type: ["string", "null"]
+
+    SessionPayload:
+      type: object
+      required:
+        - authenticated
+        - permissions
+        - data_scope
+        - is_super_admin
+        - csrf_token
+        - workspaces
+        - registration_enabled
+        - allowed_email_domains
+      properties:
+        authenticated:
+          type: boolean
+        user:
+          $ref: "#/components/schemas/UserSummary"
+        permissions:
+          type: array
+          items:
+            type: string
+        data_scope:
+          type: integer
+          minimum: 0
+          maximum: 5
+        is_super_admin:
+          type: boolean
+        csrf_token:
+          type: string
+        workspaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/Workspace"
+        registration_enabled:
+          type: boolean
+        allowed_email_domains:
+          type: array
+          items:
+            type: string
+
+    RegisterRequest:
+      type: object
+      required: [email, password, display_name]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        employee_no:
+          type: ["string", "null"]
+          maxLength: 64
+
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          minLength: 1
+
+    Department:
+      type: object
+      required:
+        - id
+        - ancestors_path
+        - name
+        - sort_order
+        - status
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        parent_id:
+          type: ["string", "null"]
+        ancestors_path:
+          type: string
+        name:
+          type: string
+        leader_user_id:
+          type: ["string", "null"]
+        sort_order:
+          type: integer
+        status:
+          type: string
+          enum: [active, disabled]
+        member_count:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateDepartmentRequest:
+      type: object
+      required: [name]
+      properties:
+        parent_id:
+          type: ["string", "null"]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        leader_user_id:
+          type: ["string", "null"]
+        sort_order:
+          type: integer
+
+    UpdateDepartmentRequest:
+      type: object
+      properties:
+        parent_id:
+          type: ["string", "null"]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        leader_user_id:
+          type: ["string", "null"]
+        sort_order:
+          type: integer
+        status:
+          type: string
+          enum: [active, disabled]
+
+    UpdateUserAssignmentRequest:
+      type: object
+      properties:
+        primary_dept_id:
+          type: ["string", "null"]
+        role_ids:
+          type: array
+          items:
+            type: string
+        group_ids:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [pending_assignment, active, disabled, locked]
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        employee_no:
+          type: ["string", "null"]
+
+    Group:
+      type: object
+      required: [id, name, code, description, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        code:
+          type: string
+        description:
+          type: string
+        owner_user_id:
+          type: ["string", "null"]
+        archived_at:
+          type: ["string", "null"]
+          format: date-time
+        member_count:
+          type: integer
+          minimum: 0
+        role_ids:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateGroupRequest:
+      type: object
+      required: [name, code]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 500
+        owner_user_id:
+          type: ["string", "null"]
+        role_ids:
+          type: array
+          items:
+            type: string
+
+    UpdateGroupRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 500
+        owner_user_id:
+          type: ["string", "null"]
+        archived:
+          type: boolean
+        role_ids:
+          type: array
+          items:
+            type: string
+
+    GroupMember:
+      type: object
+      required: [user_id, display_name, email, member_role]
+      properties:
+        user_id:
+          type: string
+        display_name:
+          type: string
+        email:
+          type: string
+          format: email
+        employee_no:
+          type: ["string", "null"]
+        member_role:
+          type: string
+          enum: [owner, lead, member]
+
+    RoleResourceGrant:
+      type: object
+      required: [resource_type, resource_key, effect]
+      properties:
+        resource_type:
+          type: string
+          enum: [model_slot, model, skill, mcp_server]
+        resource_key:
+          type: string
+        effect:
+          type: string
+          enum: [allow, deny]
+
+    Role:
+      type: object
+      required:
+        - id
+        - code
+        - name
+        - description
+        - is_builtin
+        - data_scope
+        - permissions
+        - resource_grants
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        is_builtin:
+          type: boolean
+        data_scope:
+          $ref: "#/components/schemas/DataScope"
+        permissions:
+          type: array
+          items:
+            type: string
+        resource_grants:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleResourceGrant"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateRoleRequest:
+      type: object
+      required: [code, name, data_scope, permissions]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 500
+        data_scope:
+          $ref: "#/components/schemas/DataScope"
+        permissions:
+          type: array
+          items:
+            type: string
+        resource_grants:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleResourceGrant"
+
+    UpdateRoleRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 500
+        data_scope:
+          $ref: "#/components/schemas/DataScope"
+        permissions:
+          type: array
+          items:
+            type: string
+        resource_grants:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleResourceGrant"
+
+    PermissionCatalogItem:
+      type: object
+      required: [code, domain, resource, action, description, admin_only]
+      properties:
+        code:
+          type: string
+        domain:
+          type: string
+        resource:
+          type: string
+        action:
+          type: string
+        description:
+          type: string
+        admin_only:
+          type: boolean
+
+    AuditLogEntry:
+      type: object
+      required: [id, actor_user_id, action, target_type, target_id, metadata, request_id, created_at]
+      properties:
+        id:
+          type: string
+        actor_user_id:
+          type: string
+        actor_email:
+          type: ["string", "null"]
+        action:
+          type: string
+        target_type:
+          type: string
+        target_id:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        request_id:
+          type: string
+        ip_address:
+          type: ["string", "null"]
+        created_at:
+          type: string
+          format: date-time
+
+    AvatarPlaceholderResponse:
+      type: object
+      required: [items, phase_status]
+      properties:
+        items:
+          type: array
+          items: {}
+        phase_status:
+          type: string
+          const: placeholder
+
+    Provider:
+      type: object
+      required: [id, provider_code, display_name, protocol, base_url, has_credential, max_concurrency, timeout_ms, status]
+      properties:
+        id: { type: string }
+        provider_code: { type: string }
+        display_name: { type: string }
+        protocol:
+          type: string
+          enum: [openai_chat, anthropic_messages, gemini_native, ark_visual, minimax_video, kling_video, comfyui_http]
+        base_url: { type: string }
+        has_credential: { type: boolean }
+        max_concurrency: { type: integer }
+        timeout_ms: { type: integer }
+        status: { type: string, enum: [active, disabled] }
+        last_probe_status: { type: string }
+
+    ResolvedSlotView:
+      type: object
+      required: [binding]
+      properties:
+        binding:
+          type: object
+          additionalProperties: true
+        provider_code: { type: string }
+        model_code: { type: string }
+
+    CopilotRun:
+      type: object
+      required: [id, user_id, workspace_id, studio_domain, prompt, status, events_json]
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        workspace_id: { type: string }
+        studio_domain: { type: string }
+        skill_slug: { type: string }
+        prompt: { type: string }
+        status: { type: string, enum: [running, interrupted, completed, rejected, failed] }
+        output_text: { type: string }
+        events_json:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pending_interrupt:
+          type: object
+          additionalProperties: true
+
+    CanvasBoard:
+      type: object
+      required: [id, workspace_id, owner_user_id, dept_id, title, viewport_json]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        dept_id: { type: string }
+        group_id: { type: ["string", "null"] }
+        title: { type: string }
+        viewport_json:
+          type: object
+          properties:
+            x: { type: number }
+            y: { type: number }
+            zoom: { type: number }
+
+    PosterLayer:
+      type: object
+      required: [id, kind, x, y, width, height, locked, z_index]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [text, logo, shape] }
+        text: { type: string }
+        asset_url: { type: string }
+        x: { type: number }
+        y: { type: number }
+        width: { type: number }
+        height: { type: number }
+        font_size: { type: integer }
+        color: { type: string }
+        letter_spacing: { type: number }
+        line_height: { type: number }
+        locked: { type: boolean }
+        z_index: { type: integer }
+
+    CanvasNode:
+      type: object
+      required: [id, board_id, node_type, title, pos_x, pos_y, width, height, data_json, locked]
+      properties:
+        id: { type: string }
+        board_id: { type: string }
+        node_type: { type: string, enum: [prompt_generator, image_artboard, poster_composer, comfy_app, sticky_note] }
+        title: { type: string }
+        pos_x: { type: number }
+        pos_y: { type: number }
+        width: { type: number }
+        height: { type: number }
+        data_json: { type: object, additionalProperties: true }
+        locked: { type: boolean }
+
+    CanvasEdge:
+      type: object
+      required: [id, board_id, source_node_id, target_node_id, edge_kind]
+      properties:
+        id: { type: string }
+        board_id: { type: string }
+        source_node_id: { type: string }
+        target_node_id: { type: string }
+        edge_kind: { type: string }
+        label: { type: string }
+
+    CanvasBoardSnapshot:
+      type: object
+      required: [board, nodes, edges]
+      properties:
+        board: { $ref: "#/components/schemas/CanvasBoard" }
+        nodes:
+          type: array
+          items: { $ref: "#/components/schemas/CanvasNode" }
+        edges:
+          type: array
+          items: { $ref: "#/components/schemas/CanvasEdge" }
+
+    VoiceProfile:
+      type: object
+      required: [id, workspace_id, owner_user_id, dept_id, scope, name, language, engine, reference_duration_sec, tags, is_builtin]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        dept_id: { type: string }
+        scope: { type: string }
+        name: { type: string }
+        language: { type: string }
+        engine: { type: string }
+        reference_audio_url: { type: string }
+        reference_duration_sec: { type: number }
+        reference_transcript: { type: string }
+        tags: { type: array, items: { type: string } }
+        is_builtin: { type: boolean }
+
+    DubbingLine:
+      type: object
+      required: [id, character_name, voice_id, text, speed, pause_ms]
+      properties:
+        id: { type: string }
+        character_name: { type: string }
+        voice_id: { type: string }
+        text: { type: string }
+        emotion: { type: string }
+        speed: { type: number }
+        pause_ms: { type: integer }
+        output_task_id: { type: string }
+        output_url: { type: string }
+
+    DubbingProject:
+      type: object
+      required: [id, workspace_id, owner_user_id, title, lines_json]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        title: { type: string }
+        lines_json:
+          type: array
+          items: { $ref: "#/components/schemas/DubbingLine" }
+
+    WordTimestamp:
+      type: object
+      required: [word, start_ms, end_ms]
+      properties:
+        word: { type: string }
+        start_ms: { type: integer }
+        end_ms: { type: integer }
+
+    TranscriptSegment:
+      type: object
+      required: [id, text, start_ms, end_ms]
+      properties:
+        id: { type: string }
+        speaker: { type: string }
+        text: { type: string }
+        start_ms: { type: integer }
+        end_ms: { type: integer }
+        words:
+          type: array
+          items: { $ref: "#/components/schemas/WordTimestamp" }
+
+    Transcript:
+      type: object
+      required: [id, workspace_id, owner_user_id, title, source_media_url, language, hotwords, diarization_enabled, segments_json, status]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        title: { type: string }
+        source_media_url: { type: string }
+        language: { type: string }
+        hotwords: { type: array, items: { type: string } }
+        diarization_enabled: { type: boolean }
+        segments_json:
+          type: array
+          items: { $ref: "#/components/schemas/TranscriptSegment" }
+        status: { type: string }
+
+    DramaSeries:
+      type: object
+      required: [id, workspace_id, owner_user_id, dept_id, title]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        dept_id: { type: string }
+        title: { type: string }
+        world_setting: { type: string }
+        style_guide: { type: string }
+
+    DramaBibleAssetInput:
+      type: object
+      required: [kind, name]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [character, scene, prop] }
+        name: { type: string }
+        description: { type: string }
+        ref_image_urls: { type: array, items: { type: string } }
+        voice_id: { type: string }
+        style_tokens: { type: array, items: { type: string } }
+
+    EditorProject:
+      type: object
+      required: [id, workspace_id, owner_user_id, dept_id, title, fps, width, height, tracks_json, ducking_json]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        dept_id: { type: string }
+        title: { type: string }
+        fps: { type: integer }
+        width: { type: integer }
+        height: { type: integer }
+        tracks_json:
+          type: array
+          items: { type: object, additionalProperties: true }
+        ducking_json: { type: object, additionalProperties: true }
+        last_render_task_id: { type: string }
+        last_render_url: { type: string }
+
+    AvatarProfile:
+      type: object
+      required: [id, workspace_id, owner_user_id, name, voice_id, preferred_engine, ai_watermark_required, status]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        name: { type: string }
+        portrait_image_url: { type: string }
+        base_video_url: { type: string }
+        voice_id: { type: string }
+        preferred_engine: { type: string, enum: [musetalk_1_5, echomimic_v2, flashhead_rtc] }
+        ai_watermark_required: { type: boolean }
+        status: { type: string }
+
+    AvatarJob:
+      type: object
+      required: [id, workspace_id, avatar_profile_id, engine_mode, script_text, resolution, fps, ai_watermark_applied, task_id, status]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        avatar_profile_id: { type: string }
+        engine_mode: { type: string, enum: [musetalk_1_5, echomimic_v2, flashhead_rtc] }
+        script_text: { type: string }
+        resolution: { type: string }
+        fps: { type: integer }
+        ai_watermark_applied: { type: boolean }
+        task_id: { type: string }
+        output_url: { type: string }
+        status: { type: string }
+
+    AvatarLiveSession:
+      type: object
+      required: [id, workspace_id, avatar_profile_id, title, output_mode, state, human_takeover_active, ai_watermark_applied]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        avatar_profile_id: { type: string }
+        title: { type: string }
+        output_mode: { type: string, enum: [obs_clean, rtmp_push] }
+        state: { type: string, enum: [idle, script_cruise, danmaku_interject, human_takeover, stopped] }
+        human_takeover_active: { type: boolean }
+        ai_watermark_applied: { type: boolean }
+
+    EnterpriseAsset:
+      type: object
+      required: [id, workspace_id, owner_user_id, dept_id, scope_level, scope, kind, name, media_url, locked_version]
+      properties:
+        id: { type: string }
+        workspace_id: { type: string }
+        owner_user_id: { type: string }
+        dept_id: { type: string }
+        scope_level: { type: integer, minimum: 1, maximum: 5 }
+        scope: { type: string, enum: [self, group, dept, company] }
+        kind: { type: string, enum: [character, scene, prop, brand, audio] }
+        name: { type: string }
+        media_url: { type: string }
+        meta: { type: string }
+        locked_version: { type: integer }

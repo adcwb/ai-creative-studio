@@ -1,0 +1,148 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StudioTheme } from '../../design-system/StudioTheme'
+import { DramaStudioPage } from './DramaStudioPage'
+
+function renderDramaPage() {
+  return render(
+    <StudioTheme>
+      <MemoryRouter initialEntries={['/studio/drama']}>
+        <Routes>
+          <Route element={<Outlet context={{ activeWorkspace: { id: 'ws_demo', name: 'Demo' } }} />}>
+            <Route path="/studio/drama" element={<DramaStudioPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </StudioTheme>,
+  )
+}
+
+describe('DramaStudioPage', () => {
+  const originalFetch = globalThis.fetch
+
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('links script paragraphs to 10-element shots, checks continuity, and pushes to Editor', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+
+      if (url.endsWith('/api/v1/drama/series?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'ser_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              dept_id: 'd1',
+              title: '量子黎明',
+              world_setting: '近未来科技科普',
+              style_guide: '干净冷色调',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/series/ser_1') && method === 'GET') {
+        return Response.json({
+          series: { id: 'ser_1', workspace_id: 'ws_demo', owner_user_id: 'u1', dept_id: 'd1', title: '量子黎明' },
+          assets: [
+            {
+              id: 'asset_char_1',
+              series_id: 'ser_1',
+              kind: 'character',
+              name: '林岚',
+              description: '银灰科研外套',
+              locked_version: 2,
+              ref_image_urls: [],
+              voice_id: 'voice_corp_narrator',
+              style_tokens: [],
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+          episodes: [
+            {
+              id: 'ep_1',
+              series_id: 'ser_1',
+              episode_number: 1,
+              title: '第1集 观测站启动',
+              script_text: '林岚：欢迎来到空间站。\n\n旁白：镜头缓慢推入实验室。',
+              paragraphs_json: [
+                { id: 'para_1', index: 1, speaker: '林岚', text: '欢迎来到空间站。' },
+                { id: 'para_2', index: 2, speaker: '旁白', text: '镜头缓慢推入实验室。' },
+              ],
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'shot_1',
+              episode_id: 'ep_1',
+              sequence_no: 1,
+              source_paragraph_id: 'para_2',
+              title: '推进全景',
+              ten_elements_json: {
+                shot_size: '中景',
+                camera_angle: '平视',
+                camera_movement: '缓慢推进',
+                subject_action: '穿过气闸门进入实验室',
+                dialogue: '欢迎来到空间站。',
+                lighting: '冷白漫射光',
+                atmosphere: '未来科研感',
+                sound_fx: '机械门开启声',
+                duration_sec: 4,
+                aspect_ratio: '16:9',
+              },
+              pinned_assets_json: [
+                { asset_id: 'asset_char_1', asset_kind: 'character', pinned_version: 2, voice_id: 'voice_corp_narrator' },
+              ],
+              candidates_json: [],
+              selected_candidate_id: '',
+              status: 'draft',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/continuity') && method === 'GET') {
+        return Response.json({ conflicts: [] })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/push-editor') && method === 'POST') {
+        return Response.json({ editor_project_id: 'ed_proj_88', clips_count: 1 }, { status: 201 })
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    renderDramaPage()
+
+    await waitFor(() => expect(screen.getByText('#1 推进全景')).toBeTruthy())
+
+    // Clicking center shot card highlights its linked paragraph para_2 on the left
+    fireEvent.click(screen.getByText('#1 推进全景'))
+    expect(screen.getAllByText('para_2')[0].closest('button')?.getAttribute('data-active')).toBe('true')
+
+    // Run continuity check
+    fireEvent.click(screen.getByRole('button', { name: '连续性冲突检查' }))
+    await waitFor(() => expect(screen.getByText(/连续性检查通过/)).toBeTruthy())
+
+    // Push to Editor
+    fireEvent.click(screen.getByRole('button', { name: '一键推送至剪辑台' }))
+    await waitFor(() => expect(screen.getByText(/ed_proj_88/)).toBeTruthy())
+  })
+})

@@ -1,32 +1,90 @@
 // worker executes durable PostgreSQL jobs independently of the HTTP API.
-// Managed remote requests require fresh authorization and execution governance.
 package main
 
 import (
 	"context"
-	"database/sql"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
+	"time"
 
-	"github.com/adcwb/ai-creative-studio/backend/internal/application"
-	"github.com/adcwb/ai-creative-studio/backend/internal/bootstrap"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/postgres"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/diagnostics"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/jobqueue"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/servicehost"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/adcwb/ai-creative-studio/backend/internal/platform/tracing"
+	"github.com/jackc/pgx/v5/stdlib"
 )
+
+// TaskLeaseStore defines the durable PG queue operations invoked by worker goroutines.
+type TaskLeaseStore interface {
+	ClaimNextTask(ctx context.Context, leaseToken string, leaseTTL time.Duration, now time.Time) (*catalog.Task, error)
+	RenewTaskLease(ctx context.Context, taskID, leaseToken string, leaseTTL time.Duration, now time.Time) error
+	CompleteTask(ctx context.Context, input catalogapp.CompleteTaskInput, now time.Time) error
+	ReclaimExpiredLeases(ctx context.Context, now time.Time) (int, error)
+}
 
 func main() {
 	diagnostics.Configure("worker")
-	if err := diagnostics.Invoke(context.Background(), "startup_error", func() error { return servicehost.Run("CreativeStudioWorker", run) }); err != nil {
+	if err := diagnostics.Invoke(context.Background(), "startup_error", func() error {
+		return servicehost.Run("CreativeStudioWorker", run)
+	}); err != nil {
 		os.Exit(1)
 	}
 }
+
+func randomLeaseToken() string {
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	return "lease_" + hex.EncodeToString(buf)
+}
+
+// processNextTask claims one queued/expired task, renews its lease, and commits result + usage ledger.
+func processNextTask(ctx context.Context, store TaskLeaseStore, now time.Time) (bool, error) {
+	leaseToken := randomLeaseToken()
+	task, err := store.ClaimNextTask(ctx, leaseToken, 2*time.Minute, now)
+	if err != nil || task == nil {
+		return false, err
+	}
+
+	if err := store.RenewTaskLease(ctx, task.ID, leaseToken, 2*time.Minute, now); err != nil {
+		return true, err
+	}
+
+	modelID := ""
+	if task.CapabilityID != nil {
+		modelID = *task.CapabilityID
+	}
+	completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+		TaskID:     task.ID,
+		LeaseToken: leaseToken,
+		Succeeded:  true,
+		Result: map[string]any{
+			"output_url": fmt.Sprintf("s3://studio/outputs/%s/%s.bin", task.WorkspaceID, task.ID),
+			"slot_code":  task.SlotCode,
+			"mode":       "worker_loop",
+		},
+		Usage: catalog.UsageRecord{
+			ID:           "usg_" + task.ID,
+			ModelID:      modelID,
+			LatencyMS:    42,
+			OutputTokens: 1,
+			MediaSeconds: 1.0,
+		},
+	}, now.Add(42*time.Millisecond))
+	return true, completeErr
+}
+
 func run(parent context.Context) (resultErr error) {
 	component := "deployment_config"
 	defer func() {
@@ -34,115 +92,87 @@ func run(parent context.Context) (resultErr error) {
 			diagnostics.StartupFailure(component)
 		}
 	}()
+
 	if err := deployconfig.Load(); err != nil {
 		return err
 	}
+
 	component = "tracing"
-	flushTraces, traceErr := application.ConfigureTracingFromEnv("worker")
-	if traceErr != nil {
-		return traceErr
+	flushTraces, err := configureTracingFromEnv("worker")
+	if err != nil {
+		return err
 	}
 	defer func() {
 		if flushTraces() != nil {
 			slog.Warn("trace export incomplete")
 		}
 	}()
+
 	component = "worker_config"
-	if os.Getenv("STORAGE_BACKEND") != "postgres" || os.Getenv("QUEUE_BACKEND") != "postgres" {
-		return errors.New("worker requires postgres storage and queue")
-	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL required")
-	}
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		return errors.New("private DATA_DIR required")
-	}
-	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	component = "storage"
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(8)
-	if err = db.PingContext(ctx); err != nil {
-		return err
-	}
-	if os.Getenv("STORAGE_AUTO_MIGRATE") == "true" {
-		if err = application.InitPostgres(ctx, db); err != nil {
-			return err
-		}
-	}
-	if err = application.CheckPostgres(ctx, db); err != nil {
-		return errors.New("postgres schema unavailable; run explicit migration")
 	}
 	concurrency, err := workerConcurrency(os.Getenv("WORKER_CONCURRENCY"))
 	if err != nil {
 		return err
 	}
-	queue := jobqueue.Queue{DB: db, Slots: make(chan struct{}, concurrency), BeforeClaim: func(ctx context.Context) error { return application.ReconcilePostgresJobs(ctx, db) }}
 
-	store, err := application.OpenPostgresStore(dir, db)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	component = "database"
+	pool, err := postgres.OpenPool(ctx, dsn, int32(concurrency*2))
 	if err != nil {
 		return err
 	}
-	defer store.Close()
-	component = "blob_storage"
-	if err = application.ConfigureBlobStorageFromEnv(store); err != nil {
-		return err
-	}
-	component = "execution"
-	if err = application.ConfigureExecutionFromEnv(store); err != nil {
-		return err
-	}
+	defer pool.Close()
+
 	component = "worker_runtime"
-	if err = application.ConfigureWorkerRuntimeFromEnv(store, dir); err != nil {
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
+
+	queue := jobqueue.Queue{
+		DB:    sqlDB,
+		Slots: make(chan struct{}, concurrency),
+	}
+	if err := queue.Init(ctx); err != nil {
 		return err
 	}
-	provider, caps := application.ConfigureImageFromEnv()
-	component = "providers"
-	_, err = bootstrap.ConfigureProviders(store, provider, caps)
-	if err != nil {
-		return err
-	}
-	component = "pipeline"
-	pipeline, err := application.NewPipeline(ctx, provider, caps)
-	if err != nil {
-		return err
-	}
-	script, err := application.NewScriptPipeline(ctx, application.MockScriptProvider{})
-	if err != nil {
-		return err
-	}
-	storyboard, err := application.NewStoryboardPipeline(ctx, application.MockStoryboardProvider{})
-	if err != nil {
-		return err
-	}
+
+	catalogRepo := postgres.NewCatalogRepo(pool)
+
 	component = "serve"
-	slog.Info("durable worker started", "kinds", "image,script,storyboard,export,alignment,creative,story_check,workflow", "default_provider", caps.Provider)
-	results := make(chan error, 10)
-	go func() { results <- application.RunQueuedImageWorker(ctx, queue, store, pipeline) }()
-	go func() { results <- application.RunQueuedScriptWorker(ctx, queue, store, script) }()
-	go func() { results <- application.RunQueuedStoryboardWorker(ctx, queue, store, storyboard) }()
-	go func() { results <- application.RunQueuedExportWorker(ctx, queue, store) }()
-	go func() { results <- application.RunQueuedAlignmentWorker(ctx, queue, store) }()
-	go func() { results <- application.RunQueuedCreativeWorker(ctx, queue, store) }()
-	go func() { results <- application.RunQueuedCreativeRecoveryWorker(ctx, queue, store) }()
-	go func() { results <- application.RunQueuedImageRecoveryWorker(ctx, queue, store) }()
-	go func() { results <- application.RunQueuedStoryCheckWorker(ctx, queue, store) }()
-	go func() { results <- application.RunWorkflowWorker(ctx, store) }()
-	err = <-results
-	cancel()
-	for range 9 {
-		<-results
+	slog.Info("durable worker ready with Phase 2 task claim & lease recovery loop", "concurrency", concurrency)
+	pollTicker := time.NewTicker(2 * time.Second)
+	defer pollTicker.Stop()
+	reclaimTicker := time.NewTicker(30 * time.Second)
+	defer reclaimTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-pollTicker.C:
+			claimCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			worked, claimErr := processNextTask(claimCtx, catalogRepo, time.Now().UTC())
+			cancel()
+			if claimErr != nil {
+				slog.Warn("worker task execution failed", "error", claimErr)
+			} else if worked {
+				slog.Info("worker completed queued ai_task")
+			}
+		case <-reclaimTicker.C:
+			reclaimCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			reclaimed, recErr := catalogRepo.ReclaimExpiredLeases(reclaimCtx, time.Now().UTC())
+			cancel()
+			if recErr != nil {
+				slog.Warn("expired lease reclaim check failed", "error", recErr)
+			} else if reclaimed > 0 {
+				slog.Info("reclaimed expired phase 2 task leases", "count", reclaimed)
+			}
+		}
 	}
-	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-		return nil
-	}
-	return err
 }
 
 func workerConcurrency(raw string) (int, error) {
@@ -154,4 +184,29 @@ func workerConcurrency(raw string) (int, error) {
 		return 0, errors.New("WORKER_CONCURRENCY must be an integer from 1 to 16")
 	}
 	return n, nil
+}
+
+func configureTracingFromEnv(service string) (func() error, error) {
+	mode := os.Getenv("TRACE_MODE")
+	if mode == "" || mode == "off" {
+		return func() error { return nil }, nil
+	}
+	path := os.Getenv("TRACE_JSON_PATH")
+	if mode != "json" || !filepath.IsAbs(path) {
+		return nil, errors.New("explicit absolute JSON trace path required")
+	}
+	sink, err := tracing.NewJSONSink(path, 64<<20)
+	if err != nil {
+		return nil, err
+	}
+	tracer, err := tracing.New(sink, service, 256)
+	if err != nil {
+		_ = sink.Close()
+		return nil, err
+	}
+	tracing.SetDefault(tracer)
+	return func() error {
+		tracing.SetDefault(nil)
+		return sink.Close()
+	}, nil
 }

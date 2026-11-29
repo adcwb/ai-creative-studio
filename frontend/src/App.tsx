@@ -1,40 +1,124 @@
-import { Outlet, RouterProvider, createBrowserRouter, Navigate } from 'react-router-dom'
-import { AuthGate } from './components/AuthGate'
-import { AppLayout } from './layouts/AppLayout'
-import { ImageWorkspace } from './features/images/ImageWorkspace'
-import { NotFoundPage } from './pages/NotFoundPage'
-import { RouteErrorPage } from './pages/RouteErrorPage'
-import './drama.css'
-import './layouts/app.css'
-import './layouts/production.css'
-import './layouts/themes.css'
+import { useEffect } from 'react'
+import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router-dom'
+import { AuditLogsPage } from './admin/AuditLogsPage'
+import { DepartmentsPage } from './admin/DepartmentsPage'
+import { GroupsPage } from './admin/GroupsPage'
+import { McpGatewayPage } from './admin/McpGatewayPage'
+import { ModelsPage } from './admin/ModelsPage'
+import { OrchestrationPage } from './admin/OrchestrationPage'
+import { ProvidersPage } from './admin/ProvidersPage'
+import { RolesPage } from './admin/RolesPage'
+import { SkillsPage } from './admin/SkillsPage'
+import { SlotsPage } from './admin/SlotsPage'
+import { TasksPage } from './admin/TasksPage'
+import { StudioButton } from './design-system/components/StudioButton'
+import { StudioError } from './design-system/components/StudioError'
+import { StudioSkeleton } from './design-system/components/StudioSkeleton'
+import { StudioTheme } from './design-system/StudioTheme'
+import { useI18n } from './i18n'
+import { AuthPage } from './pages/AuthPage'
+import { AdminShell } from './shells/AdminShell'
+import { StudioShell } from './shells/StudioShell'
+import { useSessionStore } from './stores/session'
+import { AudioStudioPage } from './studios/audio/AudioStudioPage'
+import { AvatarStudioPage } from './studios/avatar/AvatarStudioPage'
+import { ObsCleanStagePage } from './studios/avatar/ObsCleanStagePage'
+import { CanvasStudioPage } from './studios/canvas/CanvasStudioPage'
+import { DramaStudioPage } from './studios/drama/DramaStudioPage'
+import { EditorStudioPage } from './studios/editor/EditorStudioPage'
+import { StudioHomePage } from './studios/StudioPages'
 
-function SessionGate() {
-  return <AuthGate>{(session, logout) => <Outlet context={{session, logout}} />}</AuthGate>
+export function AuthGate() {
+  const { t } = useI18n()
+  const status = useSessionStore((state) => state.status)
+  const session = useSessionStore((state) => state.session)
+  const error = useSessionStore((state) => state.error)
+  const load = useSessionStore((state) => state.load)
+  const expire = useSessionStore((state) => state.expire)
+
+  useEffect(() => {
+    void load()
+    const handleExpired = () => expire()
+    window.addEventListener('studio-session-expired', handleExpired)
+    return () => window.removeEventListener('studio-session-expired', handleExpired)
+  }, [expire, load])
+
+  if (status === 'loading') {
+    return (
+      <div style={{ maxWidth: 520, margin: '120px auto', padding: 24 }}>
+        <StudioSkeleton shape="card" rows={4} />
+      </div>
+    )
+  }
+
+  if (status === 'error') {
+    return (
+      <div style={{ maxWidth: 520, margin: '120px auto', padding: 24 }}>
+        <StudioError
+          error={error}
+          action={
+            <StudioButton variant="primary" onClick={() => void load()}>
+              {t('重试')}
+            </StudioButton>
+          }
+        />
+      </div>
+    )
+  }
+
+  if (!session?.authenticated) {
+    return <AuthPage />
+  }
+
+  return <Outlet />
 }
 
 const router = createBrowserRouter([
-  {element: <SessionGate />, children: [
-    {path: '/social-callback', lazy: async () => ({Component: (await import('./components/SocialTikTokPanel')).SocialOAuthCallback})},
-    {element: <AppLayout />, children: [
-      {index: true, element: <Navigate to="/studio" replace />},
-      {element: <ImageWorkspace />, errorElement: <RouteErrorPage />, children: [
-        {path: 'studio', lazy: async () => ({Component: (await import('./pages/ImagePage')).ImagePage})},
-        ...['studio/workspaces', 'studio/workspaces/:workspaceId', 'digital-humans/:mode', 'digital-humans/:mode/:workspaceId', 'publish', 'publish/:workspaceId'].map(path => ({path, lazy: async () => ({Component: (await import('./pages/WorkspacesPage')).WorkspacesPage})})),
-        {path: 'assets', lazy: async () => ({Component: (await import('./pages/AssetsPage')).AssetsPage})},
-        {path: 'library', lazy: async () => ({Component: (await import('./pages/LibraryPage')).LibraryPage})},
-        ...['workflows','workflows/:projectId'].map(path=>({path,lazy:async()=>({Component:(await import('./pages/WorkflowPage')).WorkflowPage})})),
-        {path: 'series/:seriesId', lazy: async () => ({Component: (await import('./pages/SeriesPage')).SeriesPage})},
-        {path: 'projects', lazy: async () => ({Component: (await import('./pages/ProjectsPage')).ProjectsPage})},
-        {path: 'projects/:projectId/:section', lazy: async () => ({Component: (await import('./pages/ProjectPage')).ProjectPage})},
-        {path: 'settings/preferences', lazy: async () => ({Component: (await import('./pages/PreferencesPage')).PreferencesPage})},
-        {path: 'settings/:section', lazy: async () => ({Component: (await import('./pages/SettingsPage')).SettingsPage})},
-        {path: '*', element: <NotFoundPage />},
-      ]},
-    ]},
-  ]},
+  {
+    element: <AuthGate />,
+    children: [
+      { index: true, element: <Navigate to="/studio" replace /> },
+      { path: '/auth', element: <Navigate to="/studio" replace /> },
+      { path: '/obs/live/:sessionId', element: <ObsCleanStagePage /> },
+      {
+        path: '/studio',
+        element: <StudioShell />,
+        children: [
+          { index: true, element: <StudioHomePage /> },
+          { path: 'canvas', element: <CanvasStudioPage /> },
+          { path: 'drama', element: <DramaStudioPage /> },
+          { path: 'editor', element: <EditorStudioPage /> },
+          { path: 'audio', element: <AudioStudioPage /> },
+          { path: 'avatar', element: <AvatarStudioPage /> },
+        ],
+      },
+      {
+        path: '/admin',
+        element: <AdminShell />,
+        children: [
+          { index: true, element: <Navigate to="/admin/iam/departments" replace /> },
+          { path: 'iam/departments', element: <DepartmentsPage /> },
+          { path: 'iam/groups', element: <GroupsPage /> },
+          { path: 'iam/roles', element: <RolesPage /> },
+          { path: 'catalog/providers', element: <ProvidersPage /> },
+          { path: 'catalog/models', element: <ModelsPage /> },
+          { path: 'catalog/slots', element: <SlotsPage /> },
+          { path: 'agent/skills', element: <SkillsPage /> },
+          { path: 'agent/mcp', element: <McpGatewayPage /> },
+          { path: 'agent/orchestration', element: <OrchestrationPage /> },
+          { path: 'ops/tasks', element: <TasksPage /> },
+          { path: 'ops/audit', element: <AuditLogsPage /> },
+        ],
+      },
+      { path: '*', element: <Navigate to="/studio" replace /> },
+    ],
+  },
 ])
 
 export default function App() {
-  return <RouterProvider router={router} />
+  return (
+    <StudioTheme>
+      <RouterProvider router={router} />
+    </StudioTheme>
+  )
 }

@@ -1,0 +1,84 @@
+import type { IconName } from '../design-system/components/Icon'
+import { canAccessAvatarStudio } from '../permissions'
+import type { SessionPayload } from '../services/iam'
+
+export interface StudioDomainNavItem {
+  id: 'home' | 'canvas' | 'drama' | 'editor' | 'audio' | 'avatar'
+  path: string
+  label: string
+  icon: IconName
+  phase: string
+  adminOnly?: boolean
+}
+
+export const STUDIO_DOMAINS: readonly StudioDomainNavItem[] = [
+  { id: 'home', path: '/studio', label: '灵感首页', icon: 'spark', phase: 'Phase 1' },
+  { id: 'canvas', path: '/studio/canvas', label: '无限画布', icon: 'layers', phase: 'Phase 3' },
+  { id: 'drama', path: '/studio/drama', label: '漫剧工坊', icon: 'clapper', phase: 'Phase 4' },
+  { id: 'editor', path: '/studio/editor', label: '剪辑合成', icon: 'timeline', phase: 'Phase 4' },
+  { id: 'audio', path: '/studio/audio', label: '声音实验室', icon: 'wave', phase: 'Phase 3' },
+  {
+    id: 'avatar',
+    path: '/studio/avatar',
+    label: '数字人演播厅',
+    icon: 'person',
+    phase: 'Phase 5',
+    adminOnly: true,
+  },
+]
+
+export function visibleStudioDomains(
+  session: Pick<SessionPayload, 'authenticated' | 'permissions' | 'is_super_admin'> | null | undefined,
+): StudioDomainNavItem[] {
+  return STUDIO_DOMAINS.filter((item) => !item.adminOnly || canAccessAvatarStudio(session))
+}
+
+export interface AdminNavItem {
+  path: string
+  label: string
+  phase?: string
+}
+
+export interface AdminNavGroup {
+  key: string
+  label: string
+  items: readonly AdminNavItem[]
+}
+
+export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
+  {
+    key: 'iam',
+    label: '组织与权限',
+    items: [
+      { path: '/admin/iam/departments', label: '部门与成员管理' },
+      { path: '/admin/iam/groups', label: '跨部门项目组' },
+      { path: '/admin/iam/roles', label: '角色权限与数据范围' },
+    ],
+  },
+  {
+    key: 'catalog',
+    label: '模型与算力中心',
+    items: [
+      { path: '/admin/catalog/providers', label: '供应商与 GPU 算力节点' },
+      { path: '/admin/catalog/models', label: '模型能力目录' },
+      { path: '/admin/catalog/slots', label: '业务槽位路由绑定' },
+    ],
+  },
+  {
+    key: 'agentic',
+    label: 'Agent · Skills · MCP',
+    items: [
+      { path: '/admin/agent/skills', label: 'Skills 技能仓库' },
+      { path: '/admin/agent/mcp', label: 'MCP 服务网关' },
+      { path: '/admin/agent/orchestration', label: '专职 Agent 编排配置' },
+    ],
+  },
+  {
+    key: 'ops',
+    label: '运营监控与审计',
+    items: [
+      { path: '/admin/ops/tasks', label: '异步任务与异常补偿' },
+      { path: '/admin/ops/audit', label: '用量台账与安全审计' },
+    ],
+  },
+]

@@ -35,6 +35,7 @@ docs/
 
 | 规格 | 状态与用途 |
 | --- | --- |
+| [映创 Studio v2 企业级整体重构规格](specs/2026-11-28-enterprise-studio-v2/README.md) | Ready，2026-11-28（基线 `701dcd8`）；面向 2000 人企业/200 名设计师的纯 PC 大屏双壳 UI、自主注册 + IAM 部门树与项目组 RBAC、四层模型网关、Eino Agent/Skills/MCP、五大创作台（含剪映草稿导出）与管理员受控自研数字人总体设计 |
 | [创作界面易用性与视觉一致性](specs/2026-11-14-consumer-ui-polish.md) | 创作首屏、提示词弹层、手机模型与工作流、空态和设置入口；实际验收见规格 |
 | [Ant Design UI 组件迁移](specs/2026-11-14-ant-design-ui-design.md) | 图像创作、模型管理与共用控件首轮迁移；三套主题、中英文与手机弹层，本地验收记录见方案 |
 | [安全后端错误诊断](specs/2026-11-12-safe-error-diagnostics.md) | 兼容错误响应、请求与任务关联、脱敏上游元数据、panic 与 worker 恢复；准确验收及云端状态见规格 |

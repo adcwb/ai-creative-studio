@@ -212,12 +212,12 @@ func safeAttributes(a Attributes) Attributes {
 		a.Status = 0
 	}
 	switch a.Kind {
-	case "image_resume", "creative_resume", "analysis", "consistency", "image", "script", "storyboard", "creative", "alignment", "export", "text", "vision", "speech", "video", "asr", "music":
+	case "image", "script", "creative", "export", "text", "vision", "speech", "video", "audio", "asr":
 	default:
 		a.Kind = ""
 	}
 	switch a.Provider {
-	case "openai-text", "openai-images", "openai-speech", "openai-asr", "anthropic-text", "gemini-text", "gemini-images", "gemini-interactions-images", "gemini-video", "gemini-speech", "ark-text", "ark-images", "ark-video", "minimax-text", "minimax-images", "minimax-video", "minimax-speech", "minimax-music", "jimeng-images", "bytedance-speech", "mock-svg", "mock-script", "mock-storyboard", "mock-text":
+	case "openai-text", "openai-images", "openai-speech", "openai-asr", "anthropic-text", "gemini-text", "gemini-images", "gemini-interactions-images", "gemini-video", "gemini-speech", "ark-text", "ark-images", "ark-video", "minimax-text", "minimax-images", "minimax-video", "minimax-speech", "jimeng-images", "bytedance-speech":
 	default:
 		a.Provider = ""
 	}

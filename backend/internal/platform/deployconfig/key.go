@@ -1,86 +1,46 @@
 package deployconfig
 
 import (
-	"bytes"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/nativefs"
 )
 
-// Never replace a missing encryption key when an existing file has ciphertext.
-// Independent database workers must use an explicit shared file or environment key.
+// ErrKey indicates that no valid 32-byte deployment KEK was explicitly configured.
 var ErrKey = errors.New("credential encryption key unavailable")
 
-func ModelKey(dir string) ([]byte, error) {
-	if os.Getenv("MODEL_CONFIG_KEK_BASE64") != "" {
-		key, err := base64.StdEncoding.DecodeString(os.Getenv("MODEL_CONFIG_KEK_BASE64"))
-		if err != nil || len(key) != 32 {
-			return nil, ErrKey
+// LoadKEK explicitly loads a 32-byte key encryption key from environment or a
+// private key file (STUDIO_KEK_BASE64/STUDIO_KEK_FILE, falling back to
+// MODEL_CONFIG_KEK_BASE64/MODEL_CONFIG_KEK_FILE). It never auto-creates keys.
+func LoadKEK() ([]byte, error) {
+	for _, envKey := range []string{"STUDIO_KEK_BASE64", "MODEL_CONFIG_KEK_BASE64"} {
+		if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
+			key, err := base64.StdEncoding.DecodeString(raw)
+			if err != nil || len(key) != 32 {
+				return nil, ErrKey
+			}
+			return key, nil
 		}
-		return key, nil
 	}
-	path := os.Getenv("MODEL_CONFIG_KEK_FILE")
-	if path == "" {
-		if os.Getenv("STORAGE_BACKEND") == "postgres" {
-			return nil, nil
+	var path string
+	for _, envKey := range []string{"STUDIO_KEK_FILE", "MODEL_CONFIG_KEK_FILE"} {
+		if p := strings.TrimSpace(os.Getenv(envKey)); p != "" {
+			path = p
+			break
 		}
-		path = filepath.Join(dir, "model-config.key")
+	}
+	if path == "" {
+		return nil, ErrKey
 	}
 	if err := nativefs.CheckPrivateFile(path); err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		data, readErr := os.ReadFile(filepath.Join(dir, "model-config.json"))
-		if readErr != nil && !os.IsNotExist(readErr) {
-			return nil, readErr
-		}
-		if bytes.Contains(data, []byte(`"ciphertext"`)) {
-			return nil, ErrKey
-		}
-		key := make([]byte, 32)
-		if _, err = rand.Read(key); err != nil {
-			return nil, err
-		}
-		defer clear(key)
-		if err = nativefs.EnsurePrivateDirectory(filepath.Dir(path)); err != nil {
-			return nil, err
-		}
-		f, createErr := os.CreateTemp(filepath.Dir(path), ".model-key-*")
-		if createErr == nil {
-			defer os.Remove(f.Name())
-			if err = f.Chmod(0600); err != nil {
-				f.Close()
-				return nil, err
-			}
-			_, err = f.WriteString(base64.StdEncoding.EncodeToString(key))
-			if err == nil {
-				err = nativefs.SyncFile(f)
-			}
-			closeErr := f.Close()
-			if err == nil {
-				err = closeErr
-			}
-			if err != nil {
-				return nil, err
-			}
-			// Publish the complete file atomically, without replacing another
-			// process's key when the API and worker initialize concurrently.
-			if err = os.Link(f.Name(), path); err != nil && !os.IsExist(err) {
-				return nil, err
-			}
-			if err = syncDirectory(filepath.Dir(path)); err != nil {
-				return nil, err
-			}
-		} else {
-			return nil, createErr
-		}
-		raw, err = os.ReadFile(path)
+		return nil, ErrKey
 	}
 	if err != nil {
 		return nil, err
@@ -91,4 +51,9 @@ func ModelKey(dir string) ([]byte, error) {
 		return nil, ErrKey
 	}
 	return key, nil
+}
+
+// ModelKey is an alias for LoadKEK.
+func ModelKey() ([]byte, error) {
+	return LoadKEK()
 }

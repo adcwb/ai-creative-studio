@@ -10,33 +10,22 @@ import (
 	"testing"
 )
 
-// Business modules may use standard-library contracts and the explicitly listed
-// cross-module pure contracts. They must never depend on execution or persistence.
-func TestBusinessModuleDependencies(t *testing.T) {
-	root := filepath.Join("..", "modules")
-	allowed := map[string]map[string]bool{
-		"projects": {"governance": true},
-		// Workflow values reuse the pure, non-evaluating prompt compiler.
-		// Prompt modules remain subject to the same no-I/O dependency rules below.
-		"workflows": {"prompts": true},
-		// A continuity snapshot pins one pure script value, never application state.
-		"story": {"projects": true, "governance": true},
-		// An animatic pins pure storyboard values, never project execution state.
-		"media": {"publishing": true, "prompts": true, "projects": true},
-		// Migration compiles source value snapshots with the same pure script,
-		// timeline and directory validation as normal editing. I/O and task
-		// recovery remain in application and persistence, under the rules below.
-		"seriesmigration": {"projects": true, "media": true, "series": true},
+const modulePrefix = "github.com/adcwb/ai-creative-studio/backend/"
+
+func walkNonTestGoFiles(t *testing.T, root string, fn func(path, rel, pkgDir string, imports []string)) {
+	t.Helper()
+	if _, err := os.Stat(root); os.IsNotExist(err) {
+		return
 	}
-	const prefix = "github.com/adcwb/ai-creative-studio/backend/internal/modules/"
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
 		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
@@ -44,25 +33,17 @@ func TestBusinessModuleDependencies(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		owner := strings.Split(filepath.ToSlash(rel), "/")[0]
+		rel = filepath.ToSlash(rel)
+		pkgDir := filepath.ToSlash(filepath.Dir(path))
+		imports := make([]string, 0, len(f.Imports))
 		for _, spec := range f.Imports {
-			dependency, err := strconv.Unquote(spec.Path.Value)
+			dep, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
 				return err
 			}
-			for _, forbidden := range []string{"database", "net/http", "os", "syscall"} {
-				if dependency == forbidden || strings.HasPrefix(dependency, forbidden+"/") {
-					t.Errorf("%s imports infrastructure dependency %s", rel, dependency)
-				}
-			}
-			if !strings.Contains(strings.Split(dependency, "/")[0], ".") {
-				continue
-			}
-			target := strings.TrimPrefix(dependency, prefix)
-			if !strings.HasPrefix(dependency, prefix) || !allowed[owner][target] {
-				t.Errorf("%s imports forbidden dependency %s", rel, dependency)
-			}
+			imports = append(imports, dep)
 		}
+		fn(path, rel, pkgDir, imports)
 		return nil
 	})
 	if err != nil {
@@ -70,31 +51,127 @@ func TestBusinessModuleDependencies(t *testing.T) {
 	}
 }
 
-func TestPlatformDoesNotImportBusinessOrBootstrap(t *testing.T) {
-	root := filepath.Join("..", "platform")
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+func isThirdPartyImport(dep string) bool {
+	first, _, _ := strings.Cut(dep, "/")
+	return strings.Contains(first, ".")
+}
+
+func hasPrefixOrEqual(dep, target string) bool {
+	return dep == target || strings.HasPrefix(dep, target+"/")
+}
+
+func TestLegacyPackagesRemoved(t *testing.T) {
+	forbiddenPaths := []string{
+		filepath.Join("..", "application"),
+		filepath.Join("..", "modules"),
+		filepath.Join("..", "persistence"),
+		filepath.Join("..", "bootstrap"),
+		filepath.Join("..", "..", "cmd", "backup"),
+		filepath.Join("..", "..", "cmd", "blob-migrate"),
+		filepath.Join("..", "..", "cmd", "bootstrap-user"),
+		filepath.Join("..", "..", "cmd", "budget"),
+		filepath.Join("..", "..", "cmd", "model-key-rotate"),
+		filepath.Join("..", "..", "cmd", "store-migrate"),
+		filepath.Join("..", "..", "..", "api", "openapi.json"),
+	}
+	for _, p := range forbiddenPaths {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("legacy artifact must not exist: %s", p)
+		} else if !os.IsNotExist(err) {
+			t.Errorf("unexpected stat error for %s: %v", p, err)
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		for _, spec := range f.Imports {
-			dependency, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				return err
+	}
+}
+
+func TestDomainLayerPureStdlib(t *testing.T) {
+	root := filepath.Join("..", "domain")
+	forbiddenStdlib := []string{"net", "os", "database/sql", "syscall", "io/fs", "unsafe"}
+	walkNonTestGoFiles(t, root, func(path, rel, _ string, imports []string) {
+		for _, dep := range imports {
+			if isThirdPartyImport(dep) || strings.HasPrefix(dep, modulePrefix+"internal/") {
+				t.Errorf("domain/%s imports forbidden non-stdlib package %s", rel, dep)
+				continue
 			}
-			if strings.Contains(dependency, "/backend/internal/") && !strings.Contains(dependency, "/backend/internal/platform/") {
-				t.Errorf("%s imports business dependency %s", path, dependency)
+			for _, bad := range forbiddenStdlib {
+				if hasPrefixOrEqual(dep, bad) {
+					t.Errorf("domain/%s imports forbidden stdlib I/O package %s", rel, dep)
+				}
 			}
 		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestAppLayerCleanUseCases(t *testing.T) {
+	root := filepath.Join("..", "app")
+	forbiddenStdlib := []string{"net", "database/sql", "os/exec", "syscall", "unsafe"}
+	allowedDomainPrefix := modulePrefix + "internal/domain/"
+	walkNonTestGoFiles(t, root, func(path, rel, _ string, imports []string) {
+		for _, dep := range imports {
+			for _, bad := range forbiddenStdlib {
+				if hasPrefixOrEqual(dep, bad) {
+					t.Errorf("app/%s imports forbidden stdlib package %s", rel, dep)
+				}
+			}
+			if isThirdPartyImport(dep) {
+				if !strings.HasPrefix(dep, allowedDomainPrefix) {
+					t.Errorf("app/%s imports forbidden non-domain package %s", rel, dep)
+				}
+			}
+		}
+	})
+}
+
+func TestInfraLayerBoundaries(t *testing.T) {
+	root := filepath.Join("..", "infra")
+	walkNonTestGoFiles(t, root, func(path, rel, _ string, imports []string) {
+		for _, dep := range imports {
+			if hasPrefixOrEqual(dep, modulePrefix+"internal/transport") || hasPrefixOrEqual(dep, modulePrefix+"cmd") {
+				t.Errorf("infra/%s imports forbidden upper layer %s", rel, dep)
+			}
+		}
+	})
+}
+
+func TestTransportLayerBoundaries(t *testing.T) {
+	root := filepath.Join("..", "transport")
+	walkNonTestGoFiles(t, root, func(path, rel, _ string, imports []string) {
+		for _, dep := range imports {
+			if hasPrefixOrEqual(dep, modulePrefix+"internal/infra") ||
+				hasPrefixOrEqual(dep, modulePrefix+"cmd") ||
+				hasPrefixOrEqual(dep, "database/sql") ||
+				hasPrefixOrEqual(dep, "github.com/jackc/pgx") {
+				t.Errorf("transport/%s imports forbidden infrastructure dependency %s", rel, dep)
+			}
+		}
+	})
+}
+
+func TestPlatformLayerBoundaries(t *testing.T) {
+	root := filepath.Join("..", "platform")
+	walkNonTestGoFiles(t, root, func(path, rel, _ string, imports []string) {
+		for _, dep := range imports {
+			if hasPrefixOrEqual(dep, modulePrefix+"internal/domain") ||
+				hasPrefixOrEqual(dep, modulePrefix+"internal/app") ||
+				hasPrefixOrEqual(dep, modulePrefix+"internal/infra") ||
+				hasPrefixOrEqual(dep, modulePrefix+"internal/transport") ||
+				hasPrefixOrEqual(dep, modulePrefix+"cmd") {
+				t.Errorf("platform/%s imports forbidden layer %s", rel, dep)
+			}
+		}
+	})
+}
+
+func TestPackageFileCountCap(t *testing.T) {
+	const maxFilesPerPackage = 15
+	for _, layer := range []string{"domain", "app", "infra", "transport"} {
+		counts := map[string]int{}
+		walkNonTestGoFiles(t, filepath.Join("..", layer), func(_, _, pkgDir string, _ []string) {
+			counts[pkgDir]++
+		})
+		for pkgDir, count := range counts {
+			if count > maxFilesPerPackage {
+				t.Errorf("package %s has %d non-test .go files (cap is %d)", pkgDir, count, maxFilesPerPackage)
+			}
+		}
 	}
 }

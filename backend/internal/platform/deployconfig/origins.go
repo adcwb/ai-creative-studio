@@ -3,7 +3,6 @@ package deployconfig
 import (
 	"errors"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -36,6 +35,7 @@ func CanonicalOrigin(raw string) (string, error) {
 	}
 	return u.Scheme + "://" + host, nil
 }
+
 func TrustedOrigins(primary string, additional []string) (map[string]bool, error) {
 	origins := map[string]bool{}
 	for _, raw := range append([]string{primary}, additional...) {
@@ -52,18 +52,4 @@ func TrustedOrigins(primary string, additional []string) (map[string]bool, error
 		return nil, errors.New("at least one trusted frontend origin is required")
 	}
 	return origins, nil
-}
-func AdminUserIDs() []string {
-	return strings.Split(strings.TrimSpace(os.Getenv("STUDIO_ADMIN_USER_IDS")), ",")
-}
-func IsAdminID(id string, ids []string) bool {
-	if id == "" {
-		return false
-	}
-	for _, v := range ids {
-		if strings.TrimSpace(v) == id {
-			return true
-		}
-	}
-	return false
 }

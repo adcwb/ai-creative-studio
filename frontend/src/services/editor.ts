@@ -1,0 +1,126 @@
+import { baseURL, request } from '../api'
+
+export type TrackKind = 'video' | 'voice' | 'bgm' | 'subtitle'
+
+export interface TransitionSpec {
+  kind: 'none' | 'cross_dissolve' | 'fade_black'
+  duration_ms: number
+}
+
+export interface KeyframeSpec {
+  time_ms: number
+  property: string
+  value: number
+}
+
+export interface DuckingConfig {
+  enabled: boolean
+  target_db: number
+  attack_ms: number
+  release_ms: number
+}
+
+export interface TimelineClip {
+  id: string
+  label: string
+  media_url?: string
+  start_ms: number
+  duration_ms: number
+  trim_in_ms: number
+  trim_out_ms: number
+  volume: number
+  text?: string
+  voice_id?: string
+  transition?: TransitionSpec
+  keyframes?: KeyframeSpec[]
+}
+
+export interface TimelineTrack {
+  id: string
+  kind: TrackKind
+  name: string
+  muted: boolean
+  clips: TimelineClip[]
+}
+
+export interface EditorProject {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  dept_id: string
+  title: string
+  fps: number
+  width: number
+  height: number
+  tracks_json: TimelineTrack[]
+  ducking_json: DuckingConfig
+  last_render_task_id?: string
+  last_render_url?: string
+  created_at: string
+  updated_at: string
+}
+
+export async function listEditorProjects(workspaceId: string): Promise<EditorProject[]> {
+  const res = await request<{ items: EditorProject[] }>(
+    `/editor/projects?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export async function createEditorProject(input: {
+  workspace_id: string
+  title: string
+  fps?: number
+  width?: number
+  height?: number
+  tracks_json?: TimelineTrack[]
+  ducking_json?: DuckingConfig
+}): Promise<EditorProject> {
+  return request<EditorProject>('/editor/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function getEditorProject(projectId: string): Promise<EditorProject> {
+  return request<EditorProject>(`/editor/projects/${encodeURIComponent(projectId)}`)
+}
+
+export async function updateEditorProject(
+  projectId: string,
+  input: {
+    title?: string
+    fps?: number
+    width?: number
+    height?: number
+    tracks_json: TimelineTrack[]
+    ducking_json?: DuckingConfig
+  },
+): Promise<EditorProject> {
+  return request<EditorProject>(`/editor/projects/${encodeURIComponent(projectId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function triggerEditorRender(
+  projectId: string,
+): Promise<{ task_id: string; project: EditorProject }> {
+  return request<{ task_id: string; project: EditorProject }>(
+    `/editor/projects/${encodeURIComponent(projectId)}/render`,
+    { method: 'POST' },
+  )
+}
+
+export async function exportJianYingDraft(projectId: string): Promise<Blob> {
+  const response = await fetch(
+    `${baseURL}/api/v1/editor/projects/${encodeURIComponent(projectId)}/export/jianying`,
+    { credentials: 'include' },
+  )
+  if (!response.ok) {
+    throw new Error(`Jianying draft export failed (${response.status})`)
+  }
+  return response.blob()
+}

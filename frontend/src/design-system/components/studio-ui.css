@@ -1,0 +1,77 @@
+.studio-root {
+  min-height: 100vh;
+  background: var(--studio-canvas);
+  color: var(--studio-ink);
+}
+
+.studio-select {
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+
+.studio-select .studio-select-input {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-modal-container {
+  padding: 0;
+  overflow: hidden;
+}
+
+.studio-dialog-content {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 100px);
+  min-height: 0;
+  color: var(--studio-ink);
+  background: var(--studio-surface-2);
+}
+
+.studio-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--studio-hairline);
+  flex-shrink: 0;
+}
+
+.studio-dialog-header h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.studio-dialog-header .studio-dialog-close {
+  flex-shrink: 0;
+}
+
+.studio-dialog-body {
+  padding: 24px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.studio-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--studio-hairline);
+  flex-shrink: 0;
+  background: var(--studio-surface-2);
+}
+
+.studio-dialog-content .studio-alert {
+  flex-shrink: 0;
+}
+
+.studio-confirm .studio-dialog-body p {
+  margin: 0;
+  line-height: 1.8;
+}

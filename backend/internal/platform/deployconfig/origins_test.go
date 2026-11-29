@@ -12,7 +12,4 @@ func TestExplicitTrustedOriginTuples(t *testing.T) {
 	if err != nil || !origins["https://studio.example.test"] || !origins["http://localhost:5175"] {
 		t.Fatal("valid origins failed", err)
 	}
-	if IsAdminID("", []string{""}) || IsAdminID("different", []string{"fixed"}) || !IsAdminID("fixed", []string{" fixed "}) {
-		t.Fatal("immutable administrator match")
-	}
 }

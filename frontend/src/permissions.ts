@@ -1,11 +1,31 @@
-import type {Space} from './api'
-// Older servers omit permissions. Explicit empty permissions always deny.
-const defaults: Record<string, string[]> = {
-  owner: ['workspace.read','workspace.write','workspace.manage','members.read','members.manage','members.manage_admin','models.manage','models.execute','usage.read'],
-  admin: ['workspace.read','workspace.write','workspace.manage','members.read','members.manage','models.manage','models.execute','usage.read'],
-  editor: ['workspace.read','workspace.write','members.read','models.execute','usage.read'], viewer: ['workspace.read','members.read','usage.read'],
+import type { SessionPayload } from './services/iam'
+
+export const PERM_ADMIN_CONSOLE = 'menu:admin:console'
+export const PERM_AVATAR_MENU = 'menu:studio:avatar'
+
+type SessionLike = Pick<SessionPayload, 'authenticated' | 'permissions' | 'is_super_admin'>
+
+/** UI affordance only: the server enforces every permission independently. */
+export function hasPermission(session: SessionLike | null | undefined, code: string): boolean {
+  return session?.authenticated === true && session.permissions.includes(code)
 }
-export function hasPermission(space: Space | undefined, permission: string) {
-  if(space&&space.permissions===undefined&&space.role===undefined&&['personal-demo','team-demo'].includes(space.id))return permission==='workspace.write'||permission==='models.execute'
-  return (space?.permissions ?? defaults[space?.role ?? ''] ?? []).includes(permission)
+
+export function hasAnyPermission(
+  session: SessionLike | null | undefined,
+  codes: readonly string[],
+): boolean {
+  return codes.some((code) => hasPermission(session, code))
+}
+
+/** Digital-human studio is administrator-only in this phase: both the flag and the menu grant are required. */
+export function canAccessAvatarStudio(session: SessionLike | null | undefined): boolean {
+  return (
+    session?.authenticated === true &&
+    session.is_super_admin === true &&
+    hasPermission(session, PERM_AVATAR_MENU)
+  )
+}
+
+export function canOpenAdminConsole(session: SessionLike | null | undefined): boolean {
+  return hasPermission(session, PERM_ADMIN_CONSOLE)
 }

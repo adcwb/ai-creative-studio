@@ -1,0 +1,98 @@
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"os"
+	"testing"
+	"testing/fstest"
+)
+
+func TestListMigrationsEmbedded(t *testing.T) {
+	sub, err := fs.Sub(embeddedMigrations, "migrations")
+	if err != nil {
+		t.Fatalf("fs.Sub failed: %v", err)
+	}
+	list, err := ListMigrations(sub)
+	if err != nil {
+		t.Fatalf("ListMigrations on embedded dir failed: %v", err)
+	}
+	if len(list) != 9 || list[0].Version != "0001_iam.sql" || list[7].Version != "0008_avatar.sql" || list[8].Version != "0009_assets.sql" {
+		t.Fatalf("expected 9 migrations (0001..0009), got %+v", list)
+	}
+}
+
+func TestListMigrationsLexicalOrderAndChecksum(t *testing.T) {
+	fsys := fstest.MapFS{
+		".gitkeep":        &fstest.MapFile{Data: []byte("")},
+		"0002_audit.sql":  &fstest.MapFile{Data: []byte("CREATE TABLE t2(id INT);")},
+		"0001_iam.sql":    &fstest.MapFile{Data: []byte("CREATE TABLE t1(id INT);")},
+		"notes.txt":       &fstest.MapFile{Data: []byte("ignore me")},
+		"0003_assets.sql": &fstest.MapFile{Data: []byte("CREATE TABLE t3(id INT);")},
+	}
+	list, err := ListMigrations(fsys)
+	if err != nil {
+		t.Fatalf("ListMigrations failed: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("expected 3 SQL migrations, got %d", len(list))
+	}
+	wantOrder := []string{"0001_iam.sql", "0002_audit.sql", "0003_assets.sql"}
+	for i, want := range wantOrder {
+		if list[i].Version != want {
+			t.Fatalf("index %d: got %q, want %q", i, list[i].Version, want)
+		}
+	}
+	sum := sha256.Sum256([]byte("CREATE TABLE t1(id INT);"))
+	if list[0].Checksum != hex.EncodeToString(sum[:]) {
+		t.Fatalf("checksum mismatch: got %q", list[0].Checksum)
+	}
+}
+
+func TestListMigrationsRejectsEmptySQLAndNilFS(t *testing.T) {
+	if _, err := ListMigrations(nil); !errors.Is(err, ErrInvalidMigration) {
+		t.Fatalf("expected ErrInvalidMigration for nil fs, got %v", err)
+	}
+	fsys := fstest.MapFS{
+		"0001_empty.sql": &fstest.MapFile{Data: []byte("   \n\t ")},
+	}
+	if _, err := ListMigrations(fsys); !errors.Is(err, ErrInvalidMigration) {
+		t.Fatalf("expected ErrInvalidMigration for empty SQL, got %v", err)
+	}
+}
+
+func TestMigrateIntegrationWithPostgres(t *testing.T) {
+	dsn := os.Getenv("STUDIO_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("STUDIO_POSTGRES_TEST_DSN not set; skipping live PostgreSQL migration test")
+	}
+	ctx := context.Background()
+	pool, err := OpenPool(ctx, dsn, 4)
+	if err != nil {
+		t.Fatalf("OpenPool failed: %v", err)
+	}
+	defer pool.Close()
+
+	fsys := fstest.MapFS{
+		"9999_m1_smoke.sql": &fstest.MapFile{Data: []byte("CREATE TABLE IF NOT EXISTS m1_migration_smoke (id TEXT PRIMARY KEY);")},
+	}
+	if err := MigrateFS(ctx, pool, fsys); err != nil {
+		t.Fatalf("MigrateFS failed: %v", err)
+	}
+	// Idempotent re-run must succeed.
+	if err := MigrateFS(ctx, pool, fsys); err != nil {
+		t.Fatalf("idempotent MigrateFS failed: %v", err)
+	}
+	// Modified SQL with same version must fail checksum check.
+	tampered := fstest.MapFS{
+		"9999_m1_smoke.sql": &fstest.MapFile{Data: []byte("CREATE TABLE IF NOT EXISTS m1_migration_smoke (id INT PRIMARY KEY);")},
+	}
+	if err := MigrateFS(ctx, pool, tampered); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("expected ErrChecksumMismatch, got %v", err)
+	}
+	_, _ = pool.Exec(ctx, `DROP TABLE IF EXISTS m1_migration_smoke`)
+	_, _ = pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = '9999_m1_smoke.sql'`)
+}

@@ -1,0 +1,31 @@
+[project]
+name = "studio-ai-workers"
+version = "2.0.0"
+description = "Enterprise Private AI Creative Studio GPU Inference Workers (Apache-2.0 / MIT clean-room only)"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+
+# Strictly commercial-safe dependencies only:
+# - CosyVoice 2/3 (Apache-2.0) for zero-shot voice cloning & TTS
+# - FunASR / SenseVoice (MIT / Apache-2.0) for multilingual ASR + speaker diarization + word timestamps
+# - Phase 5: MediaPipe (Apache-2.0), MuseTalk 1.5 (MIT), EchoMimicV2 (Apache-2.0), SoulX-FlashHead (Apache-2.0)
+# NEVER add insightface or AGPL/GPL packages.
+dependencies = [
+    "torch>=2.4.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+audio = [
+    "funasr>=1.2.0",
+    "modelscope>=1.20.0",
+]
+test = [
+    "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

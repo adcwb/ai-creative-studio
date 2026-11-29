@@ -1,0 +1,922 @@
+package catalogapp
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+)
+
+const (
+	PermissionCatalogManage  = "catalog:model:manage"
+	PermissionCatalogExecute = "catalog:model:execute"
+	defaultLeaseTTL          = 60 * time.Second
+)
+
+// ResolvedSlotView describes a semantic slot plus active model capability details for clients/runtimes.
+type ResolvedSlotView struct {
+	Binding      catalog.SlotBinding       `json:"binding"`
+	Primary      *catalog.ModelCapability  `json:"primary,omitempty"`
+	Candidates   []catalog.ModelCapability `json:"candidates,omitempty"`
+	Fallback     *catalog.ModelCapability  `json:"fallback,omitempty"`
+	ProviderCode string                    `json:"provider_code,omitempty"`
+	ModelCode    string                    `json:"model_code,omitempty"`
+}
+
+// ResolvedSlotExecution holds decrypted upstream provider connection details for server/runtime callers only.
+type ResolvedSlotExecution struct {
+	SlotCode   string
+	Provider   catalog.Provider
+	APIKey     string
+	Model      catalog.Model
+	Capability catalog.ModelCapability
+}
+
+// Service implements T-201 four-layer catalog, compute pool, slot routing, and task lease orchestration.
+type Service struct {
+	store          Store
+	cipher         SecretCipher
+	providerProber ProviderProber
+	nodeProber     NodeProber
+	idGen          IDGenerator
+	audit          AuditWriter
+	now            func() time.Time
+}
+
+func NewService(store Store, cipher SecretCipher, providerProber ProviderProber, nodeProber NodeProber, idGen IDGenerator) *Service {
+	return &Service{
+		store:          store,
+		cipher:         cipher,
+		providerProber: providerProber,
+		nodeProber:     nodeProber,
+		idGen:          idGen,
+		now:            func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// SetAuditWriter attaches an optional audit log sink for catalog governance actions.
+func (s *Service) SetAuditWriter(audit AuditWriter) {
+	s.audit = audit
+}
+
+func (s *Service) recordAudit(ctx context.Context, actor iam.SubjectContext, action, targetType, targetID string, meta map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	id, err := s.newID("aud_")
+	if err != nil {
+		return
+	}
+	_ = s.audit.WriteAuditLog(ctx, iam.AuditLogEntry{
+		ID:          id,
+		ActorUserID: actor.UserID,
+		Action:      action,
+		TargetType:  targetType,
+		TargetID:    targetID,
+		Metadata:    meta,
+		CreatedAt:   s.now(),
+	})
+}
+
+func requireManageCatalog(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录后才能操作模型与算力目录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionCatalogManage) {
+		return iam.NewError(403, "permission_denied", "缺少模型与算力管理权限")
+	}
+	return nil
+}
+
+func canExecuteSlot(actor iam.SubjectContext, slotCode string) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录后才能调用模型槽位")
+	}
+	if catalog.IsAvatarSlot(slotCode) {
+		if !iam.CanAccessAvatar(actor.Access) {
+			return iam.NewError(403, "avatar_admin_required", "数字人专用算力槽位仅限超级管理员控制")
+		}
+		return nil
+	}
+	if !iam.HasPermission(actor.Access, PermissionCatalogExecute) && !iam.HasPermission(actor.Access, PermissionCatalogManage) {
+		return iam.NewError(403, "permission_denied", "当前角色未授权调用创作模型")
+	}
+	// If the actor's roles explicitly configure model_slot grants, enforce whitelist/denylist.
+	hasSlotRules := false
+	for _, g := range actor.Access.ResourceGrants {
+		if g.ResourceType == iam.ResourceModelSlot {
+			hasSlotRules = true
+			break
+		}
+	}
+	if hasSlotRules && !iam.CanAccessResource(actor.Access, iam.ResourceModelSlot, slotCode) {
+		return iam.NewError(403, "permission_denied", "当前角色未被授权访问该业务槽位")
+	}
+	return nil
+}
+
+func (s *Service) newID(prefix string) (string, error) {
+	if s.idGen == nil {
+		return "", catalog.NewError(500, "internal_error", "ID 生成器未初始化")
+	}
+	tok, err := s.idGen.NewToken()
+	if err != nil {
+		return "", catalog.NewError(500, "internal_error", "生成唯一标识失败")
+	}
+	if len(tok) > 16 {
+		tok = tok[:16]
+	}
+	return prefix + tok, nil
+}
+
+// --- Providers ---
+
+func (s *Service) ListProviders(ctx context.Context, actor iam.SubjectContext) ([]catalog.Provider, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	recs, err := s.store.ListProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]catalog.Provider, 0, len(recs))
+	for _, r := range recs {
+		p := r.Provider
+		p.HasCredential = r.EncryptedCredential != ""
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func (s *Service) CreateProvider(ctx context.Context, actor iam.SubjectContext, in CreateProviderInput) (*catalog.Provider, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	maxConc := in.MaxConcurrency
+	if maxConc == 0 {
+		maxConc = 10
+	}
+	timeoutMS := in.TimeoutMS
+	if timeoutMS == 0 {
+		timeoutMS = 60000
+	}
+	if err := catalog.ValidateProviderInput(in.ProviderCode, in.DisplayName, in.Protocol, in.BaseURL, maxConc, timeoutMS); err != nil {
+		return nil, err
+	}
+	baseURL, _ := catalog.ValidateHTTPURL("base_url", in.BaseURL)
+	id, err := s.newID("prv_")
+	if err != nil {
+		return nil, err
+	}
+	encrypted := ""
+	if trimmedKey := strings.TrimSpace(in.APIKey); trimmedKey != "" {
+		if s.cipher == nil {
+			return nil, catalog.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法安全加密保存供应商凭据")
+		}
+		encrypted, err = s.cipher.Encrypt("ai_provider:"+id, trimmedKey)
+		if err != nil {
+			return nil, catalog.NewError(500, "envelope_error", "加密供应商凭据失败")
+		}
+	}
+	now := s.now()
+	rec := ProviderRecord{
+		Provider: catalog.Provider{
+			ID:             id,
+			ProviderCode:   strings.TrimSpace(in.ProviderCode),
+			DisplayName:    strings.TrimSpace(in.DisplayName),
+			Protocol:       in.Protocol,
+			BaseURL:        baseURL,
+			HasCredential:  encrypted != "",
+			MaxConcurrency: maxConc,
+			TimeoutMS:      timeoutMS,
+			Status:         "active",
+			LastProbeState: "unknown",
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		},
+		EncryptedCredential: encrypted,
+	}
+	created, err := s.store.CreateProvider(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "catalog.provider.create", "ai_provider", created.ID, map[string]any{"provider_code": created.ProviderCode, "protocol": string(created.Protocol)})
+	out := created.Provider
+	out.HasCredential = created.EncryptedCredential != ""
+	return &out, nil
+}
+
+func (s *Service) UpdateProvider(ctx context.Context, actor iam.SubjectContext, id string, in UpdateProviderInput) (*catalog.Provider, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	existing, err := s.store.GetProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if in.DisplayName != nil {
+		existing.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.Protocol != nil {
+		existing.Protocol = *in.Protocol
+	}
+	if in.BaseURL != nil {
+		existing.BaseURL = strings.TrimSpace(*in.BaseURL)
+	}
+	if in.MaxConcurrency != nil {
+		existing.MaxConcurrency = *in.MaxConcurrency
+	}
+	if in.TimeoutMS != nil {
+		existing.TimeoutMS = *in.TimeoutMS
+	}
+	if in.Status != nil {
+		st := strings.TrimSpace(*in.Status)
+		if st != "active" && st != "disabled" {
+			return nil, catalog.ErrInvalidInput("status", "供应商状态仅支持 active 或 disabled")
+		}
+		existing.Status = st
+	}
+	if err := catalog.ValidateProviderInput(existing.ProviderCode, existing.DisplayName, existing.Protocol, existing.BaseURL, existing.MaxConcurrency, existing.TimeoutMS); err != nil {
+		return nil, err
+	}
+	existing.BaseURL, _ = catalog.ValidateHTTPURL("base_url", existing.BaseURL)
+	if in.APIKey != nil {
+		trimmed := strings.TrimSpace(*in.APIKey)
+		if trimmed == "" {
+			existing.EncryptedCredential = ""
+		} else {
+			if s.cipher == nil {
+				return nil, catalog.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法更新供应商凭据")
+			}
+			enc, err := s.cipher.Encrypt("ai_provider:"+existing.ID, trimmed)
+			if err != nil {
+				return nil, catalog.NewError(500, "envelope_error", "加密供应商凭据失败")
+			}
+			existing.EncryptedCredential = enc
+		}
+	}
+	existing.UpdatedAt = s.now()
+	updated, err := s.store.UpdateProvider(ctx, *existing)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "catalog.provider.update", "ai_provider", updated.ID, map[string]any{"provider_code": updated.ProviderCode, "status": updated.Status})
+	out := updated.Provider
+	out.HasCredential = updated.EncryptedCredential != ""
+	return &out, nil
+}
+
+func (s *Service) DeleteProvider(ctx context.Context, actor iam.SubjectContext, id string) error {
+	if err := requireManageCatalog(actor); err != nil {
+		return err
+	}
+	if err := s.store.DeleteProvider(ctx, id); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actor, "catalog.provider.delete", "ai_provider", id, nil)
+	return nil
+}
+
+func (s *Service) ProbeProvider(ctx context.Context, actor iam.SubjectContext, id string) (*catalog.Provider, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	rec, err := s.store.GetProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.providerProber == nil {
+		return nil, catalog.NewError(503, "provider_unavailable", "连通性探测器未启用")
+	}
+	apiKey := ""
+	if rec.EncryptedCredential != "" {
+		if s.cipher == nil {
+			return nil, catalog.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法解密供应商凭据")
+		}
+		apiKey, err = s.cipher.Decrypt("ai_provider:"+rec.ID, rec.EncryptedCredential)
+		if err != nil {
+			return nil, catalog.NewError(500, "envelope_error", "解密供应商凭据失败")
+		}
+	}
+	probeErr := s.providerProber.ProbeProvider(ctx, rec.Provider, apiKey)
+	state := "healthy"
+	if probeErr != nil {
+		state = "unreachable"
+	}
+	now := s.now()
+	_ = s.store.UpdateProviderProbe(ctx, rec.ID, now, state)
+	rec.LastProbeAt = &now
+	rec.LastProbeState = state
+	rec.HasCredential = rec.EncryptedCredential != ""
+	if probeErr != nil {
+		return &rec.Provider, catalog.NewError(502, "provider_unavailable", "供应商连通性探测失败，请检查基地址与认证配置")
+	}
+	return &rec.Provider, nil
+}
+
+// --- Compute Nodes ---
+
+func (s *Service) ListComputeNodes(ctx context.Context, actor iam.SubjectContext) ([]catalog.ComputeNode, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	nodes, err := s.store.ListComputeNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	for i := range nodes {
+		nodes[i].Status = catalog.EffectiveNodeStatus(nodes[i], now, catalog.DefaultHeartbeatTimeout)
+	}
+	return nodes, nil
+}
+
+func (s *Service) CreateComputeNode(ctx context.Context, actor iam.SubjectContext, in CreateComputeNodeInput) (*catalog.ComputeNode, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	maxSlots := in.MaxSlots
+	if maxSlots == 0 {
+		maxSlots = 1
+	}
+	if err := catalog.ValidateComputeNodeInput(in.NodeCode, in.DisplayName, in.NodeType, in.EndpointURL, in.WebRTCURL, maxSlots); err != nil {
+		return nil, err
+	}
+	endpointURL, _ := catalog.ValidateHTTPURL("endpoint_url", in.EndpointURL)
+	webrtcURL := ""
+	if strings.TrimSpace(in.WebRTCURL) != "" {
+		webrtcURL, _ = catalog.ValidateHTTPURL("webrtc_url", in.WebRTCURL)
+	}
+	id, err := s.newID("node_")
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	engines := in.SupportedEngines
+	if engines == nil {
+		engines = []string{}
+	}
+	gpuInfo := in.GPUInfo
+	if gpuInfo == nil {
+		gpuInfo = map[string]any{}
+	}
+	return s.store.CreateComputeNode(ctx, catalog.ComputeNode{
+		ID:               id,
+		NodeCode:         strings.TrimSpace(in.NodeCode),
+		DisplayName:      strings.TrimSpace(in.DisplayName),
+		NodeType:         in.NodeType,
+		EndpointURL:      endpointURL,
+		WebRTCURL:        webrtcURL,
+		GPUInfo:          gpuInfo,
+		SupportedEngines: engines,
+		MaxSlots:         maxSlots,
+		ActiveLeases:     0,
+		Status:           catalog.NodeStatusOffline,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	})
+}
+
+func (s *Service) UpdateComputeNode(ctx context.Context, actor iam.SubjectContext, id string, in UpdateComputeNodeInput) (*catalog.ComputeNode, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	existing, err := s.store.GetComputeNode(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if in.DisplayName != nil {
+		existing.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.EndpointURL != nil {
+		existing.EndpointURL = strings.TrimSpace(*in.EndpointURL)
+	}
+	if in.WebRTCURL != nil {
+		existing.WebRTCURL = strings.TrimSpace(*in.WebRTCURL)
+	}
+	if in.SupportedEngines != nil {
+		existing.SupportedEngines = *in.SupportedEngines
+	}
+	if in.MaxSlots != nil {
+		existing.MaxSlots = *in.MaxSlots
+	}
+	if in.Status != nil {
+		existing.Status = *in.Status
+	}
+	if err := catalog.ValidateComputeNodeInput(existing.NodeCode, existing.DisplayName, existing.NodeType, existing.EndpointURL, existing.WebRTCURL, existing.MaxSlots); err != nil {
+		return nil, err
+	}
+	existing.EndpointURL, _ = catalog.ValidateHTTPURL("endpoint_url", existing.EndpointURL)
+	if existing.WebRTCURL != "" {
+		existing.WebRTCURL, _ = catalog.ValidateHTTPURL("webrtc_url", existing.WebRTCURL)
+	}
+	existing.UpdatedAt = s.now()
+	return s.store.UpdateComputeNode(ctx, *existing)
+}
+
+func (s *Service) RecordNodeHeartbeat(ctx context.Context, actor iam.SubjectContext, id string, in HeartbeatInput) (*catalog.ComputeNode, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	st := catalog.NodeStatusOnline
+	if strings.TrimSpace(in.Status) == string(catalog.NodeStatusDraining) {
+		st = catalog.NodeStatusDraining
+	} else if strings.TrimSpace(in.Status) == string(catalog.NodeStatusOffline) {
+		st = catalog.NodeStatusOffline
+	}
+	return s.store.RecordNodeHeartbeat(ctx, id, in.GPUInfo, in.ActiveLeases, st, s.now())
+}
+
+func (s *Service) ProbeNode(ctx context.Context, actor iam.SubjectContext, id string) (*catalog.ComputeNode, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	node, err := s.store.GetComputeNode(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.nodeProber == nil {
+		return nil, catalog.ErrComputeNodeUnavailable("算力节点探测器未启用")
+	}
+	gpuInfo, err := s.nodeProber.ProbeNode(ctx, *node)
+	if err != nil {
+		_, _ = s.store.RecordNodeHeartbeat(ctx, node.ID, nil, nil, catalog.NodeStatusOffline, s.now())
+		return nil, catalog.ErrComputeNodeUnavailable("GPU 算力节点连通性探测失败")
+	}
+	return s.store.RecordNodeHeartbeat(ctx, node.ID, gpuInfo, nil, catalog.NodeStatusOnline, s.now())
+}
+
+// --- Models & Capabilities ---
+
+func (s *Service) ListModels(ctx context.Context, actor iam.SubjectContext) ([]catalog.Model, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	return s.store.ListModels(ctx)
+}
+
+func (s *Service) CreateModel(ctx context.Context, actor iam.SubjectContext, in CreateModelInput) (*catalog.Model, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.ProviderID) == "" {
+		return nil, catalog.ErrInvalidInput("provider_id", "必须选择所属供应商")
+	}
+	if _, err := s.store.GetProvider(ctx, in.ProviderID); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.ModelCode) == "" {
+		return nil, catalog.ErrInvalidInput("model_code", "模型标识码不能为空")
+	}
+	if strings.TrimSpace(in.DisplayName) == "" {
+		return nil, catalog.ErrInvalidInput("display_name", "模型展示名称不能为空")
+	}
+	id, err := s.newID("mdl_")
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	return s.store.CreateModel(ctx, catalog.Model{
+		ID:           id,
+		ProviderID:   strings.TrimSpace(in.ProviderID),
+		ModelCode:    strings.TrimSpace(in.ModelCode),
+		DisplayName:  strings.TrimSpace(in.DisplayName),
+		BrandIcon:    strings.TrimSpace(in.BrandIcon),
+		Status:       "active",
+		Capabilities: []catalog.ModelCapability{},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	})
+}
+
+func (s *Service) UpdateModel(ctx context.Context, actor iam.SubjectContext, id string, in UpdateModelInput) (*catalog.Model, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	existing, err := s.store.GetModel(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if in.DisplayName != nil {
+		existing.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.BrandIcon != nil {
+		existing.BrandIcon = strings.TrimSpace(*in.BrandIcon)
+	}
+	if in.Status != nil {
+		st := strings.TrimSpace(*in.Status)
+		if st != "active" && st != "disabled" {
+			return nil, catalog.ErrInvalidInput("status", "模型状态仅支持 active 或 disabled")
+		}
+		existing.Status = st
+	}
+	if existing.DisplayName == "" {
+		return nil, catalog.ErrInvalidInput("display_name", "模型展示名称不能为空")
+	}
+	existing.UpdatedAt = s.now()
+	return s.store.UpdateModel(ctx, *existing)
+}
+
+func (s *Service) UpsertCapability(ctx context.Context, actor iam.SubjectContext, modelID string, in UpsertCapabilityInput) (*catalog.ModelCapability, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetModel(ctx, modelID); err != nil {
+		return nil, err
+	}
+	spec, err := catalog.ValidateCapabilitySpec(in.Modality, in.Spec)
+	if err != nil {
+		return nil, err
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	id, err := s.newID("cap_")
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	return s.store.UpsertCapability(ctx, catalog.ModelCapability{
+		ID:        id,
+		ModelID:   modelID,
+		Modality:  in.Modality,
+		Spec:      spec,
+		Enabled:   enabled,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+}
+
+// --- Slot Bindings ---
+
+func (s *Service) ListSlotBindings(ctx context.Context, actor iam.SubjectContext, adminView bool) ([]ResolvedSlotView, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if adminView {
+		if err := requireManageCatalog(actor); err != nil {
+			return nil, err
+		}
+	}
+	bindings, err := s.store.ListSlotBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	models, err := s.store.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	providers, err := s.store.ListProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	provByID := map[string]catalog.Provider{}
+	for _, p := range providers {
+		provByID[p.ID] = p.Provider
+	}
+	capByID := map[string]catalog.ModelCapability{}
+	modelByCapID := map[string]catalog.Model{}
+	for _, m := range models {
+		for _, c := range m.Capabilities {
+			capByID[c.ID] = c
+			modelByCapID[c.ID] = m
+		}
+	}
+
+	out := make([]ResolvedSlotView, 0, len(bindings))
+	for _, b := range bindings {
+		if !adminView && catalog.IsAvatarSlot(b.SlotCode) && !iam.CanAccessAvatar(actor.Access) {
+			continue
+		}
+		if !adminView && canExecuteSlot(actor, b.SlotCode) != nil {
+			continue
+		}
+		view := ResolvedSlotView{Binding: b}
+		if b.PrimaryCapabilityID != nil {
+			if c, ok := capByID[*b.PrimaryCapabilityID]; ok {
+				cp := c
+				view.Primary = &cp
+				if m, mok := modelByCapID[c.ID]; mok {
+					view.ModelCode = m.ModelCode
+					if p, pok := provByID[m.ProviderID]; pok {
+						view.ProviderCode = p.ProviderCode
+					}
+				}
+			}
+		}
+		for _, cid := range b.CandidateCapabilityIDs {
+			if c, ok := capByID[cid]; ok {
+				view.Candidates = append(view.Candidates, c)
+			}
+		}
+		if b.FallbackCapabilityID != nil {
+			if c, ok := capByID[*b.FallbackCapabilityID]; ok {
+				cp := c
+				view.Fallback = &cp
+			}
+		}
+		out = append(out, view)
+	}
+	return out, nil
+}
+
+func (s *Service) UpdateSlotBinding(ctx context.Context, actor iam.SubjectContext, slotCode string, in UpdateSlotBindingInput) (*catalog.SlotBinding, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	existing, err := s.store.GetSlotBinding(ctx, slotCode)
+	if err != nil {
+		return nil, err
+	}
+	checkCap := func(capID string) error {
+		c, err := s.store.GetCapability(ctx, capID)
+		if err != nil {
+			return err
+		}
+		if c.Modality != existing.Modality {
+			return catalog.ErrInvalidInput("primary_capability_id", "所选模型能力的模态与业务槽位不一致")
+		}
+		return nil
+	}
+	if in.PrimaryCapabilityID != nil && strings.TrimSpace(*in.PrimaryCapabilityID) != "" {
+		v := strings.TrimSpace(*in.PrimaryCapabilityID)
+		if err := checkCap(v); err != nil {
+			return nil, err
+		}
+		existing.PrimaryCapabilityID = &v
+	} else {
+		existing.PrimaryCapabilityID = nil
+	}
+
+	candidates := make([]string, 0, len(in.CandidateCapabilityIDs))
+	for _, cid := range in.CandidateCapabilityIDs {
+		trimmed := strings.TrimSpace(cid)
+		if trimmed == "" || slices.Contains(candidates, trimmed) {
+			continue
+		}
+		if err := checkCap(trimmed); err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, trimmed)
+	}
+	existing.CandidateCapabilityIDs = candidates
+
+	if in.FallbackCapabilityID != nil && strings.TrimSpace(*in.FallbackCapabilityID) != "" {
+		v := strings.TrimSpace(*in.FallbackCapabilityID)
+		if err := checkCap(v); err != nil {
+			return nil, err
+		}
+		existing.FallbackCapabilityID = &v
+	} else {
+		existing.FallbackCapabilityID = nil
+	}
+
+	existing.UpdatedBy = actor.UserID
+	existing.UpdatedAt = s.now()
+	saved, err := s.store.UpdateSlotBinding(ctx, *existing)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "catalog.slot.update", "ai_slot_binding", saved.SlotCode, map[string]any{"primary_capability_id": saved.PrimaryCapabilityID})
+	return saved, nil
+}
+
+// ResolveSlotExecution resolves the active provider, decrypted key, model, and capability for runtime execution.
+func (s *Service) ResolveSlotExecution(ctx context.Context, slotCode string) (*ResolvedSlotExecution, error) {
+	binding, err := s.store.GetSlotBinding(ctx, slotCode)
+	if err != nil {
+		return nil, err
+	}
+	if binding.PrimaryCapabilityID == nil || *binding.PrimaryCapabilityID == "" {
+		return nil, catalog.ErrSlotUnbound(slotCode)
+	}
+	capObj, err := s.store.GetCapability(ctx, *binding.PrimaryCapabilityID)
+	if err != nil {
+		return nil, err
+	}
+	modelObj, err := s.store.GetModel(ctx, capObj.ModelID)
+	if err != nil {
+		return nil, err
+	}
+	provRec, err := s.store.GetProvider(ctx, modelObj.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	if provRec.Status != "active" {
+		return nil, catalog.NewError(503, "provider_not_ready", "目标供应商当前已禁用")
+	}
+	apiKey := ""
+	if provRec.EncryptedCredential != "" && s.cipher != nil {
+		apiKey, err = s.cipher.Decrypt("ai_provider:"+provRec.ID, provRec.EncryptedCredential)
+		if err != nil {
+			return nil, catalog.NewError(500, "envelope_error", "解密供应商凭据失败")
+		}
+	}
+	return &ResolvedSlotExecution{
+		SlotCode:   slotCode,
+		Provider:   provRec.Provider,
+		APIKey:     apiKey,
+		Model:      *modelObj,
+		Capability: *capObj,
+	}, nil
+}
+
+// --- Tasks (Single-Tx Enqueue + Lease Dispatch + Reclaim + Usage) ---
+
+func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in SubmitTaskInput) (*catalog.Task, bool, error) {
+	if err := canExecuteSlot(actor, in.SlotCode); err != nil {
+		return nil, false, err
+	}
+	if strings.TrimSpace(in.IdempotencyKey) == "" {
+		return nil, false, catalog.ErrInvalidInput("idempotency_key", "必须提供幂等键 Idempotency-Key")
+	}
+	if strings.TrimSpace(in.WorkspaceID) == "" {
+		return nil, false, catalog.ErrInvalidInput("workspace_id", "必须提供所属工作空间 ID")
+	}
+
+	binding, err := s.store.GetSlotBinding(ctx, in.SlotCode)
+	if err != nil {
+		return nil, false, err
+	}
+	targetCapID := ""
+	if in.CapabilityID != nil && strings.TrimSpace(*in.CapabilityID) != "" {
+		requested := strings.TrimSpace(*in.CapabilityID)
+		allowed := (binding.PrimaryCapabilityID != nil && *binding.PrimaryCapabilityID == requested) ||
+			slices.Contains(binding.CandidateCapabilityIDs, requested) ||
+			(binding.FallbackCapabilityID != nil && *binding.FallbackCapabilityID == requested)
+		if !allowed {
+			return nil, false, catalog.ErrInvalidInput("capability_id", "指定模型能力未绑定到当前业务槽位")
+		}
+		targetCapID = requested
+	} else if binding.PrimaryCapabilityID != nil && *binding.PrimaryCapabilityID != "" {
+		targetCapID = *binding.PrimaryCapabilityID
+	} else {
+		return nil, false, catalog.ErrSlotUnbound(in.SlotCode)
+	}
+
+	capObj, err := s.store.GetCapability(ctx, targetCapID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !capObj.Enabled {
+		return nil, false, catalog.NewError(503, "provider_not_ready", "该模型能力当前已被停用")
+	}
+
+	if err := checkModelGrant(ctx, s.store, actor, capObj.ModelID); err != nil {
+		return nil, false, err
+	}
+
+	// Strict pre-flight physical capability validation before queueing
+	if err := catalog.ValidateRequestAgainstSpec(capObj.Spec, in.Params); err != nil {
+		return nil, false, err
+	}
+
+	var pickedNodeID *string
+	if capObj.Spec.RequiredEngine != "" {
+		nodes, err := s.store.ListComputeNodes(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		node, err := catalog.SelectHealthyNode(nodes, capObj.Spec.RequiredEngine, s.now())
+		if err != nil {
+			return nil, false, err
+		}
+		pickedNodeID = &node.ID
+	}
+
+	id, err := s.newID("tsk_")
+	if err != nil {
+		return nil, false, err
+	}
+	payloadRaw, _ := json.Marshal(in.Params)
+	var payloadMap map[string]any
+	_ = json.Unmarshal(payloadRaw, &payloadMap)
+	if payloadMap == nil {
+		payloadMap = map[string]any{}
+	}
+
+	deptID := actor.PrimaryDeptID
+	if deptID == "" {
+		deptID = iam.PendingDepartmentID
+	}
+
+	return s.store.EnqueueTask(ctx, EnqueueTaskRecord{
+		ID:             id,
+		IdempotencyKey: strings.TrimSpace(in.IdempotencyKey),
+		UserID:         actor.UserID,
+		DeptID:         deptID,
+		GroupID:        in.GroupID,
+		WorkspaceID:    strings.TrimSpace(in.WorkspaceID),
+		SlotCode:       in.SlotCode,
+		CapabilityID:   targetCapID,
+		NodeID:         pickedNodeID,
+		Priority:       in.Priority,
+		Payload:        payloadMap,
+		MaxAttempts:    3,
+	})
+}
+
+func (s *Service) ListTasks(ctx context.Context, actor iam.SubjectContext, adminAll bool, statusFilter string, limit int) ([]catalog.Task, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	userFilter := actor.UserID
+	if adminAll {
+		if err := requireManageCatalog(actor); err != nil {
+			return nil, err
+		}
+		userFilter = ""
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	return s.store.ListTasks(ctx, userFilter, strings.TrimSpace(statusFilter), limit)
+}
+
+func (s *Service) GetTask(ctx context.Context, actor iam.SubjectContext, taskID string) (*catalog.Task, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if t.UserID != actor.UserID && !iam.HasPermission(actor.Access, PermissionCatalogManage) {
+		return nil, iam.NewError(403, "permission_denied", "无权查看其他成员的异步任务")
+	}
+	return t, nil
+}
+
+func (s *Service) CancelTask(ctx context.Context, actor iam.SubjectContext, taskID string) (*catalog.Task, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	return s.store.CancelTask(ctx, taskID, actor.UserID, iam.HasPermission(actor.Access, PermissionCatalogManage))
+}
+
+func (s *Service) ClaimNextTask(ctx context.Context) (*catalog.Task, error) {
+	tok, err := s.newID("lease_")
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ClaimNextTask(ctx, tok, defaultLeaseTTL, s.now())
+}
+
+func (s *Service) RenewTaskLease(ctx context.Context, taskID, leaseToken string) error {
+	return s.store.RenewTaskLease(ctx, taskID, leaseToken, defaultLeaseTTL, s.now())
+}
+
+func (s *Service) CompleteTask(ctx context.Context, input CompleteTaskInput) error {
+	if input.Usage.ID == "" {
+		id, err := s.newID("usg_")
+		if err != nil {
+			return err
+		}
+		input.Usage.ID = id
+	}
+	return s.store.CompleteTask(ctx, input, s.now())
+}
+
+func (s *Service) ReclaimExpiredLeases(ctx context.Context, actor iam.SubjectContext) (int, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return 0, err
+	}
+	return s.store.ReclaimExpiredLeases(ctx, s.now())
+}
+
+func (s *Service) SummarizeUsage(ctx context.Context, actor iam.SubjectContext, deptIDFilter string) ([]catalog.UsageSummary, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	return s.store.ListUsageSummaries(ctx, strings.TrimSpace(deptIDFilter))
+}
+
+func checkModelGrant(ctx context.Context, store Store, actor iam.SubjectContext, modelID string) error {
+	if actor.Access.IsSuperAdmin {
+		return nil
+	}
+	hasModelRules := false
+	for _, g := range actor.Access.ResourceGrants {
+		if g.ResourceType == iam.ResourceModel {
+			hasModelRules = true
+			break
+		}
+	}
+	if !hasModelRules {
+		return nil
+	}
+	if iam.CanAccessResource(actor.Access, iam.ResourceModel, modelID) {
+		return nil
+	}
+	if m, err := store.GetModel(ctx, modelID); err == nil && m.ModelCode != "" {
+		if iam.CanAccessResource(actor.Access, iam.ResourceModel, m.ModelCode) {
+			return nil
+		}
+	}
+	return iam.NewError(403, "permission_denied", "当前角色未被授权调用该模型")
+}

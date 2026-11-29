@@ -1,0 +1,553 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/healthapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/iamapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
+)
+
+type testSecretCipher struct{}
+
+func (testSecretCipher) Encrypt(aad, pt string) (string, error) { return aad + ":" + pt, nil }
+func (testSecretCipher) Decrypt(aad, ct string) (string, error) {
+	return strings.TrimPrefix(ct, aad+":"), nil
+}
+
+type mockCatalogStore struct {
+	mu        sync.Mutex
+	providers map[string]catalogapp.ProviderRecord
+	nodes     map[string]catalog.ComputeNode
+	models    map[string]catalog.Model
+	caps      map[string]catalog.ModelCapability
+	slots     map[string]catalog.SlotBinding
+	tasks     map[string]catalog.Task
+}
+
+func newMockCatalogStore() *mockCatalogStore {
+	return &mockCatalogStore{
+		providers: map[string]catalogapp.ProviderRecord{},
+		nodes:     map[string]catalog.ComputeNode{},
+		models:    map[string]catalog.Model{},
+		caps:      map[string]catalog.ModelCapability{},
+		slots: map[string]catalog.SlotBinding{
+			"canvas.image_hq": {SlotCode: "canvas.image_hq", DisplayName: "高清生图", Modality: catalog.ModalityImageGeneration},
+		},
+		tasks: map[string]catalog.Task{},
+	}
+}
+
+func (s *mockCatalogStore) ListProviders(context.Context) ([]catalogapp.ProviderRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []catalogapp.ProviderRecord
+	for _, p := range s.providers {
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (s *mockCatalogStore) GetProvider(_ context.Context, id string) (*catalogapp.ProviderRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.providers[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("not found")
+	}
+	return &p, nil
+}
+func (s *mockCatalogStore) CreateProvider(_ context.Context, r catalogapp.ProviderRecord) (*catalogapp.ProviderRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.providers[r.ID] = r
+	return &r, nil
+}
+func (s *mockCatalogStore) UpdateProvider(_ context.Context, r catalogapp.ProviderRecord) (*catalogapp.ProviderRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.providers[r.ID] = r
+	return &r, nil
+}
+func (s *mockCatalogStore) DeleteProvider(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.providers, id)
+	return nil
+}
+func (s *mockCatalogStore) UpdateProviderProbe(_ context.Context, _ string, _ time.Time, _ string) error {
+	return nil
+}
+func (s *mockCatalogStore) ListComputeNodes(context.Context) ([]catalog.ComputeNode, error) {
+	return nil, nil
+}
+func (s *mockCatalogStore) GetComputeNode(_ context.Context, id string) (*catalog.ComputeNode, error) {
+	return nil, catalog.ErrNotFound(id)
+}
+func (s *mockCatalogStore) CreateComputeNode(_ context.Context, n catalog.ComputeNode) (*catalog.ComputeNode, error) {
+	return &n, nil
+}
+func (s *mockCatalogStore) UpdateComputeNode(_ context.Context, n catalog.ComputeNode) (*catalog.ComputeNode, error) {
+	return &n, nil
+}
+func (s *mockCatalogStore) RecordNodeHeartbeat(_ context.Context, _ string, _ map[string]any, _ *int, _ catalog.NodeStatus, _ time.Time) (*catalog.ComputeNode, error) {
+	return nil, nil
+}
+func (s *mockCatalogStore) ListModels(context.Context) ([]catalog.Model, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []catalog.Model
+	for _, m := range s.models {
+		m.Capabilities = nil
+		for _, c := range s.caps {
+			if c.ModelID == m.ID {
+				m.Capabilities = append(m.Capabilities, c)
+			}
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+func (s *mockCatalogStore) GetModel(_ context.Context, id string) (*catalog.Model, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.models[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("not found")
+	}
+	return &m, nil
+}
+func (s *mockCatalogStore) CreateModel(_ context.Context, m catalog.Model) (*catalog.Model, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.models[m.ID] = m
+	return &m, nil
+}
+func (s *mockCatalogStore) UpdateModel(_ context.Context, m catalog.Model) (*catalog.Model, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.models[m.ID] = m
+	return &m, nil
+}
+func (s *mockCatalogStore) UpsertCapability(_ context.Context, c catalog.ModelCapability) (*catalog.ModelCapability, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.caps[c.ID] = c
+	return &c, nil
+}
+func (s *mockCatalogStore) GetCapability(_ context.Context, id string) (*catalog.ModelCapability, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.caps[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("not found")
+	}
+	return &c, nil
+}
+func (s *mockCatalogStore) ListSlotBindings(context.Context) ([]catalog.SlotBinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []catalog.SlotBinding
+	for _, b := range s.slots {
+		out = append(out, b)
+	}
+	return out, nil
+}
+func (s *mockCatalogStore) GetSlotBinding(_ context.Context, code string) (*catalog.SlotBinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.slots[code]
+	if !ok {
+		return nil, catalog.ErrNotFound("not found")
+	}
+	return &b, nil
+}
+func (s *mockCatalogStore) UpdateSlotBinding(_ context.Context, b catalog.SlotBinding) (*catalog.SlotBinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.slots[b.SlotCode] = b
+	return &b, nil
+}
+func (s *mockCatalogStore) EnqueueTask(_ context.Context, rec catalogapp.EnqueueTaskRecord) (*catalog.Task, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sumRaw, _ := json.Marshal(rec.Payload)
+	sum := sha256.Sum256(sumRaw)
+	digest := hex.EncodeToString(sum[:])
+	for _, existing := range s.tasks {
+		if existing.UserID == rec.UserID && existing.IdempotencyKey == rec.IdempotencyKey {
+			exRaw, _ := json.Marshal(existing.Payload)
+			exSum := sha256.Sum256(exRaw)
+			if hex.EncodeToString(exSum[:]) != digest {
+				return nil, false, catalog.ErrConflict("idempotency_conflict", "conflict")
+			}
+			cp := existing
+			return &cp, false, nil
+		}
+	}
+	capID := rec.CapabilityID
+	now := time.Now().UTC()
+	t := catalog.Task{
+		ID: rec.ID, IdempotencyKey: rec.IdempotencyKey, UserID: rec.UserID, DeptID: rec.DeptID,
+		WorkspaceID: rec.WorkspaceID, SlotCode: rec.SlotCode, CapabilityID: &capID, Status: catalog.TaskQueued,
+		Payload: rec.Payload, MaxAttempts: 3, CreatedAt: now, UpdatedAt: now,
+	}
+	s.tasks[t.ID] = t
+	return &t, true, nil
+}
+func (s *mockCatalogStore) GetTask(_ context.Context, id string) (*catalog.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("not found")
+	}
+	return &t, nil
+}
+func (s *mockCatalogStore) ListTasks(_ context.Context, userIDFilter, _ string, _ int) ([]catalog.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []catalog.Task
+	for _, t := range s.tasks {
+		if userIDFilter != "" && t.UserID != userIDFilter {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+func (s *mockCatalogStore) CancelTask(_ context.Context, id, _ string, _ bool) (*catalog.Task, error) {
+	t := s.tasks[id]
+	t.Status = catalog.TaskCancelled
+	s.tasks[id] = t
+	return &t, nil
+}
+func (s *mockCatalogStore) ClaimNextTask(context.Context, string, time.Duration, time.Time) (*catalog.Task, error) {
+	return nil, nil
+}
+func (s *mockCatalogStore) RenewTaskLease(context.Context, string, string, time.Duration, time.Time) error {
+	return nil
+}
+func (s *mockCatalogStore) CompleteTask(context.Context, catalogapp.CompleteTaskInput, time.Time) error {
+	return nil
+}
+func (s *mockCatalogStore) ReclaimExpiredLeases(context.Context, time.Time) (int, error) {
+	return 0, nil
+}
+func (s *mockCatalogStore) ListUsageSummaries(context.Context, string) ([]catalog.UsageSummary, error) {
+	return nil, nil
+}
+
+type mockAgentStore struct {
+	mu         sync.Mutex
+	skills     map[string]agentic.Skill
+	runs       map[string]agentic.CopilotRun
+	interrupts map[string]agentic.InterruptProposal
+}
+
+func newMockAgentStore() *mockAgentStore {
+	return &mockAgentStore{
+		skills:     map[string]agentic.Skill{},
+		runs:       map[string]agentic.CopilotRun{},
+		interrupts: map[string]agentic.InterruptProposal{},
+	}
+}
+func (s *mockAgentStore) ListSkills(context.Context) ([]agentic.Skill, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []agentic.Skill
+	for _, sk := range s.skills {
+		out = append(out, sk)
+	}
+	return out, nil
+}
+func (s *mockAgentStore) GetSkill(_ context.Context, id string) (*agentic.Skill, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sk, ok := s.skills[id]
+	if !ok {
+		return nil, agentic.NewError(404, "not_found", "not found")
+	}
+	return &sk, nil
+}
+func (s *mockAgentStore) GetSkillBySlug(_ context.Context, slug string) (*agentic.Skill, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sk := range s.skills {
+		if sk.Slug == slug {
+			cp := sk
+			return &cp, nil
+		}
+	}
+	return nil, agentic.NewError(404, "not_found", "not found")
+}
+func (s *mockAgentStore) CreateSkillWithVersion(_ context.Context, sk agentic.Skill, v agentic.SkillVersion) (*agentic.Skill, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sk.ActiveVersion = &v
+	s.skills[sk.ID] = sk
+	return &sk, nil
+}
+func (s *mockAgentStore) PublishSkillVersion(_ context.Context, v agentic.SkillVersion) (*agentic.Skill, error) {
+	sk := s.skills[v.SkillID]
+	sk.ActiveVersion = &v
+	s.skills[sk.ID] = sk
+	return &sk, nil
+}
+func (s *mockAgentStore) ListSkillVersions(context.Context, string) ([]agentic.SkillVersion, error) {
+	return nil, nil
+}
+func (s *mockAgentStore) ListMCPServers(context.Context) ([]agentapp.MCPServerRecord, error) {
+	return nil, nil
+}
+func (s *mockAgentStore) GetMCPServer(_ context.Context, id string) (*agentapp.MCPServerRecord, error) {
+	return nil, agentic.NewError(404, "not_found", id)
+}
+func (s *mockAgentStore) CreateMCPServer(_ context.Context, r agentapp.MCPServerRecord) (*agentapp.MCPServerRecord, error) {
+	return &r, nil
+}
+func (s *mockAgentStore) UpdateMCPServer(_ context.Context, r agentapp.MCPServerRecord) (*agentapp.MCPServerRecord, error) {
+	return &r, nil
+}
+func (s *mockAgentStore) DeleteMCPServer(context.Context, string) error { return nil }
+func (s *mockAgentStore) UpdateMCPProbe(context.Context, string, time.Time, string, []agentic.MCPToolDescriptor) error {
+	return nil
+}
+func (s *mockAgentStore) CreateCopilotRun(_ context.Context, run agentic.CopilotRun) (*agentic.CopilotRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs[run.ID] = run
+	return &run, nil
+}
+func (s *mockAgentStore) GetCopilotRun(_ context.Context, id string) (*agentic.CopilotRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[id]
+	if !ok {
+		return nil, agentic.NewError(404, "not_found", "not found")
+	}
+	return &r, nil
+}
+func (s *mockAgentStore) ListCopilotRuns(_ context.Context, uid string, _ int) ([]agentic.CopilotRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []agentic.CopilotRun
+	for _, r := range s.runs {
+		if r.UserID == uid {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+func (s *mockAgentStore) UpdateCopilotRunState(_ context.Context, id string, st agentic.RunStatus, ev []agentic.CopilotEvent, out, code string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.runs[id]
+	r.Status = st
+	r.Events = ev
+	r.OutputText = out
+	r.ErrorCode = code
+	r.UpdatedAt = at
+	s.runs[id] = r
+	return nil
+}
+func (s *mockAgentStore) CreateInterrupt(_ context.Context, prop agentic.InterruptProposal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.interrupts[prop.RunID+":"+prop.CheckpointID] = prop
+	return nil
+}
+func (s *mockAgentStore) GetInterruptByCheckpoint(_ context.Context, runID, chk string) (*agentic.InterruptProposal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.interrupts[runID+":"+chk]
+	if !ok {
+		return nil, agentic.NewError(404, "not_found", "not found")
+	}
+	return &p, nil
+}
+func (s *mockAgentStore) DecideInterrupt(_ context.Context, id string, st agentic.InterruptStatus, actor, note string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, p := range s.interrupts {
+		if p.ID == id {
+			p.Status = st
+			p.DecidedBy = actor
+			p.DecisionNote = note
+			p.DecidedAt = &at
+			s.interrupts[k] = p
+			return nil
+		}
+	}
+	return agentic.NewError(404, "not_found", "not found")
+}
+
+type mockCopilotRuntime struct{}
+
+func (mockCopilotRuntime) Execute(_ context.Context, spec agentapp.RunExecutionSpec, emit func(agentic.CopilotEvent) error) (agentapp.RunOutcome, error) {
+	_ = emit(agentic.CopilotEvent{Type: "status", Step: "skill_loaded", Text: spec.Run.SkillSlug})
+	return agentapp.RunOutcome{
+		Status: agentic.RunInterrupted,
+		Interrupt: &agentic.InterruptProposal{
+			ToolName: "batch_update_storyboard",
+			Title:    "确认批量更新分镜",
+			Summary:  "将更新第 1 集 8 个分镜卡",
+			Proposal: map[string]any{"count": 8},
+		},
+	}, nil
+}
+
+func (mockCopilotRuntime) Resume(_ context.Context, _ agentapp.RunExecutionSpec, _ agentic.InterruptProposal, _ string, emit func(agentic.CopilotEvent) error) (agentapp.RunOutcome, error) {
+	_ = emit(agentic.CopilotEvent{Type: "token", Text: "已确认并更新全部 8 个分镜"})
+	return agentapp.RunOutcome{Status: agentic.RunCompleted, OutputText: "已确认并更新全部 8 个分镜"}, nil
+}
+
+func TestPhase2HTTPEndpoints_CatalogTasksAndSSECopilot(t *testing.T) {
+	repo := newHTTPMockRepo()
+	desRole := repo.roles[iam.RoleDesignerID]
+	desRole.Permissions = append(desRole.Permissions, "catalog:model:execute", "agent:skill:execute")
+	repo.roles[iam.RoleDesignerID] = desRole
+
+	hasher, err := crypto.NewArgon2HasherWithParams(crypto.Argon2Params{
+		Memory: 4096, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.seedSuperAdmin(t, hasher)
+
+	regEnabled := true
+	iamSvc := iamapp.NewService(repo, hasher, httpTestTokens{}, HashSessionToken, iamapp.Config{
+		RegistrationEnabledOverride: &regEnabled,
+		AllowedEmailDomainsOverride: []string{"corp.test"},
+		SessionTTL:                  SessionCookieTTL,
+	})
+	catSvc := catalogapp.NewService(newMockCatalogStore(), testSecretCipher{}, nil, nil, httpTestTokens{})
+	agSvc := agentapp.NewService(newMockAgentStore(), testSecretCipher{}, nil, mockCopilotRuntime{}, httpTestTokens{})
+
+	router := NewRouter(RouterConfig{
+		HealthService:  healthapp.NewService("v2-test", nil),
+		IAMService:     iamSvc,
+		CatalogService: catSvc,
+		AgentService:   agSvc,
+		TrustedOrigins: testTrustedOrigins(t),
+		SecureCookie:   false,
+	})
+
+	doJSON := func(method, path, body string, cookie *http.Cookie, csrf string, headers ...[2]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Origin", "http://localhost:5173")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		for _, h := range headers {
+			req.Header.Set(h[0], h[1])
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Login super_admin
+	loginAdmin := doJSON(http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin@corp.test","password":"super-admin-password-2026"}`, nil, "")
+	if loginAdmin.Code != 200 {
+		t.Fatalf("admin login failed: %d %s", loginAdmin.Code, loginAdmin.Body.String())
+	}
+	var adminSess iamapp.SessionPayload
+	_ = json.Unmarshal(loginAdmin.Body.Bytes(), &adminSess)
+	adminCookie := loginAdmin.Result().Cookies()[0]
+
+	// Self-register designer
+	regDes := doJSON(http.MethodPost, "/api/v1/auth/register", `{"email":"maya@corp.test","password":"designer-secret-2026","display_name":"Maya"}`, nil, "")
+	if regDes.Code != 201 {
+		t.Fatalf("register failed: %d %s", regDes.Code, regDes.Body.String())
+	}
+	var desSess iamapp.SessionPayload
+	_ = json.Unmarshal(regDes.Body.Bytes(), &desSess)
+	desCookie := regDes.Result().Cookies()[0]
+
+	// Designer blocked on admin catalog create (403)
+	recForb := doJSON(http.MethodPost, "/api/v1/admin/catalog/providers", `{"provider_code":"p1","display_name":"P1","protocol":"openai_chat","base_url":"https://api.corp.test/v1"}`, desCookie, desSess.CSRFToken)
+	if recForb.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for designer on admin catalog, got %d", recForb.Code)
+	}
+
+	// Admin creates provider -> model -> capability -> binds slot
+	recProv := doJSON(http.MethodPost, "/api/v1/admin/catalog/providers", `{"provider_code":"p1","display_name":"P1","protocol":"openai_chat","base_url":"https://api.corp.test/v1","api_key":"sk-123"}`, adminCookie, adminSess.CSRFToken)
+	if recProv.Code != 201 {
+		t.Fatalf("create provider failed: %d %s", recProv.Code, recProv.Body.String())
+	}
+	var prov catalog.Provider
+	_ = json.Unmarshal(recProv.Body.Bytes(), &prov)
+
+	recMod := doJSON(http.MethodPost, "/api/v1/admin/catalog/models", fmt.Sprintf(`{"provider_id":%q,"model_code":"flux-pro","display_name":"Flux Pro"}`, prov.ID), adminCookie, adminSess.CSRFToken)
+	if recMod.Code != 201 {
+		t.Fatalf("create model failed: %d %s", recMod.Code, recMod.Body.String())
+	}
+	var mod catalog.Model
+	_ = json.Unmarshal(recMod.Body.Bytes(), &mod)
+
+	recCap := doJSON(http.MethodPost, "/api/v1/admin/catalog/models/"+mod.ID+"/capabilities", `{"modality":"image_generation","capability_spec":{"aspectRatios":["1:1","16:9"],"maxReferenceImages":2,"maxPromptChars":80}}`, adminCookie, adminSess.CSRFToken)
+	if recCap.Code != 200 {
+		t.Fatalf("upsert cap failed: %d %s", recCap.Code, recCap.Body.String())
+	}
+	var capObj catalog.ModelCapability
+	_ = json.Unmarshal(recCap.Body.Bytes(), &capObj)
+
+	recBind := doJSON(http.MethodPut, "/api/v1/admin/catalog/slots/canvas.image_hq", fmt.Sprintf(`{"primary_capability_id":%q,"candidate_capability_ids":[]}`, capObj.ID), adminCookie, adminSess.CSRFToken)
+	if recBind.Code != 200 {
+		t.Fatalf("bind slot failed: %d %s", recBind.Code, recBind.Body.String())
+	}
+
+	// Designer submits task exceeding spec -> 400 capability_constraint_violation
+	recViol := doJSON(http.MethodPost, "/api/v1/tasks", `{"idempotency_key":"k1","workspace_id":"ws_1","slot_code":"canvas.image_hq","params":{"prompt":"poster","aspect_ratio":"21:9"}}`, desCookie, desSess.CSRFToken)
+	if recViol.Code != http.StatusBadRequest || !strings.Contains(recViol.Body.String(), "capability_constraint_violation") {
+		t.Fatalf("expected 400 capability_constraint_violation, got %d %s", recViol.Code, recViol.Body.String())
+	}
+
+	// Admin publishes a Skill + designer runs SSE Copilot hitting Interrupt -> Resume
+	recSkill := doJSON(http.MethodPost, "/api/v1/admin/agent/skills", `{"slug":"storyboard-test","skill_markdown":"---\nname: 测试分镜\ndescription: 拆解\ntools: [batch_update_storyboard]\n---\n\n# 规范\n拆解"}`, adminCookie, adminSess.CSRFToken)
+	if recSkill.Code != 201 {
+		t.Fatalf("create skill failed: %d %s", recSkill.Code, recSkill.Body.String())
+	}
+
+	recRun := doJSON(http.MethodPost, "/api/v1/copilot/runs", `{"workspace_id":"ws_1","studio_domain":"drama","skill_slug":"storyboard-test","prompt":"拆解第1集"}`, desCookie, desSess.CSRFToken, [2]string{"Accept", "text/event-stream"})
+	if recRun.Code != 200 || !strings.Contains(recRun.Body.String(), "event: interrupt") {
+		t.Fatalf("expected SSE interrupt event, got %d %s", recRun.Code, recRun.Body.String())
+	}
+	// Extract run ID & checkpoint ID from run_summary event
+	var runSummary agentic.CopilotRun
+	for _, line := range strings.Split(recRun.Body.String(), "\n") {
+		if strings.HasPrefix(line, "data: ") && strings.Contains(line, `"pending_interrupt"`) && strings.Contains(line, `"events_json"`) {
+			_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &runSummary)
+		}
+	}
+	if runSummary.ID == "" || runSummary.PendingInterrupt == nil {
+		t.Fatalf("failed to parse run_summary from SSE: %s", recRun.Body.String())
+	}
+
+	recResume := doJSON(http.MethodPost, "/api/v1/copilot/runs/"+runSummary.ID+"/resume", fmt.Sprintf(`{"checkpoint_id":%q}`, runSummary.PendingInterrupt.CheckpointID), desCookie, desSess.CSRFToken, [2]string{"Accept", "text/event-stream"})
+	if recResume.Code != 200 || !strings.Contains(recResume.Body.String(), "已确认并更新全部 8 个分镜") {
+		t.Fatalf("expected resumed SSE output, got %d %s", recResume.Code, recResume.Body.String())
+	}
+}

@@ -1,0 +1,807 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
+import { StudioButton } from '../../design-system/components/StudioButton'
+import { StudioCard } from '../../design-system/components/StudioCard'
+import { StudioEmpty } from '../../design-system/components/StudioEmpty'
+import { StudioError } from '../../design-system/components/StudioError'
+import { StudioField } from '../../design-system/components/StudioField'
+import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
+import { StudioSegmented } from '../../design-system/components/StudioSegmented'
+import { StudioSelect } from '../../design-system/components/StudioSelect'
+import { StudioTag } from '../../design-system/components/StudioTag'
+import { useI18n } from '../../i18n'
+import {
+  cloneVoice,
+  createDubbingProject,
+  createTranscript,
+  deleteVoice,
+  exportSubtitles,
+  listDubbingProjects,
+  listTranscripts,
+  listVoices,
+  synthesizeDubbingLine,
+  updateDubbingProject,
+  updateTranscriptSegments,
+  type DubbingLine,
+  type DubbingProject,
+  type Transcript,
+  type TranscriptSegment,
+  type VoiceProfile,
+  type VoiceScope,
+} from '../../services/audio'
+import {
+  createEditorProject,
+  listEditorProjects,
+  updateEditorProject,
+  type TimelineTrack,
+} from '../../services/editor'
+import { useShellStore } from '../../stores/shell'
+import '../canvas/canvas.css'
+import { WaveformPreview } from './WaveformPreview'
+
+type AudioLabTab = 'voices' | 'dubbing' | 'asr'
+
+export function AudioStudioPage() {
+  const { t } = useI18n()
+  const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
+  const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
+
+  const [tab, setTab] = useState<AudioLabTab>('voices')
+  const [error, setError] = useState<unknown>(null)
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [pushingLineId, setPushingLineId] = useState<string | null>(null)
+
+  // Voice Workshop state
+  const [voices, setVoices] = useState<VoiceProfile[]>([])
+  const [voiceName, setVoiceName] = useState('')
+  const [voiceScope, setVoiceScope] = useState<VoiceScope>('self')
+  const [voiceLang, setVoiceLang] = useState('zh-CN')
+  const [refAudioUrl, setRefAudioUrl] = useState('')
+  const [refDuration, setRefDuration] = useState('8')
+  const [refTranscript, setRefTranscript] = useState('')
+
+  // Dubbing Studio state
+  const [dubbingProjects, setDubbingProjects] = useState<DubbingProject[]>([])
+  const [selectedDubbingId, setSelectedDubbingId] = useState('')
+  const [newDubbingTitle, setNewDubbingTitle] = useState('')
+  const [draftLines, setDraftLines] = useState<DubbingLine[]>([])
+
+  // ASR Transcription state
+  const [transcripts, setTranscripts] = useState<Transcript[]>([])
+  const [selectedTranscriptId, setSelectedTranscriptId] = useState('')
+  const [asrTitle, setAsrTitle] = useState('')
+  const [asrMediaUrl, setAsrMediaUrl] = useState('')
+  const [asrHotwords, setAsrHotwords] = useState('映创,AI工作台')
+  const [asrDiarization, setAsrDiarization] = useState(true)
+  const [draftSegments, setDraftSegments] = useState<TranscriptSegment[]>([])
+  const [subtitlePreview, setSubtitlePreview] = useState<{ format: 'srt' | 'vtt'; text: string } | null>(null)
+
+  const refreshAll = useCallback(async () => {
+    setError(null)
+    try {
+      const [vList, dList, tList] = await Promise.all([
+        listVoices(workspaceId),
+        listDubbingProjects(workspaceId),
+        listTranscripts(workspaceId),
+      ])
+      setVoices(vList)
+      setDubbingProjects(dList)
+      if (dList[0] && !selectedDubbingId) {
+        setSelectedDubbingId(dList[0].id)
+        setDraftLines(dList[0].lines_json ?? [])
+      }
+      setTranscripts(tList)
+      if (tList[0] && !selectedTranscriptId) {
+        setSelectedTranscriptId(tList[0].id)
+        setDraftSegments(tList[0].segments_json ?? [])
+      }
+    } catch (err) {
+      setError(err)
+    }
+  }, [selectedDubbingId, selectedTranscriptId, workspaceId])
+
+  useEffect(() => {
+    void refreshAll()
+  }, [refreshAll])
+
+  const handleCloneVoice = async () => {
+    const duration = Number(refDuration)
+    if (!voiceName.trim() || !refAudioUrl.trim() || Number.isNaN(duration)) return
+    setBusy(true)
+    setError(null)
+    try {
+      const created = await cloneVoice({
+        workspace_id: workspaceId,
+        scope: voiceScope,
+        name: voiceName.trim(),
+        language: voiceLang,
+        engine: 'cosyvoice',
+        reference_audio_url: refAudioUrl.trim(),
+        reference_duration_sec: duration,
+        reference_transcript: refTranscript.trim() || undefined,
+      })
+      setVoices((prev) => [created, ...prev])
+      setVoiceName('')
+      setRefAudioUrl('')
+      setRefTranscript('')
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteVoice = async (voiceId: string) => {
+    setError(null)
+    try {
+      await deleteVoice(voiceId)
+      setVoices((prev) => prev.filter((v) => v.id !== voiceId))
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  const handleCreateDubbing = async () => {
+    if (!newDubbingTitle.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      const defaultVoiceId = voices[0]?.id ?? 'voice_corp_narrator'
+      const created = await createDubbingProject({
+        workspace_id: workspaceId,
+        title: newDubbingTitle.trim(),
+        lines_json: [
+          {
+            id: `line_${Date.now()}`,
+            character_name: t('旁白'),
+            voice_id: defaultVoiceId,
+            text: t('欢迎收看本期企业科普内容。'),
+            emotion: 'neutral',
+            speed: 1,
+            pause_ms: 250,
+          },
+        ],
+      })
+      setDubbingProjects((prev) => [created, ...prev])
+      setSelectedDubbingId(created.id)
+      setDraftLines(created.lines_json ?? [])
+      setNewDubbingTitle('')
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveDubbing = async () => {
+    if (!selectedDubbingId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await updateDubbingProject(selectedDubbingId, { lines_json: draftLines })
+      setDubbingProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+      setDraftLines(updated.lines_json ?? [])
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSynthesizeLine = async (lineId: string) => {
+    if (!selectedDubbingId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await synthesizeDubbingLine(selectedDubbingId, lineId)
+      setDubbingProjects((prev) => prev.map((p) => (p.id === res.project.id ? res.project : p)))
+      setDraftLines(res.project.lines_json ?? [])
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePushLineToEditor = async (line: DubbingLine) => {
+    setPushingLineId(line.id)
+    setError(null)
+    try {
+      const existingProjects = await listEditorProjects(workspaceId)
+      const activeDubbing = dubbingProjects.find((p) => p.id === selectedDubbingId)
+      let targetProject = existingProjects[0]
+      if (!targetProject) {
+        targetProject = await createEditorProject({
+          workspace_id: workspaceId,
+          title: activeDubbing?.title || t('配音快剪工程'),
+        })
+      }
+
+      const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
+      const hasVoiceTrack = currentTracks.some((tr) => tr.kind === 'voice')
+      const baseTracks: TimelineTrack[] = hasVoiceTrack
+        ? currentTracks
+        : [
+            ...currentTracks,
+            { id: 'tr_voice', kind: 'voice', name: t('配音轨'), muted: false, clips: [] },
+            { id: 'tr_subtitle', kind: 'subtitle', name: t('字幕轨'), muted: false, clips: [] },
+          ]
+
+      let voiceStart = 0
+      const updatedTracks = baseTracks.map((tr) => {
+        if (tr.kind === 'voice') {
+          voiceStart = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
+          return {
+            ...tr,
+            clips: [
+              ...tr.clips,
+              {
+                id: `dub_${line.id}_${Date.now()}`,
+                label: line.character_name || t('配音角色'),
+                media_url: line.output_url || `s3://studio/dubbing/${line.id}.wav`,
+                voice_id: line.voice_id,
+                start_ms: voiceStart,
+                duration_ms: 2500,
+                trim_in_ms: 0,
+                trim_out_ms: 2500,
+                volume: 1,
+                text: line.text,
+              },
+            ],
+          }
+        }
+        return tr
+      })
+
+      const tracksWithSubtitles = line.text.trim()
+        ? updatedTracks.map((tr) =>
+            tr.kind === 'subtitle'
+              ? {
+                  ...tr,
+                  clips: [
+                    ...tr.clips,
+                    {
+                      id: `dub_sub_${line.id}_${Date.now()}`,
+                      label: line.character_name || t('旁白'),
+                      start_ms: voiceStart,
+                      duration_ms: 2500,
+                      trim_in_ms: 0,
+                      trim_out_ms: 2500,
+                      volume: 1,
+                      text: line.text,
+                    },
+                  ],
+                }
+              : tr,
+          )
+        : updatedTracks
+
+      const updated = await updateEditorProject(targetProject.id, {
+        tracks_json: tracksWithSubtitles,
+      })
+      setNotice(`${t('已发送至快剪时间轴')}: ${updated.title}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setPushingLineId(null)
+    }
+  }
+
+  const handleCreateTranscript = async () => {
+    if (!asrTitle.trim() || !asrMediaUrl.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await createTranscript({
+        workspace_id: workspaceId,
+        title: asrTitle.trim(),
+        source_media_url: asrMediaUrl.trim(),
+        language: 'zh-CN',
+        hotwords: asrHotwords
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean),
+        diarization_enabled: asrDiarization,
+      })
+      setTranscripts((prev) => [res.transcript, ...prev])
+      setSelectedTranscriptId(res.transcript.id)
+      setDraftSegments(res.transcript.segments_json ?? [])
+      setAsrTitle('')
+      setAsrMediaUrl('')
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveTranscriptSegments = async () => {
+    if (!selectedTranscriptId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await updateTranscriptSegments(selectedTranscriptId, draftSegments)
+      setTranscripts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+      setDraftSegments(updated.segments_json ?? [])
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleExportSubtitles = async (format: 'srt' | 'vtt') => {
+    if (!selectedTranscriptId) return
+    setError(null)
+    try {
+      const text = await exportSubtitles(selectedTranscriptId, format)
+      setSubtitlePreview({ format, text })
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  return (
+    <div className="studio-audio-page">
+      <header className="studio-page-header">
+        <div>
+          <h1>{t('声音实验室 · 零样本克隆、配音与听写')}</h1>
+          <p>{t('商业合规双引擎：CosyVoice 2/3 (Apache-2.0) 与 FunASR (MIT / Apache-2.0)')}</p>
+        </div>
+        <StudioSegmented<AudioLabTab>
+          value={tab}
+          onChange={setTab}
+          options={[
+            { label: t('音色工坊'), value: 'voices' },
+            { label: t('多角色台词合成台'), value: 'dubbing' },
+            { label: t('智能听写转录台'), value: 'asr' },
+          ]}
+        />
+      </header>
+
+      {error ? <StudioError error={error} /> : null}
+      {notice && (
+        <div>
+          <StudioTag tone="success">{notice}</StudioTag>
+        </div>
+      )}
+
+      {tab === 'voices' && (
+        <div className="studio-audio-grid">
+          <StudioCard title={t('5-15 秒零样本声音克隆')} eyebrow="CosyVoice Apache-2.0">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <StudioField label={t('音色名称')} required>
+                {(props) => (
+                  <StudioInput
+                    {...props}
+                    value={voiceName}
+                    onChange={setVoiceName}
+                    placeholder={t('例如：企业技术布道师')}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('参考干声地址 (5-15 秒)')} required>
+                {(props) => (
+                  <StudioInput
+                    {...props}
+                    value={refAudioUrl}
+                    onChange={setRefAudioUrl}
+                    placeholder="s3://studio/voices/sample-8s.wav"
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('参考音频时长（秒）')} required>
+                {(props) => (
+                  <StudioInput
+                    {...props}
+                    type="number"
+                    value={refDuration}
+                    onChange={setRefDuration}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('共享层级')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={voiceScope}
+                    options={[
+                      { label: t('仅自己可用'), value: 'self' },
+                      { label: t('小组内共享'), value: 'group' },
+                      { label: t('部门级品牌音色'), value: 'dept' },
+                      { label: t('全企业通用音色'), value: 'company' },
+                    ]}
+                    onChange={(v) => setVoiceScope(v as VoiceScope)}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('语种')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={voiceLang}
+                    options={[
+                      { label: 'zh-CN', value: 'zh-CN' },
+                      { label: 'en-US', value: 'en-US' },
+                      { label: 'ja-JP', value: 'ja-JP' },
+                    ]}
+                    onChange={setVoiceLang}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('参考台词文本（选填）')}>
+                {(props) => (
+                  <StudioTextArea
+                    {...props}
+                    rows={2}
+                    value={refTranscript}
+                    onChange={setRefTranscript}
+                  />
+                )}
+              </StudioField>
+              <StudioButton variant="primary" loading={busy} onClick={() => void handleCloneVoice()}>
+                {t('提交零样本克隆')}
+              </StudioButton>
+            </div>
+          </StudioCard>
+
+          <StudioCard title={t('空间音色资产库')} eyebrow={`${voices.length} ${t('个可用音色')}`}>
+            {voices.length === 0 ? (
+              <StudioEmpty title={t('暂无音色记录')} description={t('在左侧填写 5-15 秒参考干声即可克隆专属企业音色')} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {voices.map((v) => (
+                  <div
+                    key={v.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: 12,
+                      border: '1px solid var(--studio-border)',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{v.name}</div>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                        <StudioTag>{v.language}</StudioTag>
+                        <StudioTag>{v.scope}</StudioTag>
+                        <StudioTag tone="success">{v.engine}</StudioTag>
+                        <StudioTag>{`${v.reference_duration_sec}s`}</StudioTag>
+                        {v.is_builtin && <StudioTag tone="warning">{t('系统预置')}</StudioTag>}
+                      </div>
+                    </div>
+                    {!v.is_builtin && (
+                      <StudioButton size="small" variant="danger" onClick={() => void handleDeleteVoice(v.id)}>
+                        {t('删除')}
+                      </StudioButton>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </StudioCard>
+        </div>
+      )}
+
+      {tab === 'dubbing' && (
+        <div className="studio-audio-grid">
+          <StudioCard title={t('配音时间轴项目')}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <StudioInput
+                value={newDubbingTitle}
+                onChange={setNewDubbingTitle}
+                placeholder={t('输入配音剧本标题')}
+                aria-label={t('输入配音剧本标题')}
+              />
+              <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateDubbing()}>
+                {t('新建配音时间轴')}
+              </StudioButton>
+              {dubbingProjects.map((proj) => (
+                <StudioButton
+                  key={proj.id}
+                  variant={proj.id === selectedDubbingId ? 'primary' : 'default'}
+                  onClick={() => {
+                    setSelectedDubbingId(proj.id)
+                    setDraftLines(proj.lines_json ?? [])
+                  }}
+                >
+                  {proj.title}
+                </StudioButton>
+              ))}
+            </div>
+          </StudioCard>
+
+          <StudioCard
+            title={t('多角色台词时间轴编辑器')}
+            extra={
+              <div style={{ display: 'flex', gap: 8 }}>
+                <StudioButton
+                  disabled={!selectedDubbingId}
+                  onClick={() =>
+                    setDraftLines((prev) => [
+                      ...prev,
+                      {
+                        id: `line_${Date.now()}`,
+                        character_name: t('配音角色'),
+                        voice_id: voices[0]?.id ?? 'voice_corp_narrator',
+                        text: '',
+                        emotion: 'neutral',
+                        speed: 1,
+                        pause_ms: 200,
+                      },
+                    ])
+                  }
+                >
+                  {t('新增台词行')}
+                </StudioButton>
+                <StudioButton
+                  variant="primary"
+                  disabled={!selectedDubbingId}
+                  loading={busy}
+                  onClick={() => void handleSaveDubbing()}
+                >
+                  {t('保存')}
+                </StudioButton>
+              </div>
+            }
+          >
+            {!selectedDubbingId ? (
+              <StudioEmpty title={t('请选择或新建配音项目')} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {draftLines.map((line, index) => (
+                  <div
+                    key={line.id}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: 12,
+                      border: '1px solid var(--studio-border)',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr 120px 100px', gap: 8 }}>
+                      <StudioInput
+                        value={line.character_name}
+                        aria-label={`${t('角色名')} ${index + 1}`}
+                        onChange={(val) =>
+                          setDraftLines((prev) =>
+                            prev.map((l) => (l.id === line.id ? { ...l, character_name: val } : l)),
+                          )
+                        }
+                      />
+                      <StudioSelect
+                        value={line.voice_id}
+                        aria-label={t('选择音色')}
+                        options={voices.map((v) => ({ label: v.name, value: v.id }))}
+                        onChange={(val) =>
+                          setDraftLines((prev) =>
+                            prev.map((l) => (l.id === line.id ? { ...l, voice_id: val } : l)),
+                          )
+                        }
+                      />
+                      <StudioSelect
+                        value={line.emotion ?? 'neutral'}
+                        aria-label={t('情绪风格')}
+                        options={[
+                          { label: t('中性平稳'), value: 'neutral' },
+                          { label: t('热情明快'), value: 'happy' },
+                          { label: t('沉稳严肃'), value: 'calm' },
+                        ]}
+                        onChange={(val) =>
+                          setDraftLines((prev) =>
+                            prev.map((l) => (l.id === line.id ? { ...l, emotion: val } : l)),
+                          )
+                        }
+                      />
+                      <StudioInput
+                        type="number"
+                        value={String(line.pause_ms)}
+                        aria-label={t('停顿毫秒')}
+                        onChange={(val) =>
+                          setDraftLines((prev) =>
+                            prev.map((l) =>
+                              l.id === line.id ? { ...l, pause_ms: Number(val) || 0 } : l,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <StudioTextArea
+                      rows={2}
+                      value={line.text}
+                      aria-label={`${t('台词内容')} ${index + 1}`}
+                      onChange={(val) =>
+                        setDraftLines((prev) =>
+                          prev.map((l) => (l.id === line.id ? { ...l, text: val } : l)),
+                        )
+                      }
+                    />
+                    <WaveformPreview
+                      seed={line.text || line.id}
+                      audioUrl={line.output_url}
+                    />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      {line.output_task_id ? (
+                        <StudioTag tone="success">{`${t('已下发合成任务')}: ${line.output_task_id}`}</StudioTag>
+                      ) : (
+                        <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t('保存后可单行触发 TTS 合成')}</span>
+                      )}
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <StudioButton
+                          size="small"
+                          loading={pushingLineId === line.id}
+                          onClick={() => void handlePushLineToEditor(line)}
+                        >
+                          {t('发送至快剪时间轴')}
+                        </StudioButton>
+                        <StudioButton
+                          size="small"
+                          variant="primary"
+                          loading={busy}
+                          onClick={() => void handleSynthesizeLine(line.id)}
+                        >
+                          {t('合成该句配音')}
+                        </StudioButton>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </StudioCard>
+        </div>
+      )}
+
+      {tab === 'asr' && (
+        <div className="studio-audio-grid">
+          <StudioCard title={t('智能听写提交 · FunASR')} eyebrow="MIT / Apache-2.0">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <StudioField label={t('转录任务名称')} required>
+                {(props) => (
+                  <StudioInput
+                    {...props}
+                    value={asrTitle}
+                    onChange={setAsrTitle}
+                    placeholder={t('例如：新品发布会科普视频')}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('音视频文件地址')} required>
+                {(props) => (
+                  <StudioInput
+                    {...props}
+                    value={asrMediaUrl}
+                    onChange={setAsrMediaUrl}
+                    placeholder="s3://studio/media/keynote.mp4"
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('热词词表（逗号分隔）')}>
+                {(props) => (
+                  <StudioInput {...props} value={asrHotwords} onChange={setAsrHotwords} />
+                )}
+              </StudioField>
+              <StudioButton
+                size="small"
+                variant={asrDiarization ? 'primary' : 'default'}
+                active={asrDiarization}
+                onClick={() => setAsrDiarization((prev) => !prev)}
+              >
+                {asrDiarization ? t('已启用说话人分离') : t('关闭说话人分离')}
+              </StudioButton>
+              <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateTranscript()}>
+                {t('提交听写转录')}
+              </StudioButton>
+
+              {transcripts.map((item) => (
+                <StudioButton
+                  key={item.id}
+                  variant={item.id === selectedTranscriptId ? 'primary' : 'default'}
+                  onClick={() => {
+                    setSelectedTranscriptId(item.id)
+                    setDraftSegments(item.segments_json ?? [])
+                  }}
+                >
+                  {item.title}
+                </StudioButton>
+              ))}
+            </div>
+          </StudioCard>
+
+          <StudioCard
+            title={t('说话人与字级时间戳校对')}
+            extra={
+              <div style={{ display: 'flex', gap: 8 }}>
+                <StudioButton
+                  size="small"
+                  disabled={!selectedTranscriptId}
+                  onClick={() => void handleExportSubtitles('srt')}
+                >
+                  {`${t('导出')} SRT`}
+                </StudioButton>
+                <StudioButton
+                  size="small"
+                  disabled={!selectedTranscriptId}
+                  onClick={() => void handleExportSubtitles('vtt')}
+                >
+                  {`${t('导出')} VTT`}
+                </StudioButton>
+                <StudioButton
+                  size="small"
+                  variant="primary"
+                  disabled={!selectedTranscriptId}
+                  loading={busy}
+                  onClick={() => void handleSaveTranscriptSegments()}
+                >
+                  {t('保存')}
+                </StudioButton>
+              </div>
+            }
+          >
+            {!selectedTranscriptId ? (
+              <StudioEmpty title={t('暂无听写记录')} description={t('在左侧提交音视频地址即可生成带字级时间戳与说话人标记的字幕稿')} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {draftSegments.map((seg, index) => (
+                  <div
+                    key={seg.id}
+                    style={{
+                      padding: 12,
+                      border: '1px solid var(--studio-border)',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr 120px', gap: 8 }}>
+                      <StudioInput
+                        value={seg.speaker ?? ''}
+                        aria-label={`${t('说话人')} ${index + 1}`}
+                        onChange={(val) =>
+                          setDraftSegments((prev) =>
+                            prev.map((s) => (s.id === seg.id ? { ...s, speaker: val } : s)),
+                          )
+                        }
+                      />
+                      <StudioInput
+                        value={seg.text}
+                        aria-label={`${t('字幕正文')} ${index + 1}`}
+                        onChange={(val) =>
+                          setDraftSegments((prev) =>
+                            prev.map((s) => (s.id === seg.id ? { ...s, text: val } : s)),
+                          )
+                        }
+                      />
+                      <StudioTag>{`${seg.start_ms}-${seg.end_ms} ms`}</StudioTag>
+                    </div>
+                    {Array.isArray(seg.words) && seg.words.length > 0 && (
+                      <div className="studio-word-chips">
+                        {seg.words.map((w, wi) => (
+                          <span key={`${seg.id}-${wi}`} className="studio-word-chip studio-mono">
+                            <span>{w.word}</span>
+                            <span style={{ color: 'var(--studio-muted)' }}>
+                              {`${w.start_ms}-${w.end_ms}ms`}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {subtitlePreview && (
+                  <pre className="studio-mono" style={{ padding: 12, border: '1px solid var(--studio-border)', borderRadius: 8 }}>
+                    {subtitlePreview.text}
+                  </pre>
+                )}
+              </div>
+            )}
+          </StudioCard>
+        </div>
+      )}
+    </div>
+  )
+}

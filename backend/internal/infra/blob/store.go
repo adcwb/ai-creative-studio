@@ -1,0 +1,27 @@
+package blob
+
+import (
+	"context"
+	"io"
+)
+
+type ObjectInfo struct {
+	Key         string
+	ContentType string
+	SizeBytes   int64
+}
+
+type S3Config struct {
+	Endpoint  string
+	Bucket    string
+	AccessKey string
+	SecretKey string
+	UseSSL    bool
+}
+
+// Store defines streaming object storage operations backed by S3/MinIO or local dev storage.
+type Store interface {
+	PutStream(ctx context.Context, key string, r io.Reader, contentType string) (ObjectInfo, error)
+	GetStream(ctx context.Context, key string) (io.ReadCloser, error)
+	Delete(ctx context.Context, key string) error
+}

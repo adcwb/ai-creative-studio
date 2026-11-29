@@ -7,7 +7,7 @@ const retired: Record<string, Theme> = {forest: 'light', paper: 'light', screeni
 export function preferenceKey(userID: string) { return `studio.preferences.v1:${encodeURIComponent(userID)}` }
 export function resolveTheme(saved: string | null): Theme {
   if (saved && themes.includes(saved as Theme)) return saved as Theme
-  if (saved && saved in retired) return retired[saved]
+  if (saved && Object.hasOwn(retired, saved)) return retired[saved]
   return defaultTheme
 }
 export function readTheme(key: string): Theme {

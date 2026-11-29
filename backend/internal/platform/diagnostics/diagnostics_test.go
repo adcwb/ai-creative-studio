@@ -35,6 +35,7 @@ func TestDiagnosticMetadataNeverEchoesUnrecognizedValues(t *testing.T) {
 		t.Fatal("invalid structured log")
 	}
 }
+
 func TestDiagnosticPanicDropsValuesAndRetainsInterruption(t *testing.T) {
 	var out bytes.Buffer
 	old := slog.Default()
@@ -57,5 +58,62 @@ func TestDiagnosticHintsDistinguishLocalConfigurationFromSupplierRejection(t *te
 	}
 	if d := For("provider_rejected", 502); d.Category != "upstream" || d.CauseKnown {
 		t.Fatal("supplier rejection claimed a specific root cause", d)
+	}
+}
+
+func TestV2CodesAndPrunedLegacyCodes(t *testing.T) {
+	v2Cases := []struct {
+		code     string
+		status   int
+		category string
+	}{
+		{"registration_domain_denied", 403, "access"},
+		{"registration_disabled", 403, "access"},
+		{"permission_denied", 403, "access"},
+		{"avatar_admin_required", 403, "access"},
+		{"user_disabled", 403, "access"},
+		{"department_cycle_denied", 400, "input"},
+		{"department_cycle_denied", 409, "conflict"},
+		{"department_not_empty", 409, "conflict"},
+		{"email_already_exists", 409, "conflict"},
+		{"role_in_use", 409, "conflict"},
+		{"invalid_data_scope", 400, "input"},
+		{"capability_constraint_violation", 400, "input"},
+		{"envelope_error", 500, "configuration"},
+		{"database_unavailable", 503, "storage"},
+	}
+	for _, tc := range v2Cases {
+		if got := SafeCode(tc.code); got != tc.code {
+			t.Fatalf("SafeCode(%q) = %q, want %q", tc.code, got, tc.code)
+		}
+		if d := For(tc.code, tc.status); d.Category != tc.category {
+			t.Fatalf("For(%q, %d).Category = %q, want %q", tc.code, tc.status, d.Category, tc.category)
+		}
+	}
+
+	legacyPruned := []string{
+		"social_not_configured",
+		"social_oauth_failed",
+		"avatar_cloud_task_failed",
+		"unsupported_music_model",
+		"story_storage_error",
+		"series_storage_error",
+		"library_storage_error",
+		"prompt_archived",
+		"revision_storage_error",
+		"upload_closed",
+		"workflow_unknown",
+		"mock_failed",
+		"alignment_source_changed",
+		"budget_conflict",
+		"copy_changed",
+		"tenant_denied",
+		"invalid_space",
+		"reference_bridge_failed",
+	}
+	for _, code := range legacyPruned {
+		if got := SafeCode(code); got != "internal_error" {
+			t.Fatalf("pruned legacy code %q was not rejected (got %q)", code, got)
+		}
 	}
 }

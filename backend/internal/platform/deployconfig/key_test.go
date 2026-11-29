@@ -6,101 +6,99 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/nativefs"
 )
 
-func TestModelKeyPersistsAndHonorsExplicitKey(t *testing.T) {
-	t.Setenv("MODEL_CONFIG_KEK_BASE64", "")
-	t.Setenv("MODEL_CONFIG_KEK_FILE", "")
-	t.Setenv("STORAGE_BACKEND", "file")
-	dir := t.TempDir()
-	first, err := ModelKey(dir)
-	if err != nil || len(first) != 32 {
-		t.Fatal("initialization failed", err)
-	}
-	info, err := os.Stat(filepath.Join(dir, "model-config.key"))
-	if err != nil || info.Mode().IsRegular() == false || !nativefs.Private(filepath.Join(dir, "model-config.key")) {
-		t.Fatal("key file is not private", err)
-	}
-	second, err := ModelKey(dir)
-	if err != nil || !bytes.Equal(first, second) {
-		t.Fatal("key changed after restart", err)
-	}
-	explicit := bytes.Repeat([]byte{5}, 32)
-	t.Setenv("MODEL_CONFIG_KEK_BASE64", base64.StdEncoding.EncodeToString(explicit))
-	key, err := ModelKey(dir)
-	if err != nil || !bytes.Equal(key, explicit) {
-		t.Fatal("explicit key ignored", err)
-	}
-	t.Setenv("MODEL_CONFIG_KEK_BASE64", "invalid")
-	if _, err = ModelKey(dir); !errors.Is(err, ErrKey) {
-		t.Fatal("invalid key accepted", err)
-	}
-}
-func TestModelKeyNeverReplacesMissingOrCorruptKey(t *testing.T) {
-	t.Setenv("MODEL_CONFIG_KEK_BASE64", "")
-	t.Setenv("MODEL_CONFIG_KEK_FILE", "")
-	t.Setenv("STORAGE_BACKEND", "file")
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "model-config.json"), []byte(`{"ciphertext":"old encrypted credentials"}`), 0600); err != nil {
+func writePrivateTestFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := nativefs.EnsurePrivateDirectory(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ModelKey(dir); !errors.Is(err, ErrKey) {
-		t.Fatal("lost key silently replaced", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "model-config.key"), []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ModelKey(dir); !errors.Is(err, ErrKey) {
-		t.Fatal("corrupt key accepted", err)
-	}
-}
-func TestPostgresRequiresSharedKey(t *testing.T) {
-	t.Setenv("MODEL_CONFIG_KEK_BASE64", "")
-	t.Setenv("MODEL_CONFIG_KEK_FILE", "")
-	t.Setenv("STORAGE_BACKEND", "postgres")
-	dir := t.TempDir()
-	key, err := ModelKey(dir)
-	if err != nil || key != nil {
-		t.Fatal("private postgres key created", err)
-	}
-	t.Setenv("MODEL_CONFIG_KEK_FILE", filepath.Join(dir, "shared", "key"))
-	a, err := ModelKey(dir)
+	f, err := nativefs.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|nativefs.NoFollow, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := ModelKey(t.TempDir())
-	if err != nil || !bytes.Equal(a, b) {
-		t.Fatal("workers do not share key", err)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestConcurrentKeyInitializationPublishesOneCompleteKey(t *testing.T) {
+func TestLoadKEKFromEnvAndFallback(t *testing.T) {
+	t.Setenv("STUDIO_KEK_BASE64", "")
+	t.Setenv("STUDIO_KEK_FILE", "")
 	t.Setenv("MODEL_CONFIG_KEK_BASE64", "")
 	t.Setenv("MODEL_CONFIG_KEK_FILE", "")
-	t.Setenv("STORAGE_BACKEND", "file")
-	dir := t.TempDir()
-	keys := make([][]byte, 8)
-	var wg sync.WaitGroup
-	for i := range keys {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			key, err := ModelKey(dir)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			keys[i] = key
-		}(i)
+
+	if _, err := LoadKEK(); !errors.Is(err, ErrKey) {
+		t.Fatalf("expected ErrKey when unconfigured, got %v", err)
 	}
-	wg.Wait()
-	for _, key := range keys {
-		if len(key) != 32 || !bytes.Equal(key, keys[0]) {
-			t.Fatal("initializers observed different keys")
-		}
+
+	studioKey := bytes.Repeat([]byte{0x11}, 32)
+	modelKey := bytes.Repeat([]byte{0x22}, 32)
+	t.Setenv("MODEL_CONFIG_KEK_BASE64", base64.StdEncoding.EncodeToString(modelKey))
+	got, err := ModelKey()
+	if err != nil || !bytes.Equal(got, modelKey) {
+		t.Fatalf("fallback MODEL_CONFIG_KEK_BASE64 failed: %v", err)
+	}
+
+	t.Setenv("STUDIO_KEK_BASE64", base64.StdEncoding.EncodeToString(studioKey))
+	got, err = LoadKEK()
+	if err != nil || !bytes.Equal(got, studioKey) {
+		t.Fatalf("STUDIO_KEK_BASE64 did not take priority: %v", err)
+	}
+
+	t.Setenv("STUDIO_KEK_BASE64", "not-valid-base64")
+	if _, err := LoadKEK(); !errors.Is(err, ErrKey) {
+		t.Fatalf("invalid base64 accepted: %v", err)
+	}
+
+	t.Setenv("STUDIO_KEK_BASE64", base64.StdEncoding.EncodeToString([]byte("too-short")))
+	if _, err := LoadKEK(); !errors.Is(err, ErrKey) {
+		t.Fatalf("short key accepted: %v", err)
+	}
+}
+
+func TestLoadKEKFromPrivateFile(t *testing.T) {
+	t.Setenv("STUDIO_KEK_BASE64", "")
+	t.Setenv("MODEL_CONFIG_KEK_BASE64", "")
+	t.Setenv("STUDIO_KEK_FILE", "")
+	t.Setenv("MODEL_CONFIG_KEK_FILE", "")
+
+	privDir := filepath.Join(t.TempDir(), "private")
+	missingPath := filepath.Join(privDir, "missing.key")
+	t.Setenv("STUDIO_KEK_FILE", missingPath)
+	if _, err := LoadKEK(); !errors.Is(err, ErrKey) {
+		t.Fatalf("missing key file should return ErrKey, got %v", err)
+	}
+
+	keyPath := filepath.Join(privDir, "studio.key")
+	want := bytes.Repeat([]byte{0x33}, 32)
+	writePrivateTestFile(t, keyPath, []byte(base64.StdEncoding.EncodeToString(want)+"\n"))
+	t.Setenv("STUDIO_KEK_FILE", keyPath)
+	got, err := LoadKEK()
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("LoadKEK from private file failed: %v", err)
+	}
+
+	corruptPath := filepath.Join(privDir, "corrupt.key")
+	writePrivateTestFile(t, corruptPath, []byte("corrupt"))
+	t.Setenv("STUDIO_KEK_FILE", corruptPath)
+	if _, err := LoadKEK(); !errors.Is(err, ErrKey) {
+		t.Fatalf("corrupt key file accepted: %v", err)
+	}
+
+	fallbackPath := filepath.Join(privDir, "fallback.key")
+	writePrivateTestFile(t, fallbackPath, []byte(base64.StdEncoding.EncodeToString(want)))
+	t.Setenv("STUDIO_KEK_FILE", "")
+	t.Setenv("MODEL_CONFIG_KEK_FILE", fallbackPath)
+	got, err = LoadKEK()
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("LoadKEK from MODEL_CONFIG_KEK_FILE failed: %v", err)
 	}
 }

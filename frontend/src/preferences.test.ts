@@ -34,3 +34,9 @@ test('the paint hint is device level and separate from the account key', () => {
  expect(stored.has(preferenceKey('any-user'))).toBe(false)
  expect(readTheme(preferenceKey('any-user'))).toBe(defaultTheme)
 })
+test('prototype-chain keys do not crash or resolve to non-theme values', () => {
+ expect(resolveTheme('toString')).toBe(defaultTheme)
+ expect(resolveTheme('__proto__')).toBe(defaultTheme)
+ expect(resolveTheme('constructor')).toBe(defaultTheme)
+ expect(resolveTheme('hasOwnProperty')).toBe(defaultTheme)
+})

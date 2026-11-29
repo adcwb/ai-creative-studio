@@ -1,0 +1,276 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// DramaRepo implements dramaapp.Store over PostgreSQL using pgxpool.
+type DramaRepo struct {
+	pool *pgxpool.Pool
+}
+
+func NewDramaRepo(pool *pgxpool.Pool) *DramaRepo {
+	return &DramaRepo{pool: pool}
+}
+
+func (r *DramaRepo) ListSeries(ctx context.Context, workspaceID string) ([]drama.Series, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT id, workspace_id, owner_user_id, dept_id, title, world_setting, style_guide, created_at, updated_at
+FROM drama_series WHERE workspace_id = $1 ORDER BY updated_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []drama.Series
+	for rows.Next() {
+		var s drama.Series
+		if err := rows.Scan(&s.ID, &s.WorkspaceID, &s.OwnerUserID, &s.DeptID, &s.Title, &s.WorldSetting, &s.StyleGuide, &s.CreatedAt, &s.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (r *DramaRepo) GetSeries(ctx context.Context, seriesID string) (*drama.Series, error) {
+	var s drama.Series
+	err := r.pool.QueryRow(ctx, `
+SELECT id, workspace_id, owner_user_id, dept_id, title, world_setting, style_guide, created_at, updated_at
+FROM drama_series WHERE id = $1`, seriesID).Scan(
+		&s.ID, &s.WorkspaceID, &s.OwnerUserID, &s.DeptID, &s.Title, &s.WorldSetting, &s.StyleGuide, &s.CreatedAt, &s.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, drama.ErrNotFound("漫剧系列不存在")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *DramaRepo) CreateSeries(ctx context.Context, s drama.Series) (*drama.Series, error) {
+	_, err := r.pool.Exec(ctx, `
+INSERT INTO drama_series (id, workspace_id, owner_user_id, dept_id, title, world_setting, style_guide, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		s.ID, s.WorkspaceID, s.OwnerUserID, s.DeptID, s.Title, s.WorldSetting, s.StyleGuide, s.CreatedAt, s.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func scanDramaAsset(row pgx.Row) (*drama.BibleAsset, error) {
+	var a drama.BibleAsset
+	var kind string
+	var refsRaw, tokensRaw []byte
+	if err := row.Scan(&a.ID, &a.SeriesID, &kind, &a.Name, &a.Description, &a.LockedVer, &refsRaw, &a.VoiceID, &tokensRaw, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		return nil, err
+	}
+	a.Kind = drama.AssetKind(kind)
+	if len(refsRaw) > 0 {
+		_ = json.Unmarshal(refsRaw, &a.RefImageURLs)
+	}
+	if len(tokensRaw) > 0 {
+		_ = json.Unmarshal(tokensRaw, &a.StyleTokens)
+	}
+	if a.RefImageURLs == nil {
+		a.RefImageURLs = []string{}
+	}
+	if a.StyleTokens == nil {
+		a.StyleTokens = []string{}
+	}
+	return &a, nil
+}
+
+func (r *DramaRepo) ListAssets(ctx context.Context, seriesID string) ([]drama.BibleAsset, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT id, series_id, kind, name, description, locked_version, ref_image_urls, voice_id, style_tokens, created_at, updated_at
+FROM drama_assets WHERE series_id = $1 ORDER BY created_at ASC`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []drama.BibleAsset
+	for rows.Next() {
+		a, err := scanDramaAsset(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
+}
+
+func (r *DramaRepo) GetAsset(ctx context.Context, seriesID, assetID string) (*drama.BibleAsset, error) {
+	row := r.pool.QueryRow(ctx, `
+SELECT id, series_id, kind, name, description, locked_version, ref_image_urls, voice_id, style_tokens, created_at, updated_at
+FROM drama_assets WHERE series_id = $1 AND id = $2`, seriesID, assetID)
+	a, err := scanDramaAsset(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, drama.ErrNotFound("圣经资产不存在")
+	}
+	return a, err
+}
+
+func (r *DramaRepo) UpsertAsset(ctx context.Context, a drama.BibleAsset) (*drama.BibleAsset, error) {
+	refsJSON, _ := json.Marshal(a.RefImageURLs)
+	tokensJSON, _ := json.Marshal(a.StyleTokens)
+	_, err := r.pool.Exec(ctx, `
+INSERT INTO drama_assets (id, series_id, kind, name, description, locked_version, ref_image_urls, voice_id, style_tokens, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11)
+ON CONFLICT (id) DO UPDATE SET
+  kind = EXCLUDED.kind,
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  locked_version = EXCLUDED.locked_version,
+  ref_image_urls = EXCLUDED.ref_image_urls,
+  voice_id = EXCLUDED.voice_id,
+  style_tokens = EXCLUDED.style_tokens,
+  updated_at = EXCLUDED.updated_at`,
+		a.ID, a.SeriesID, string(a.Kind), a.Name, a.Description, a.LockedVer, refsJSON, a.VoiceID, tokensJSON, a.CreatedAt, a.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func scanDramaEpisode(row pgx.Row) (*drama.Episode, error) {
+	var ep drama.Episode
+	var parasRaw []byte
+	if err := row.Scan(&ep.ID, &ep.SeriesID, &ep.EpisodeNumber, &ep.Title, &ep.ScriptText, &parasRaw, &ep.CreatedAt, &ep.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if len(parasRaw) > 0 {
+		_ = json.Unmarshal(parasRaw, &ep.Paragraphs)
+	}
+	if ep.Paragraphs == nil {
+		ep.Paragraphs = []drama.ScriptParagraph{}
+	}
+	return &ep, nil
+}
+
+func (r *DramaRepo) ListEpisodes(ctx context.Context, seriesID string) ([]drama.Episode, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT id, series_id, episode_number, title, script_text, paragraphs_json, created_at, updated_at
+FROM drama_episodes WHERE series_id = $1 ORDER BY episode_number ASC`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []drama.Episode
+	for rows.Next() {
+		ep, err := scanDramaEpisode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *ep)
+	}
+	return out, rows.Err()
+}
+
+func (r *DramaRepo) GetEpisode(ctx context.Context, episodeID string) (*drama.Episode, error) {
+	row := r.pool.QueryRow(ctx, `
+SELECT id, series_id, episode_number, title, script_text, paragraphs_json, created_at, updated_at
+FROM drama_episodes WHERE id = $1`, episodeID)
+	ep, err := scanDramaEpisode(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, drama.ErrNotFound("漫剧分集不存在")
+	}
+	return ep, err
+}
+
+func (r *DramaRepo) CreateEpisode(ctx context.Context, ep drama.Episode) (*drama.Episode, error) {
+	parasJSON, _ := json.Marshal(ep.Paragraphs)
+	_, err := r.pool.Exec(ctx, `
+INSERT INTO drama_episodes (id, series_id, episode_number, title, script_text, paragraphs_json, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
+		ep.ID, ep.SeriesID, ep.EpisodeNumber, ep.Title, ep.ScriptText, parasJSON, ep.CreatedAt, ep.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &ep, nil
+}
+
+func scanDramaShot(row pgx.Row) (*drama.Shot, error) {
+	var sh drama.Shot
+	var tenRaw, pinsRaw, candsRaw []byte
+	if err := row.Scan(&sh.ID, &sh.EpisodeID, &sh.SequenceNo, &sh.SourceParagraphID, &sh.Title, &tenRaw, &pinsRaw, &candsRaw, &sh.SelectedCandidateID, &sh.Status, &sh.CreatedAt, &sh.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if len(tenRaw) > 0 {
+		_ = json.Unmarshal(tenRaw, &sh.TenElements)
+	}
+	if len(pinsRaw) > 0 {
+		_ = json.Unmarshal(pinsRaw, &sh.PinnedAssets)
+	}
+	if len(candsRaw) > 0 {
+		_ = json.Unmarshal(candsRaw, &sh.Candidates)
+	}
+	if sh.PinnedAssets == nil {
+		sh.PinnedAssets = []drama.AssetPinRef{}
+	}
+	if sh.Candidates == nil {
+		sh.Candidates = []drama.ShotCandidate{}
+	}
+	return &sh, nil
+}
+
+func (r *DramaRepo) ListShots(ctx context.Context, episodeID string) ([]drama.Shot, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT id, episode_id, sequence_no, source_paragraph_id, title, ten_elements_json, pinned_assets_json, candidates_json, selected_candidate_id, status, created_at, updated_at
+FROM drama_shots WHERE episode_id = $1 ORDER BY sequence_no ASC`, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []drama.Shot
+	for rows.Next() {
+		sh, err := scanDramaShot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *sh)
+	}
+	return out, rows.Err()
+}
+
+func (r *DramaRepo) GetShot(ctx context.Context, episodeID, shotID string) (*drama.Shot, error) {
+	row := r.pool.QueryRow(ctx, `
+SELECT id, episode_id, sequence_no, source_paragraph_id, title, ten_elements_json, pinned_assets_json, candidates_json, selected_candidate_id, status, created_at, updated_at
+FROM drama_shots WHERE episode_id = $1 AND id = $2`, episodeID, shotID)
+	sh, err := scanDramaShot(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, drama.ErrNotFound("分镜镜头不存在")
+	}
+	return sh, err
+}
+
+func (r *DramaRepo) UpsertShot(ctx context.Context, sh drama.Shot) (*drama.Shot, error) {
+	tenJSON, _ := json.Marshal(sh.TenElements)
+	pinsJSON, _ := json.Marshal(sh.PinnedAssets)
+	candsJSON, _ := json.Marshal(sh.Candidates)
+	_, err := r.pool.Exec(ctx, `
+INSERT INTO drama_shots (id, episode_id, sequence_no, source_paragraph_id, title, ten_elements_json, pinned_assets_json, candidates_json, selected_candidate_id, status, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10, $11, $12)
+ON CONFLICT (id) DO UPDATE SET
+  sequence_no = EXCLUDED.sequence_no,
+  source_paragraph_id = EXCLUDED.source_paragraph_id,
+  title = EXCLUDED.title,
+  ten_elements_json = EXCLUDED.ten_elements_json,
+  pinned_assets_json = EXCLUDED.pinned_assets_json,
+  candidates_json = EXCLUDED.candidates_json,
+  selected_candidate_id = EXCLUDED.selected_candidate_id,
+  status = EXCLUDED.status,
+  updated_at = EXCLUDED.updated_at`,
+		sh.ID, sh.EpisodeID, sh.SequenceNo, sh.SourceParagraphID, sh.Title, tenJSON, pinsJSON, candsJSON, sh.SelectedCandidateID, sh.Status, sh.CreatedAt, sh.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &sh, nil
+}

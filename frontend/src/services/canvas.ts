@@ -1,0 +1,260 @@
+import { request } from '../api'
+
+export type CanvasNodeType =
+  | 'prompt_generator'
+  | 'image_artboard'
+  | 'poster_composer'
+  | 'comfy_app'
+  | 'sticky_note'
+
+export type CanvasEdgeKind =
+  | 'character_ref'
+  | 'style_ref'
+  | 'composition_ref'
+  | 'generated_from'
+  | 'comfy_input'
+  | 'reference'
+
+export interface CanvasBoard {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  dept_id: string
+  group_id?: string | null
+  title: string
+  viewport_json: { x: number; y: number; zoom: number }
+  created_at: string
+  updated_at: string
+}
+
+export interface PosterLayer {
+  id: string
+  kind: 'text' | 'logo' | 'shape'
+  text?: string
+  asset_url?: string
+  x: number
+  y: number
+  width: number
+  height: number
+  font_size?: number
+  color?: string
+  letter_spacing?: number
+  line_height?: number
+  locked: boolean
+  z_index: number
+}
+
+export interface CanvasNode {
+  id: string
+  board_id: string
+  node_type: CanvasNodeType
+  title: string
+  pos_x: number
+  pos_y: number
+  width: number
+  height: number
+  data_json: Record<string, unknown>
+  locked: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface CanvasEdge {
+  id: string
+  board_id: string
+  source_node_id: string
+  target_node_id: string
+  edge_kind: CanvasEdgeKind | string
+  label?: string
+  created_at: string
+}
+
+export interface CanvasBoardSnapshot {
+  board: CanvasBoard
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
+}
+
+export interface ModelTargetInput {
+  slot_code: string
+  capability_id?: string | null
+  label?: string
+}
+
+export interface MultiModelGenerateResult {
+  task_ids: string[]
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
+}
+
+export interface LayeredExportPackage {
+  format_version: string
+  board: CanvasBoard
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
+  exported_at: string
+}
+
+export async function listCanvasBoards(workspaceId: string): Promise<CanvasBoard[]> {
+  const res = await request<{ items: CanvasBoard[] }>(
+    `/canvas/boards?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export async function createCanvasBoard(input: {
+  workspace_id: string
+  title: string
+}): Promise<CanvasBoard> {
+  return request<CanvasBoard>('/canvas/boards', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function getCanvasBoardSnapshot(boardId: string): Promise<CanvasBoardSnapshot> {
+  return request<CanvasBoardSnapshot>(`/canvas/boards/${encodeURIComponent(boardId)}`)
+}
+
+export async function createCanvasNode(
+  boardId: string,
+  input: {
+    node_type: CanvasNodeType
+    title?: string
+    pos_x: number
+    pos_y: number
+    width?: number
+    height?: number
+    data_json?: Record<string, unknown>
+  },
+): Promise<CanvasNode> {
+  return request<CanvasNode>(`/canvas/boards/${encodeURIComponent(boardId)}/nodes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateCanvasNode(
+  boardId: string,
+  nodeId: string,
+  input: {
+    title?: string
+    pos_x?: number
+    pos_y?: number
+    width?: number
+    height?: number
+    data_json?: Record<string, unknown>
+    locked?: boolean
+  },
+): Promise<CanvasNode> {
+  return request<CanvasNode>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function deleteCanvasNode(
+  boardId: string,
+  nodeId: string,
+): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function replacePosterLayers(
+  boardId: string,
+  nodeId: string,
+  layers: PosterLayer[],
+): Promise<CanvasNode> {
+  return request<CanvasNode>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}/layers`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ layers }),
+    },
+  )
+}
+
+export async function createCanvasEdge(
+  boardId: string,
+  input: {
+    source_node_id: string
+    target_node_id: string
+    edge_kind?: CanvasEdgeKind
+    label?: string
+  },
+): Promise<CanvasEdge> {
+  return request<CanvasEdge>(`/canvas/boards/${encodeURIComponent(boardId)}/edges`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteCanvasEdge(
+  boardId: string,
+  edgeId: string,
+): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/edges/${encodeURIComponent(edgeId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function generateCanvasMultiModel(
+  boardId: string,
+  input: {
+    source_node_id?: string
+    prompt: string
+    aspect_ratio?: string
+    resolution?: string
+    reference_image_count?: number
+    targets: ModelTargetInput[]
+  },
+): Promise<MultiModelGenerateResult> {
+  return request<MultiModelGenerateResult>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function triggerCanvasInpaintOrCutout(
+  boardId: string,
+  nodeId: string,
+  input: {
+    mode: 'inpaint' | 'cutout'
+    prompt?: string
+    mask_data?: string
+    slot_code?: string
+  },
+): Promise<{ task_id: string }> {
+  return request<{ task_id: string }>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}/inpaint`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+}
+
+export async function exportCanvasBoardPackage(
+  boardId: string,
+): Promise<LayeredExportPackage> {
+  return request<LayeredExportPackage>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/export`,
+  )
+}

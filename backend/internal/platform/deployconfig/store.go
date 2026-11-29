@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,23 +56,20 @@ func definitions() []Field {
 		if !ok || strings.HasPrefix(key, "#") {
 			continue
 		}
-		group := "providers"
+		group := "service"
 		switch {
 		case strings.HasPrefix(key, "AUTH_") || strings.HasPrefix(key, "OIDC_"):
 			group = "authentication"
-		case strings.HasPrefix(key, "BLOB_") || strings.HasPrefix(key, "STORAGE_") || strings.HasPrefix(key, "QUEUE_") || key == "DATABASE_URL":
+		case strings.HasPrefix(key, "BLOB_S3_") || key == "DATABASE_URL" || key == "PG_MAX_CONNS":
 			group = "storage"
-		case strings.HasPrefix(key, "MODEL_") || strings.HasPrefix(key, "GATEWAY_") || key == "EXECUTION_POLICY_FILE" || key == "CONTENT_MODERATION_MODE":
-			group = "gateway"
-		case strings.HasPrefix(key, "REFERENCE_"):
-			group = "references"
 		case strings.HasPrefix(key, "TRACE_"):
 			group = "tracing"
-		case key == "HTTP_ADDR" || key == "FRONTEND_ORIGIN" || key == "DATA_DIR" || key == "METRICS_ADDR" || strings.HasPrefix(key, "STUDIO_"):
-			group = "service"
+		case strings.HasPrefix(key, "STUDIO_KEK_") || strings.HasPrefix(key, "MODEL_CONFIG_KEK_"):
+			group = "security"
 		}
-		secret := strings.Contains(key, "SECRET") || strings.Contains(key, "API_KEY") || strings.Contains(key, "ACCESS_KEY") || strings.Contains(key, "TOKEN") || strings.Contains(key, "PASSWORD") || strings.Contains(key, "HEADERS") || key == "DATABASE_URL" || key == "MODEL_CONFIG_KEK_BASE64"
-		out = append(out, Field{Key: key, Group: group, Secret: secret, ReadOnly: key == "DATA_DIR" || key == "AUTH_MODE" || key == "MODEL_CONFIG_KEK_BASE64" || key == "MODEL_CONFIG_KEK_FILE" || strings.HasPrefix(key, "STUDIO_")})
+		secret := strings.Contains(key, "SECRET") || strings.Contains(key, "ACCESS_KEY") || strings.Contains(key, "TOKEN") || key == "DATABASE_URL" || key == "STUDIO_KEK_BASE64" || key == "MODEL_CONFIG_KEK_BASE64"
+		readOnly := key == "STUDIO_CONFIG_FILE" || strings.HasPrefix(key, "STUDIO_KEK_") || strings.HasPrefix(key, "MODEL_CONFIG_KEK_")
+		out = append(out, Field{Key: key, Group: group, Secret: secret, ReadOnly: readOnly})
 	}
 	return out
 }
@@ -82,11 +78,7 @@ func Path() string {
 	if p := os.Getenv("STUDIO_CONFIG_FILE"); p != "" {
 		return p
 	}
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "./data"
-	}
-	return filepath.Join(dir, "backend-config.json")
+	return filepath.Join(".", "backend-config.json")
 }
 
 func read(path string) (map[string]string, string, error) {
@@ -122,32 +114,57 @@ func read(path string) (map[string]string, string, error) {
 	return values, hex.EncodeToString(hash[:]), nil
 }
 
+func validDomainList(value string) bool {
+	parts := strings.Split(value, ",")
+	if len(parts) > 64 {
+		return false
+	}
+	for _, part := range parts {
+		d := strings.TrimSpace(part)
+		if d == "" || strings.ContainsAny(d, " \t@/?#:\\") || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") || !strings.Contains(d, ".") {
+			return false
+		}
+		for _, r := range d {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validCIDRList(value string) bool {
+	parts := strings.Split(value, ",")
+	if len(parts) > 32 {
+		return false
+	}
+	for _, part := range parts {
+		if _, _, err := net.ParseCIDR(strings.TrimSpace(part)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func validValue(key, value string) bool {
 	if len(value) > 8192 || strings.ContainsAny(value, "\x00\r\n") {
 		return false
 	}
 	if value != "" {
 		switch key {
-		case "STORAGE_BACKEND":
-			return value == "file" || value == "postgres"
-		case "QUEUE_BACKEND":
-			return value == "inprocess" || value == "postgres"
-		case "BLOB_STORE":
-			return value == "file" || value == "shared-file" || value == "s3"
 		case "AUTH_ALLOWED_ORIGINS":
 			_, err := TrustedOrigins("", strings.Split(value, ","))
 			return err == nil
-		case "DIGITAL_HUMAN_PHOTO_PROVIDER":
-			return value == "local" || value == "dashscope-s2v"
-		case "DIGITAL_HUMAN_CLOUD_RESOLUTION":
-			return value == "480P" || value == "720P"
-		case "DIGITAL_HUMAN_PHOTO_PROTOCOL", "LIP_SYNC_PROTOCOL":
-			return value == "json-v1" || value == "files-v1"
-		case "DIGITAL_HUMAN_PHOTO_TIMEOUT_SECONDS", "LIP_SYNC_TIMEOUT_SECONDS":
-			n, err := strconv.ParseInt(value, 10, 32)
-			return err == nil && n >= 1
-		case "CONTENT_MODERATION_MODE":
-			return value == "disabled" || value == "required"
+		case "AUTH_ALLOWED_EMAIL_DOMAINS":
+			return validDomainList(value)
+		case "AUTH_TRUSTED_PROXY_CIDRS":
+			return validCIDRList(value)
+		case "PG_MAX_CONNS":
+			n, err := strconv.Atoi(value)
+			return err == nil && n >= 1 && n <= 256
+		case "WORKER_CONCURRENCY":
+			n, err := strconv.Atoi(value)
+			return err == nil && n >= 1 && n <= 16
 		case "TRACE_MODE":
 			return value == "off" || value == "json"
 		case "HTTP_ADDR", "METRICS_ADDR":
@@ -160,16 +177,15 @@ func validValue(key, value string) bool {
 		case "OIDC_ISSUER", "OIDC_REDIRECT_URL":
 			u, err := url.Parse(value)
 			return err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") && u.User == nil
+		case "AUTH_ALLOW_REGISTRATION", "AUTH_COOKIE_SECURE", "BLOB_S3_ALLOW_LOOPBACK_HTTP", "BLOB_S3_USE_PATH_STYLE":
+			return value == "true" || value == "false"
 		}
-	}
-	if value != "" && (strings.HasSuffix(key, "_ENABLED") || strings.HasSuffix(key, "_SECURE") || key == "AUTH_ALLOW_REGISTRATION" || key == "STORAGE_AUTO_MIGRATE" || key == "MUSIC_EXISTING_ACCOUNT_ACK" || key == "DIGITAL_HUMAN_LICENSE_ACK" || key == "BLOB_S3_ALLOW_LOOPBACK_HTTP") {
-		return value == "true" || value == "false"
 	}
 	return true
 }
 
-// Load applies the managed file before any service is initialized. Bootstrap
-// location, administrator identity and KEK remain deployment-owned.
+// Load applies the managed file before any service is initialized.
+// Encryption keys and file location remain deployment-owned.
 func Load() error {
 	values, _, err := read(Path())
 	if err != nil {
@@ -209,6 +225,7 @@ func (s *Store) Report() (Report, error) {
 	defer s.mu.Unlock()
 	return s.report()
 }
+
 func (s *Store) report() (Report, error) {
 	values, version, err := read(s.path)
 	if err != nil {
@@ -238,8 +255,8 @@ func (s *Store) report() (Report, error) {
 	return out, nil
 }
 
-// Save is a patch: omitted values, including passwords, remain untouched.
-// Null removes the file override. Reports never contain sensitive values.
+// Save is a patch: omitted values remain untouched. Null removes the file override.
+// Reports never contain sensitive values.
 func (s *Store) Save(expected string, changes map[string]*string) (Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -311,21 +328,4 @@ func syncDirectory(path string) error {
 	}
 	defer dir.Close()
 	return nativefs.SyncFile(dir)
-}
-
-func ReservedEmails() []string {
-	out := strings.Split(strings.ToLower(os.Getenv("STUDIO_ADMIN_EMAILS")), ",")
-	for i := range out {
-		out[i] = strings.TrimSpace(out[i])
-	}
-	sort.Strings(out)
-	return out
-}
-func IsReservedEmail(email string, admins []string) bool {
-	for _, v := range admins {
-		if v != "" && strings.EqualFold(v, email) {
-			return true
-		}
-	}
-	return false
 }

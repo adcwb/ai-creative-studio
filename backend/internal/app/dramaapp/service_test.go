@@ -1,0 +1,225 @@
+package dramaapp
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+)
+
+type memDramaStore struct {
+	series   map[string]drama.Series
+	assets   map[string]map[string]drama.BibleAsset
+	episodes map[string]drama.Episode
+	shots    map[string]map[string]drama.Shot
+}
+
+func newMemDramaStore() *memDramaStore {
+	return &memDramaStore{
+		series:   make(map[string]drama.Series),
+		assets:   make(map[string]map[string]drama.BibleAsset),
+		episodes: make(map[string]drama.Episode),
+		shots:    make(map[string]map[string]drama.Shot),
+	}
+}
+
+func (m *memDramaStore) ListSeries(_ context.Context, wsID string) ([]drama.Series, error) {
+	var out []drama.Series
+	for _, s := range m.series {
+		if s.WorkspaceID == wsID {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+func (m *memDramaStore) GetSeries(_ context.Context, id string) (*drama.Series, error) {
+	s, ok := m.series[id]
+	if !ok {
+		return nil, drama.ErrNotFound("系列不存在")
+	}
+	return &s, nil
+}
+func (m *memDramaStore) CreateSeries(_ context.Context, s drama.Series) (*drama.Series, error) {
+	m.series[s.ID] = s
+	return &s, nil
+}
+func (m *memDramaStore) ListAssets(_ context.Context, seriesID string) ([]drama.BibleAsset, error) {
+	var out []drama.BibleAsset
+	for _, a := range m.assets[seriesID] {
+		out = append(out, a)
+	}
+	return out, nil
+}
+func (m *memDramaStore) GetAsset(_ context.Context, seriesID, assetID string) (*drama.BibleAsset, error) {
+	a, ok := m.assets[seriesID][assetID]
+	if !ok {
+		return nil, drama.ErrNotFound("资产不存在")
+	}
+	return &a, nil
+}
+func (m *memDramaStore) UpsertAsset(_ context.Context, a drama.BibleAsset) (*drama.BibleAsset, error) {
+	if m.assets[a.SeriesID] == nil {
+		m.assets[a.SeriesID] = make(map[string]drama.BibleAsset)
+	}
+	m.assets[a.SeriesID][a.ID] = a
+	return &a, nil
+}
+func (m *memDramaStore) ListEpisodes(_ context.Context, seriesID string) ([]drama.Episode, error) {
+	var out []drama.Episode
+	for _, ep := range m.episodes {
+		if ep.SeriesID == seriesID {
+			out = append(out, ep)
+		}
+	}
+	return out, nil
+}
+func (m *memDramaStore) GetEpisode(_ context.Context, episodeID string) (*drama.Episode, error) {
+	ep, ok := m.episodes[episodeID]
+	if !ok {
+		return nil, drama.ErrNotFound("分集不存在")
+	}
+	return &ep, nil
+}
+func (m *memDramaStore) CreateEpisode(_ context.Context, ep drama.Episode) (*drama.Episode, error) {
+	m.episodes[ep.ID] = ep
+	return &ep, nil
+}
+func (m *memDramaStore) ListShots(_ context.Context, episodeID string) ([]drama.Shot, error) {
+	var out []drama.Shot
+	for _, sh := range m.shots[episodeID] {
+		out = append(out, sh)
+	}
+	return out, nil
+}
+func (m *memDramaStore) GetShot(_ context.Context, episodeID, shotID string) (*drama.Shot, error) {
+	sh, ok := m.shots[episodeID][shotID]
+	if !ok {
+		return nil, drama.ErrNotFound("分镜不存在")
+	}
+	return &sh, nil
+}
+func (m *memDramaStore) UpsertShot(_ context.Context, sh drama.Shot) (*drama.Shot, error) {
+	if m.shots[sh.EpisodeID] == nil {
+		m.shots[sh.EpisodeID] = make(map[string]drama.Shot)
+	}
+	m.shots[sh.EpisodeID][sh.ID] = sh
+	return &sh, nil
+}
+
+type fakeEditorPusher struct{ pushed int }
+
+func (f *fakeEditorPusher) ImportDramaEpisode(_ context.Context, _ iam.SubjectContext, _ string, _ string, clips []drama.PushTimelineClip) (string, error) {
+	f.pushed = len(clips)
+	return "ed_proj_1", nil
+}
+
+func TestContinuityBlocksStaleAssetAndPushesCleanEpisode(t *testing.T) {
+	store := newMemDramaStore()
+	editor := &fakeEditorPusher{}
+	svc := NewService(store, nil, editor, nil)
+	ctx := context.Background()
+	actor := iam.SubjectContext{
+		UserID:        "u1",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope: iam.ScopeDept,
+			PermissionSet: map[string]bool{
+				PermissionWorkspaceRead:  true,
+				PermissionWorkspaceWrite: true,
+			},
+		},
+	}
+
+	outsider := iam.SubjectContext{
+		UserID:        "u_other",
+		PrimaryDeptID: "d_other",
+		Access: iam.EffectiveAccess{
+			MaxDataScope: iam.ScopeDept,
+			PermissionSet: map[string]bool{
+				PermissionWorkspaceRead: true,
+			},
+		},
+	}
+
+	ser, err := svc.CreateSeries(ctx, actor, CreateSeriesInput{WorkspaceID: "ws_1", Title: "量子黎明"})
+	if err != nil {
+		t.Fatalf("CreateSeries failed: %v", err)
+	}
+	if _, err := svc.GetSeriesDetail(ctx, outsider, ser.ID); err == nil {
+		t.Fatal("expected cross-dept read to be rejected with 403")
+	}
+	charAsset, err := svc.UpsertAsset(ctx, actor, ser.ID, UpsertAssetInput{
+		Kind:    drama.AssetCharacter,
+		Name:    "林岚",
+		VoiceID: "voice_corp_narrator",
+	})
+	if err != nil {
+		t.Fatalf("UpsertAsset v1 failed: %v", err)
+	}
+	ep, err := svc.CreateEpisode(ctx, actor, ser.ID, CreateEpisodeInput{
+		EpisodeNumber: 1,
+		Title:         "第1集",
+		ScriptText:    "林岚：启动主核心。",
+	})
+	if err != nil {
+		t.Fatalf("CreateEpisode failed: %v", err)
+	}
+	shot, err := svc.UpsertShot(ctx, actor, ep.ID, UpsertShotInput{
+		SequenceNo:        1,
+		SourceParagraphID: "para_1",
+		Title:             "启动镜头",
+		TenElements: drama.TenElements{
+			ShotSize:      "中近景",
+			SubjectAction: "林岚按下控制台",
+			Dialogue:      "启动主核心。",
+			DurationSec:   4,
+			AspectRatio:   "16:9",
+		},
+		PinnedAssets: []drama.AssetPinRef{
+			{AssetID: charAsset.ID, AssetKind: drama.AssetCharacter, PinnedVersion: 1, VoiceID: "voice_corp_narrator"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertShot failed: %v", err)
+	}
+
+	// Bump asset version to v2 -> shot still pinned to v1 -> push must fail with continuity conflict!
+	_, err = svc.UpsertAsset(ctx, actor, ser.ID, UpsertAssetInput{
+		ID:      charAsset.ID,
+		Kind:    drama.AssetCharacter,
+		Name:    "林岚",
+		VoiceID: "voice_corp_narrator",
+	})
+	if err != nil {
+		t.Fatalf("UpsertAsset v2 failed: %v", err)
+	}
+	if _, _, err := svc.PushEpisodeToEditor(ctx, actor, ep.ID); err == nil {
+		t.Fatal("expected continuity conflict before updating pinned version")
+	} else {
+		var dErr *drama.Error
+		if !errors.As(err, &dErr) || dErr.Code != "continuity_conflict" {
+			t.Fatalf("expected continuity_conflict, got %v", err)
+		}
+	}
+
+	// Update shot pin to v2 -> push succeeds
+	_, err = svc.UpsertShot(ctx, actor, ep.ID, UpsertShotInput{
+		ID:                shot.ID,
+		SequenceNo:        1,
+		SourceParagraphID: "para_1",
+		Title:             "启动镜头",
+		TenElements:       shot.TenElements,
+		PinnedAssets: []drama.AssetPinRef{
+			{AssetID: charAsset.ID, AssetKind: drama.AssetCharacter, PinnedVersion: 2, VoiceID: "voice_corp_narrator"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("update shot failed: %v", err)
+	}
+	projID, count, err := svc.PushEpisodeToEditor(ctx, actor, ep.ID)
+	if err != nil || projID != "ed_proj_1" || count != 1 || editor.pushed != 1 {
+		t.Fatalf("expected clean push to editor, got proj=%q count=%d err=%v", projID, count, err)
+	}
+}

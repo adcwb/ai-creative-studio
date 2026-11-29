@@ -1,0 +1,75 @@
+import { create } from 'zustand'
+import type { Workspace } from '../services/iam'
+
+const workspaceKey = (userID: string) => `studio.workspace.v1:${encodeURIComponent(userID)}`
+
+export function readSavedWorkspace(userID: string | undefined): string | null {
+  if (!userID) return null
+  try {
+    return localStorage.getItem(workspaceKey(userID))
+  } catch {
+    return null
+  }
+}
+
+function rememberWorkspace(userID: string, workspaceID: string) {
+  try {
+    localStorage.setItem(workspaceKey(userID), workspaceID)
+  } catch {
+    /* Selection still works in memory when storage is blocked. */
+  }
+}
+
+/** Saved choice wins when it is still accessible; otherwise the personal space, then the first space. */
+export function resolveWorkspace(
+  workspaces: readonly Workspace[],
+  savedID: string | null | undefined,
+): Workspace | undefined {
+  return (
+    workspaces.find((item) => item.id === savedID) ??
+    workspaces.find((item) => item.kind === 'personal') ??
+    workspaces[0]
+  )
+}
+
+export type InspectorTab = 'copilot' | 'inspector'
+
+interface ShellState {
+  paletteOpen: boolean
+  assetDrawerOpen: boolean
+  inspectorCollapsed: boolean
+  inspectorTab: InspectorTab
+  workspaceId: string | null
+  selectedSkillSlug: string | null
+  setPaletteOpen: (open: boolean) => void
+  togglePalette: () => void
+  setAssetDrawerOpen: (open: boolean) => void
+  toggleAssetDrawer: () => void
+  toggleInspector: () => void
+  setInspectorTab: (tab: InspectorTab) => void
+  setSelectedSkillSlug: (slug: string | null) => void
+  openCopilotWithSkill: (slug: string | null) => void
+  selectWorkspace: (userID: string, workspaceID: string) => void
+}
+
+export const useShellStore = create<ShellState>()((set) => ({
+  paletteOpen: false,
+  assetDrawerOpen: false,
+  inspectorCollapsed: false,
+  inspectorTab: 'copilot',
+  workspaceId: null,
+  selectedSkillSlug: null,
+  setPaletteOpen: (open) => set({ paletteOpen: open }),
+  togglePalette: () => set((state) => ({ paletteOpen: !state.paletteOpen })),
+  setAssetDrawerOpen: (open) => set({ assetDrawerOpen: open }),
+  toggleAssetDrawer: () => set((state) => ({ assetDrawerOpen: !state.assetDrawerOpen })),
+  toggleInspector: () => set((state) => ({ inspectorCollapsed: !state.inspectorCollapsed })),
+  setInspectorTab: (tab) => set({ inspectorTab: tab }),
+  setSelectedSkillSlug: (slug) => set({ selectedSkillSlug: slug }),
+  openCopilotWithSkill: (slug) =>
+    set({ inspectorCollapsed: false, inspectorTab: 'copilot', selectedSkillSlug: slug }),
+  selectWorkspace: (userID, workspaceID) => {
+    rememberWorkspace(userID, workspaceID)
+    set({ workspaceId: workspaceID })
+  },
+}))

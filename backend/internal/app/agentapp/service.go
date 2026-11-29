@@ -1,0 +1,916 @@
+package agentapp
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+)
+
+const (
+	PermissionSkillPublish = "agent:skill:publish"
+	PermissionSkillExecute = "agent:skill:execute"
+	PermissionMCPManage    = "agent:mcp:manage"
+)
+
+// Service implements T-202 enterprise SKILL.md lifecycle, MCP gateway security, and Eino Copilot runs.
+type Service struct {
+	store     Store
+	cipher    SecretCipher
+	mcpProber MCPProber
+	runtime   CopilotRuntime
+	idGen     IDGenerator
+	audit     AuditWriter
+	now       func() time.Time
+}
+
+func NewService(store Store, cipher SecretCipher, mcpProber MCPProber, runtime CopilotRuntime, idGen IDGenerator) *Service {
+	return &Service{
+		store:     store,
+		cipher:    cipher,
+		mcpProber: mcpProber,
+		runtime:   runtime,
+		idGen:     idGen,
+		now:       func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// SetAuditWriter attaches an optional audit log sink for governance operations.
+func (s *Service) SetAuditWriter(audit AuditWriter) {
+	s.audit = audit
+}
+
+func (s *Service) recordAudit(ctx context.Context, actor iam.SubjectContext, action, targetType, targetID string, meta map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	id, err := s.newID("aud_")
+	if err != nil {
+		return
+	}
+	_ = s.audit.WriteAuditLog(ctx, iam.AuditLogEntry{
+		ID:          id,
+		ActorUserID: actor.UserID,
+		Action:      action,
+		TargetType:  targetType,
+		TargetID:    targetID,
+		Metadata:    meta,
+		CreatedAt:   s.now(),
+	})
+}
+
+func (s *Service) newID(prefix string) (string, error) {
+	if s.idGen == nil {
+		return "", agentic.NewError(500, "internal_error", "ID 生成器未初始化")
+	}
+	tok, err := s.idGen.NewToken()
+	if err != nil {
+		return "", agentic.NewError(500, "internal_error", "生成唯一标识失败")
+	}
+	if len(tok) > 16 {
+		tok = tok[:16]
+	}
+	return prefix + tok, nil
+}
+
+func requireSkillPublish(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionSkillPublish) {
+		return iam.NewError(403, "permission_denied", "缺少 Skill 发布管理权限")
+	}
+	return nil
+}
+
+func requireMCPManage(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionMCPManage) {
+		return iam.NewError(403, "permission_denied", "缺少 MCP 网关管理权限")
+	}
+	return nil
+}
+
+func requireCopilotExecute(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionSkillExecute) && !iam.HasPermission(actor.Access, PermissionSkillPublish) {
+		return iam.NewError(403, "permission_denied", "当前角色未授权使用 AI 副驾或 Skills")
+	}
+	return nil
+}
+
+// --- Skills ---
+
+func (s *Service) ListSkills(ctx context.Context, actor iam.SubjectContext, adminView bool) ([]agentic.Skill, error) {
+	if adminView {
+		if err := requireSkillPublish(actor); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := requireCopilotExecute(actor); err != nil {
+			return nil, err
+		}
+	}
+	all, err := s.store.ListSkills(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if adminView || actor.Access.IsSuperAdmin {
+		return all, nil
+	}
+	out := make([]agentic.Skill, 0, len(all))
+	for _, sk := range all {
+		if sk.Status != "active" || sk.ActiveVersion == nil {
+			continue
+		}
+		if !isSkillVisible(actor, sk) {
+			continue
+		}
+		out = append(out, sk)
+	}
+	return out, nil
+}
+
+func isSkillVisible(actor iam.SubjectContext, sk agentic.Skill) bool {
+	if sk.StudioDomain == "avatar" && !iam.CanAccessAvatar(actor.Access) {
+		return false
+	}
+	// Enforce explicit skill grants if configured
+	hasSkillGrants := false
+	for _, g := range actor.Access.ResourceGrants {
+		if g.ResourceType == iam.ResourceSkill {
+			hasSkillGrants = true
+			break
+		}
+	}
+	if hasSkillGrants && !iam.CanAccessResource(actor.Access, iam.ResourceSkill, sk.Slug) {
+		return false
+	}
+	switch sk.VisibilityScope {
+	case agentic.VisibilityDept:
+		return actor.PrimaryDeptID != "" && slices.Contains(sk.AllowedDeptIDs, actor.PrimaryDeptID)
+	case agentic.VisibilityGroup:
+		for _, gid := range actor.GroupIDs {
+			if slices.Contains(sk.AllowedGroupIDs, gid) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
+}
+
+func (s *Service) CreateSkill(ctx context.Context, actor iam.SubjectContext, in CreateSkillInput) (*agentic.Skill, error) {
+	if err := requireSkillPublish(actor); err != nil {
+		return nil, err
+	}
+	slug, err := agentic.ValidateSlug(in.Slug)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := agentic.ParseSkillMarkdown(in.SkillMarkdown)
+	if err != nil {
+		return nil, err
+	}
+	semver := strings.TrimSpace(in.Semver)
+	if semver == "" {
+		semver = "1.0.0"
+	}
+	if _, err := agentic.ValidateSemver(semver); err != nil {
+		return nil, err
+	}
+
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = parsed.Name
+	}
+	desc := strings.TrimSpace(in.Description)
+	if desc == "" {
+		desc = parsed.Description
+	}
+	cat := strings.TrimSpace(in.Category)
+	if cat == "" {
+		cat = parsed.Category
+	}
+	dom := strings.TrimSpace(in.StudioDomain)
+	if dom == "" {
+		dom = parsed.StudioDomain
+	}
+	vis := in.VisibilityScope
+	if vis == "" {
+		vis = agentic.VisibilityCompany
+	}
+
+	skillID, err := s.newID("skl_")
+	if err != nil {
+		return nil, err
+	}
+	verID, err := s.newID("skv_")
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	inputSchema := in.InputSchema
+	if inputSchema == nil {
+		inputSchema = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	tools := parsed.Tools
+	if tools == nil {
+		tools = []string{}
+	}
+
+	sk := agentic.Skill{
+		ID:              skillID,
+		Slug:            slug,
+		Name:            name,
+		Category:        cat,
+		StudioDomain:    dom,
+		Description:     desc,
+		VisibilityScope: vis,
+		AllowedDeptIDs:  nonNilSlice(in.AllowedDeptIDs),
+		AllowedGroupIDs: nonNilSlice(in.AllowedGroupIDs),
+		ActiveVersionID: &verID,
+		Status:          "active",
+		CreatedBy:       actor.UserID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	ver := agentic.SkillVersion{
+		ID:             verID,
+		SkillID:        skillID,
+		Semver:         semver,
+		SkillMarkdown:  in.SkillMarkdown,
+		InputSchema:    inputSchema,
+		BoundToolNames: tools,
+		ExampleIO:      in.ExampleIO,
+		PublishedBy:    actor.UserID,
+		CreatedAt:      now,
+	}
+	created, err := s.store.CreateSkillWithVersion(ctx, sk, ver)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "agent.skill.create", "agent_skill", created.ID, map[string]any{"slug": created.Slug, "semver": ver.Semver})
+	return created, nil
+}
+
+func (s *Service) PublishSkillVersion(ctx context.Context, actor iam.SubjectContext, skillID string, in PublishSkillVersionInput) (*agentic.Skill, error) {
+	if err := requireSkillPublish(actor); err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetSkill(ctx, skillID); err != nil {
+		return nil, err
+	}
+	semver, err := agentic.ValidateSemver(in.Semver)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := agentic.ParseSkillMarkdown(in.SkillMarkdown)
+	if err != nil {
+		return nil, err
+	}
+	verID, err := s.newID("skv_")
+	if err != nil {
+		return nil, err
+	}
+	tools := in.BoundToolNames
+	if len(tools) == 0 {
+		tools = parsed.Tools
+	}
+	if tools == nil {
+		tools = []string{}
+	}
+	inputSchema := in.InputSchema
+	if inputSchema == nil {
+		inputSchema = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	updated, err := s.store.PublishSkillVersion(ctx, agentic.SkillVersion{
+		ID:             verID,
+		SkillID:        skillID,
+		Semver:         semver,
+		SkillMarkdown:  in.SkillMarkdown,
+		InputSchema:    inputSchema,
+		BoundToolNames: tools,
+		ExampleIO:      in.ExampleIO,
+		PublishedBy:    actor.UserID,
+		CreatedAt:      s.now(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "agent.skill.publish", "agent_skill", skillID, map[string]any{"semver": semver})
+	return updated, nil
+}
+
+func (s *Service) ListSkillVersions(ctx context.Context, actor iam.SubjectContext, skillID string) ([]agentic.SkillVersion, error) {
+	if err := requireSkillPublish(actor); err != nil {
+		return nil, err
+	}
+	return s.store.ListSkillVersions(ctx, skillID)
+}
+
+func (s *Service) DryRunSkill(ctx context.Context, actor iam.SubjectContext, skillID string, prompt string, inputs map[string]any) (*agentic.CopilotRun, error) {
+	if err := requireSkillPublish(actor); err != nil {
+		return nil, err
+	}
+	sk, err := s.store.GetSkill(ctx, skillID)
+	if err != nil {
+		return nil, err
+	}
+	return s.StartCopilotRun(ctx, actor, StartCopilotRunInput{
+		WorkspaceID:  "admin_dry_run",
+		StudioDomain: sk.StudioDomain,
+		SkillSlug:    sk.Slug,
+		Prompt:       prompt,
+		Inputs:       inputs,
+	}, nil)
+}
+
+// --- MCP Gateway ---
+
+func (s *Service) ListMCPServers(ctx context.Context, actor iam.SubjectContext, adminView bool, roleCodes []string) ([]agentic.MCPServer, error) {
+	if adminView {
+		if err := requireMCPManage(actor); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := requireCopilotExecute(actor); err != nil {
+			return nil, err
+		}
+	}
+	recs, err := s.store.ListMCPServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agentic.MCPServer, 0, len(recs))
+	for _, r := range recs {
+		srv := r.MCPServer
+		srv.HasAuthHeaders = r.EncryptedAuthHeaders != ""
+		if !adminView {
+			if srv.Status != "active" {
+				continue
+			}
+			if !isMCPServerGranted(actor, srv.ServerCode) {
+				continue
+			}
+			// Filter tools allowed for caller's role
+			var visibleTools []agentic.MCPToolDescriptor
+			for _, td := range srv.DiscoveredTools {
+				if agentic.IsToolAllowed(srv, td.Name, roleCodes, actor.Access.IsSuperAdmin) {
+					visibleTools = append(visibleTools, td)
+				}
+			}
+			if !actor.Access.IsSuperAdmin && len(srv.AllowedRoles) > 0 && !hasRoleIntersection(roleCodes, srv.AllowedRoles) {
+				continue
+			}
+			srv.DiscoveredTools = visibleTools
+		}
+		out = append(out, srv)
+	}
+	return out, nil
+}
+
+func (s *Service) CreateMCPServer(ctx context.Context, actor iam.SubjectContext, in CreateMCPServerInput) (*agentic.MCPServer, error) {
+	if err := requireMCPManage(actor); err != nil {
+		return nil, err
+	}
+	timeoutMS := in.TimeoutMS
+	if timeoutMS == 0 {
+		timeoutMS = 15000
+	}
+	if err := agentic.ValidateMCPServerInput(in.ServerCode, in.DisplayName, in.Transport, in.EndpointURL, in.StdioCommand, timeoutMS); err != nil {
+		return nil, err
+	}
+	id, err := s.newID("mcp_")
+	if err != nil {
+		return nil, err
+	}
+	encHeaders := ""
+	if len(in.AuthHeaders) > 0 {
+		if s.cipher == nil {
+			return nil, agentic.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法安全加密 MCP 认证头")
+		}
+		raw, _ := json.Marshal(in.AuthHeaders)
+		encHeaders, err = s.cipher.Encrypt("agent_mcp_server:"+id, string(raw))
+		if err != nil {
+			return nil, agentic.NewError(500, "envelope_error", "加密 MCP 认证头失败")
+		}
+	}
+	now := s.now()
+	rec := MCPServerRecord{
+		MCPServer: agentic.MCPServer{
+			ID:              id,
+			ServerCode:      strings.TrimSpace(in.ServerCode),
+			DisplayName:     strings.TrimSpace(in.DisplayName),
+			Transport:       in.Transport,
+			EndpointURL:     strings.TrimSpace(in.EndpointURL),
+			StdioCommand:    strings.TrimSpace(in.StdioCommand),
+			StdioArgs:       nonNilSlice(in.StdioArgs),
+			HasAuthHeaders:  encHeaders != "",
+			TimeoutMS:       timeoutMS,
+			ToolAllowlist:   nonNilSlice(in.ToolAllowlist),
+			AllowedRoles:    nonNilSlice(in.AllowedRoles),
+			DiscoveredTools: []agentic.MCPToolDescriptor{},
+			Status:          "active",
+			LastProbeState:  "unknown",
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		},
+		EncryptedAuthHeaders: encHeaders,
+	}
+	created, err := s.store.CreateMCPServer(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "agent.mcp.create", "agent_mcp_server", created.ID, map[string]any{"server_code": created.ServerCode, "transport": string(created.Transport)})
+	out := created.MCPServer
+	out.HasAuthHeaders = created.EncryptedAuthHeaders != ""
+	return &out, nil
+}
+
+func (s *Service) UpdateMCPServer(ctx context.Context, actor iam.SubjectContext, id string, in UpdateMCPServerInput) (*agentic.MCPServer, error) {
+	if err := requireMCPManage(actor); err != nil {
+		return nil, err
+	}
+	existing, err := s.store.GetMCPServer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if in.DisplayName != nil {
+		existing.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.Transport != nil {
+		existing.Transport = *in.Transport
+	}
+	if in.EndpointURL != nil {
+		existing.EndpointURL = strings.TrimSpace(*in.EndpointURL)
+	}
+	if in.StdioCommand != nil {
+		existing.StdioCommand = strings.TrimSpace(*in.StdioCommand)
+	}
+	if in.StdioArgs != nil {
+		existing.StdioArgs = *in.StdioArgs
+	}
+	if in.TimeoutMS != nil {
+		existing.TimeoutMS = *in.TimeoutMS
+	}
+	if in.ToolAllowlist != nil {
+		existing.ToolAllowlist = *in.ToolAllowlist
+	}
+	if in.AllowedRoles != nil {
+		existing.AllowedRoles = *in.AllowedRoles
+	}
+	if in.Status != nil {
+		st := strings.TrimSpace(*in.Status)
+		if st != "active" && st != "disabled" {
+			return nil, agentic.NewFieldError(400, "invalid_input", "MCP 状态仅支持 active 或 disabled", "status")
+		}
+		existing.Status = st
+	}
+	if err := agentic.ValidateMCPServerInput(existing.ServerCode, existing.DisplayName, existing.Transport, existing.EndpointURL, existing.StdioCommand, existing.TimeoutMS); err != nil {
+		return nil, err
+	}
+	if in.AuthHeaders != nil {
+		if len(in.AuthHeaders) == 0 {
+			existing.EncryptedAuthHeaders = ""
+		} else {
+			if s.cipher == nil {
+				return nil, agentic.NewError(503, "envelope_error", "服务端 KEK 尚未配置")
+			}
+			raw, _ := json.Marshal(in.AuthHeaders)
+			enc, err := s.cipher.Encrypt("agent_mcp_server:"+existing.ID, string(raw))
+			if err != nil {
+				return nil, agentic.NewError(500, "envelope_error", "加密 MCP 认证头失败")
+			}
+			existing.EncryptedAuthHeaders = enc
+		}
+	}
+	existing.UpdatedAt = s.now()
+	updated, err := s.store.UpdateMCPServer(ctx, *existing)
+	if err != nil {
+		return nil, err
+	}
+	s.recordAudit(ctx, actor, "agent.mcp.update", "agent_mcp_server", updated.ID, map[string]any{"server_code": updated.ServerCode, "status": updated.Status})
+	out := updated.MCPServer
+	out.HasAuthHeaders = updated.EncryptedAuthHeaders != ""
+	return &out, nil
+}
+
+func (s *Service) DeleteMCPServer(ctx context.Context, actor iam.SubjectContext, id string) error {
+	if err := requireMCPManage(actor); err != nil {
+		return err
+	}
+	if err := s.store.DeleteMCPServer(ctx, id); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actor, "agent.mcp.delete", "agent_mcp_server", id, nil)
+	return nil
+}
+
+func (s *Service) ProbeMCPServer(ctx context.Context, actor iam.SubjectContext, id string) (*agentic.MCPServer, error) {
+	if err := requireMCPManage(actor); err != nil {
+		return nil, err
+	}
+	rec, err := s.store.GetMCPServer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.mcpProber == nil {
+		return nil, agentic.NewError(503, "provider_unavailable", "MCP 网关探测器未启用")
+	}
+	headers, err := s.decryptHeaders(rec)
+	if err != nil {
+		return nil, err
+	}
+	tools, probeErr := s.mcpProber.ProbeAndDiscover(ctx, rec.MCPServer, headers)
+	now := s.now()
+	if probeErr != nil {
+		_ = s.store.UpdateMCPProbe(ctx, rec.ID, now, "unreachable", nil)
+		return nil, agentic.NewError(502, "provider_unavailable", "MCP 服务连接或工具发现失败")
+	}
+	_ = s.store.UpdateMCPProbe(ctx, rec.ID, now, "healthy", tools)
+	rec.LastProbeAt = &now
+	rec.LastProbeState = "healthy"
+	rec.DiscoveredTools = tools
+	rec.HasAuthHeaders = rec.EncryptedAuthHeaders != ""
+	return &rec.MCPServer, nil
+}
+
+func (s *Service) decryptHeaders(rec *MCPServerRecord) (map[string]string, error) {
+	if rec.EncryptedAuthHeaders == "" {
+		return map[string]string{}, nil
+	}
+	if s.cipher == nil {
+		return nil, agentic.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法解密 MCP 认证头")
+	}
+	raw, err := s.cipher.Decrypt("agent_mcp_server:"+rec.ID, rec.EncryptedAuthHeaders)
+	if err != nil {
+		return nil, agentic.NewError(500, "envelope_error", "解密 MCP 认证头失败")
+	}
+	out := map[string]string{}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out, nil
+}
+
+// --- Copilot Runs + Interrupt / Resume / Reject ---
+
+func (s *Service) ListCopilotRuns(ctx context.Context, actor iam.SubjectContext, limit int) ([]agentic.CopilotRun, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	return s.store.ListCopilotRuns(ctx, actor.UserID, limit)
+}
+
+func (s *Service) StartCopilotRun(
+	ctx context.Context,
+	actor iam.SubjectContext,
+	in StartCopilotRunInput,
+	streamEmit func(agentic.CopilotEvent) error,
+) (*agentic.CopilotRun, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Prompt) == "" && strings.TrimSpace(in.SkillSlug) == "" {
+		return nil, agentic.NewFieldError(400, "invalid_input", "请输入指令或选择一个 @Skill", "prompt")
+	}
+	if strings.TrimSpace(in.StudioDomain) == "avatar" && !iam.CanAccessAvatar(actor.Access) {
+		return nil, iam.NewError(403, "avatar_admin_required", "数字人演播厅副驾操作仅限超级管理员")
+	}
+
+	var chosenSkill *agentic.Skill
+	skillMarkdown := ""
+	if slug := strings.TrimSpace(in.SkillSlug); slug != "" {
+		sk, err := s.store.GetSkillBySlug(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		if !actor.Access.IsSuperAdmin && !isSkillVisible(actor, *sk) {
+			return nil, iam.NewError(403, "permission_denied", "当前角色未授权调用该 Skill")
+		}
+		chosenSkill = sk
+		if sk.ActiveVersion != nil {
+			skillMarkdown = sk.ActiveVersion.SkillMarkdown
+		}
+	}
+
+	allowedMCPs, err := s.resolveAllowedMCPs(ctx, actor, in.RoleCodes)
+	if err != nil {
+		return nil, err
+	}
+
+	runID, err := s.newID("run_")
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	dom := strings.TrimSpace(in.StudioDomain)
+	if dom == "" {
+		dom = "home"
+	}
+	deptID := actor.PrimaryDeptID
+	if deptID == "" {
+		deptID = iam.PendingDepartmentID
+	}
+	inputs := in.Inputs
+	if inputs == nil {
+		inputs = map[string]any{}
+	}
+
+	run := agentic.CopilotRun{
+		ID:           runID,
+		UserID:       actor.UserID,
+		DeptID:       deptID,
+		WorkspaceID:  wsID,
+		StudioDomain: dom,
+		SkillSlug:    strings.TrimSpace(in.SkillSlug),
+		Prompt:       strings.TrimSpace(in.Prompt),
+		Inputs:       inputs,
+		Status:       agentic.RunRunning,
+		Events:       []agentic.CopilotEvent{},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if _, err := s.store.CreateCopilotRun(ctx, run); err != nil {
+		return nil, err
+	}
+
+	var events []agentic.CopilotEvent
+	emit := func(ev agentic.CopilotEvent) error {
+		if ev.Timestamp.IsZero() {
+			ev.Timestamp = s.now()
+		}
+		events = append(events, ev)
+		if streamEmit != nil {
+			return streamEmit(ev)
+		}
+		return nil
+	}
+
+	if s.runtime == nil {
+		return nil, agentic.NewError(503, "provider_not_ready", "Eino 智能体运行时尚未初始化")
+	}
+
+	spec := RunExecutionSpec{
+		Run:           run,
+		Skill:         chosenSkill,
+		SkillMarkdown: skillMarkdown,
+		AllowedMCPs:   allowedMCPs,
+		RoleCodes:     in.RoleCodes,
+		IsSuperAdmin:  actor.Access.IsSuperAdmin,
+	}
+	outcome, execErr := s.runtime.Execute(ctx, spec, emit)
+	if execErr != nil {
+		_ = s.store.UpdateCopilotRunState(ctx, run.ID, agentic.RunFailed, events, outcome.OutputText, "provider_error", s.now())
+		return nil, execErr
+	}
+
+	if outcome.Interrupt != nil {
+		prop := *outcome.Interrupt
+		if prop.ID == "" {
+			prop.ID, _ = s.newID("int_")
+		}
+		if prop.CheckpointID == "" {
+			prop.CheckpointID, _ = s.newID("chk_")
+		}
+		prop.RunID = run.ID
+		prop.Status = agentic.InterruptPending
+		prop.CreatedAt = s.now()
+		if err := s.store.CreateInterrupt(ctx, prop); err != nil {
+			return nil, err
+		}
+		ev := agentic.CopilotEvent{
+			Type:      "interrupt",
+			Timestamp: s.now(),
+			ToolName:  prop.ToolName,
+			Interrupt: &prop,
+		}
+		_ = emit(ev)
+		run.Status = agentic.RunInterrupted
+		run.PendingInterrupt = &prop
+	} else {
+		run.Status = outcome.Status
+		if run.Status == "" {
+			run.Status = agentic.RunCompleted
+		}
+		_ = emit(agentic.CopilotEvent{
+			Type:      "done",
+			Timestamp: s.now(),
+			Text:      outcome.OutputText,
+		})
+	}
+	run.Events = events
+	run.OutputText = outcome.OutputText
+	run.ErrorCode = outcome.ErrorCode
+	run.UpdatedAt = s.now()
+
+	if err := s.store.UpdateCopilotRunState(ctx, run.ID, run.Status, run.Events, run.OutputText, run.ErrorCode, run.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (s *Service) ResumeCopilotRun(
+	ctx context.Context,
+	actor iam.SubjectContext,
+	runID string,
+	in ResumeCopilotRunInput,
+	roleCodes []string,
+	streamEmit func(agentic.CopilotEvent) error,
+) (*agentic.CopilotRun, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, err
+	}
+	run, err := s.store.GetCopilotRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return nil, iam.NewError(403, "permission_denied", "无权恢复他人发起的副驾会话")
+	}
+	prop, err := s.store.GetInterruptByCheckpoint(ctx, runID, strings.TrimSpace(in.CheckpointID))
+	if err != nil {
+		return nil, err
+	}
+	if prop.Status != agentic.InterruptPending {
+		return nil, agentic.ErrInterruptNotPending("该确认检查点已处理，无法重复恢复执行")
+	}
+
+	now := s.now()
+	if err := s.store.DecideInterrupt(ctx, prop.ID, agentic.InterruptApproved, actor.UserID, strings.TrimSpace(in.Note), now); err != nil {
+		return nil, err
+	}
+
+	allowedMCPs, err := s.resolveAllowedMCPs(ctx, actor, roleCodes)
+	if err != nil {
+		return nil, err
+	}
+	var chosenSkill *agentic.Skill
+	skillMarkdown := ""
+	if run.SkillSlug != "" {
+		if sk, err := s.store.GetSkillBySlug(ctx, run.SkillSlug); err == nil {
+			chosenSkill = sk
+			if sk.ActiveVersion != nil {
+				skillMarkdown = sk.ActiveVersion.SkillMarkdown
+			}
+		}
+	}
+
+	events := append([]agentic.CopilotEvent{}, run.Events...)
+	emit := func(ev agentic.CopilotEvent) error {
+		if ev.Timestamp.IsZero() {
+			ev.Timestamp = s.now()
+		}
+		events = append(events, ev)
+		if streamEmit != nil {
+			return streamEmit(ev)
+		}
+		return nil
+	}
+
+	outcome, execErr := s.runtime.Resume(ctx, RunExecutionSpec{
+		Run:           *run,
+		Skill:         chosenSkill,
+		SkillMarkdown: skillMarkdown,
+		AllowedMCPs:   allowedMCPs,
+		RoleCodes:     roleCodes,
+		IsSuperAdmin:  actor.Access.IsSuperAdmin,
+	}, *prop, strings.TrimSpace(in.Note), emit)
+	if execErr != nil {
+		_ = s.store.UpdateCopilotRunState(ctx, run.ID, agentic.RunFailed, events, outcome.OutputText, "provider_error", s.now())
+		return nil, execErr
+	}
+
+	finalOutput := strings.TrimSpace(run.OutputText + "\n" + outcome.OutputText)
+	_ = emit(agentic.CopilotEvent{
+		Type:      "done",
+		Timestamp: s.now(),
+		Text:      finalOutput,
+	})
+	run.Status = agentic.RunCompleted
+	run.Events = events
+	run.OutputText = finalOutput
+	run.PendingInterrupt = nil
+	run.UpdatedAt = s.now()
+	if err := s.store.UpdateCopilotRunState(ctx, run.ID, run.Status, run.Events, run.OutputText, "", run.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func (s *Service) RejectCopilotRun(ctx context.Context, actor iam.SubjectContext, runID string, in ResumeCopilotRunInput) (*agentic.CopilotRun, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, err
+	}
+	run, err := s.store.GetCopilotRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return nil, iam.NewError(403, "permission_denied", "无权操作他人发起的副驾会话")
+	}
+	prop, err := s.store.GetInterruptByCheckpoint(ctx, runID, strings.TrimSpace(in.CheckpointID))
+	if err != nil {
+		return nil, err
+	}
+	if prop.Status != agentic.InterruptPending {
+		return nil, agentic.ErrInterruptNotPending("该确认检查点已处理，无法重复拒绝")
+	}
+
+	now := s.now()
+	if err := s.store.DecideInterrupt(ctx, prop.ID, agentic.InterruptRejected, actor.UserID, strings.TrimSpace(in.Note), now); err != nil {
+		return nil, err
+	}
+
+	events := append([]agentic.CopilotEvent{}, run.Events...)
+	events = append(events, agentic.CopilotEvent{
+		Type:      "status",
+		Timestamp: now,
+		Step:      "rejected",
+		Text:      "已按用户指令取消该写入/批量操作，未改动任何工作区资产。",
+	})
+	run.Status = agentic.RunRejected
+	run.Events = events
+	run.PendingInterrupt = nil
+	run.UpdatedAt = now
+	if err := s.store.UpdateCopilotRunState(ctx, run.ID, run.Status, run.Events, run.OutputText, "", run.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func (s *Service) resolveAllowedMCPs(ctx context.Context, actor iam.SubjectContext, roleCodes []string) ([]ResolvedMCPServer, error) {
+	recs, err := s.store.ListMCPServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []ResolvedMCPServer
+	for _, r := range recs {
+		if r.Status != "active" {
+			continue
+		}
+		if !isMCPServerGranted(actor, r.ServerCode) {
+			continue
+		}
+		if !actor.Access.IsSuperAdmin && len(r.AllowedRoles) > 0 && !hasRoleIntersection(roleCodes, r.AllowedRoles) {
+			continue
+		}
+		headers, err := s.decryptHeaders(&r)
+		if err != nil {
+			continue
+		}
+		out = append(out, ResolvedMCPServer{
+			Server:      r.MCPServer,
+			AuthHeaders: headers,
+		})
+	}
+	return out, nil
+}
+
+func isMCPServerGranted(actor iam.SubjectContext, serverCode string) bool {
+	if actor.Access.IsSuperAdmin {
+		return true
+	}
+	hasMCPRules := false
+	for _, g := range actor.Access.ResourceGrants {
+		if g.ResourceType == iam.ResourceMCPServer {
+			hasMCPRules = true
+			break
+		}
+	}
+	if !hasMCPRules {
+		return true
+	}
+	return iam.CanAccessResource(actor.Access, iam.ResourceMCPServer, serverCode)
+}
+
+func hasRoleIntersection(a, b []string) bool {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func nonNilSlice(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}

@@ -1,0 +1,240 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StudioTheme } from '../../design-system/StudioTheme'
+import { AudioStudioPage } from './AudioStudioPage'
+
+function renderAudioPage() {
+  return render(
+    <StudioTheme>
+      <MemoryRouter initialEntries={['/studio/audio']}>
+        <Routes>
+          <Route element={<Outlet context={{ activeWorkspace: { id: 'ws_demo', name: 'Demo' } }} />}>
+            <Route path="/studio/audio" element={<AudioStudioPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </StudioTheme>,
+  )
+}
+
+describe('AudioStudioPage', () => {
+  const originalFetch = globalThis.fetch
+
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('supports zero-shot voice cloning, dubbing synthesis, and ASR subtitle export', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+
+      if (url.endsWith('/api/v1/audio/voices?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'voice_corp_narrator',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'system',
+              dept_id: 'dept_default',
+              scope: 'company',
+              name: '企业知性旁白',
+              language: 'zh-CN',
+              engine: 'cosyvoice',
+              reference_duration_sec: 8,
+              tags: ['旁白'],
+              is_builtin: true,
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/audio/voices') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'voice_custom_1',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'u1',
+            dept_id: 'd1',
+            scope: 'self',
+            name: '技术布道师',
+            language: 'zh-CN',
+            engine: 'cosyvoice',
+            reference_audio_url: 's3://studio/voices/evangelist-8s.wav',
+            reference_duration_sec: 8,
+            tags: [],
+            is_builtin: false,
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/audio/dubbing?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'dub_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              title: '春季科普配音',
+              lines_json: [
+                {
+                  id: 'line_1',
+                  character_name: '主讲人',
+                  voice_id: 'voice_corp_narrator',
+                  text: '今天介绍企业私有视觉工作台。',
+                  emotion: 'neutral',
+                  speed: 1,
+                  pause_ms: 200,
+                },
+              ],
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/audio/dubbing/dub_1/lines/line_1/synthesize') && method === 'POST') {
+        return Response.json(
+          {
+            task_id: 'task_tts_99',
+            project: {
+              id: 'dub_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              title: '春季科普配音',
+              lines_json: [
+                {
+                  id: 'line_1',
+                  character_name: '主讲人',
+                  voice_id: 'voice_corp_narrator',
+                  text: '今天介绍企业私有视觉工作台。',
+                  emotion: 'neutral',
+                  speed: 1,
+                  pause_ms: 200,
+                  output_task_id: 'task_tts_99',
+                },
+              ],
+              created_at: '',
+              updated_at: '',
+            },
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/audio/transcripts?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'tr_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              title: '发布会剪辑转录',
+              source_media_url: 's3://studio/media/keynote.mp4',
+              language: 'zh-CN',
+              hotwords: ['映创'],
+              diarization_enabled: true,
+              segments_json: [
+                {
+                  id: 'seg_1',
+                  speaker: '说话人 1',
+                  text: '欢迎来到映创工作台。',
+                  start_ms: 0,
+                  end_ms: 2200,
+                  words: [
+                    { word: '欢迎', start_ms: 0, end_ms: 600 },
+                    { word: '映创', start_ms: 1200, end_ms: 1800 },
+                  ],
+                },
+              ],
+              status: 'succeeded',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/audio/transcripts/tr_1/export?format=srt') && method === 'GET') {
+        return new Response('1\n00:00:00,000 --> 00:00:02,200\n[说话人 1] 欢迎来到映创工作台。\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        })
+      }
+      if (url.endsWith('/api/v1/editor/projects?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'ed_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              dept_id: 'd1',
+              title: '春季快剪工程',
+              fps: 25,
+              width: 1920,
+              height: 1080,
+              ducking_json: { enabled: true, target_db: -14, attack_ms: 100, release_ms: 200 },
+              tracks_json: [
+                { id: 'tr_voice', kind: 'voice', name: '配音轨', muted: false, clips: [] },
+                { id: 'tr_subtitle', kind: 'subtitle', name: '字幕轨', muted: false, clips: [] },
+              ],
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_1') && method === 'PUT') {
+        return Response.json({
+          id: 'ed_1',
+          workspace_id: 'ws_demo',
+          owner_user_id: 'u1',
+          dept_id: 'd1',
+          title: '春季快剪工程',
+          fps: 25,
+          width: 1920,
+          height: 1080,
+          ducking_json: { enabled: true, target_db: -14, attack_ms: 100, release_ms: 200 },
+          tracks_json: [],
+          created_at: '',
+          updated_at: '',
+        })
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    renderAudioPage()
+
+    await waitFor(() => expect(screen.getByText('企业知性旁白')).toBeTruthy())
+
+    // Clone a 8s voice
+    fireEvent.change(screen.getByLabelText(/音色名称/), { target: { value: '技术布道师' } })
+    fireEvent.change(screen.getByLabelText(/参考干声地址/), {
+      target: { value: 's3://studio/voices/evangelist-8s.wav' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '提交零样本克隆' }))
+    await waitFor(() => expect(screen.getByText('技术布道师')).toBeTruthy())
+
+    // Switch to Dubbing Studio tab -> check waveform canvas, synthesize, and push to editor
+    fireEvent.click(screen.getByText('多角色台词合成台'))
+    await waitFor(() => expect(screen.getByTestId('audio-waveform-canvas')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '合成该句配音' }))
+    await waitFor(() => expect(screen.getByText(/task_tts_99/)).toBeTruthy())
+    const pushBtn = await waitFor(() => screen.getByRole('button', { name: '发送至快剪时间轴' }))
+    fireEvent.click(pushBtn)
+    await waitFor(() => expect(screen.getByText(/已发送至快剪时间轴: 春季快剪工程/)).toBeTruthy())
+
+    // Switch to ASR Transcription tab and export SRT
+    fireEvent.click(screen.getByText('智能听写转录台'))
+    await waitFor(() => expect(screen.getByText('0-600ms')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '导出 SRT' }))
+    await waitFor(() => expect(screen.getByText(/00:00:00,000 --> 00:00:02,200/)).toBeTruthy())
+  })
+})

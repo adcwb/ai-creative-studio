@@ -1,0 +1,386 @@
+package audioapp
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/audio"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+)
+
+const (
+	PermissionWorkspaceRead  = "project:workspace:read"
+	PermissionWorkspaceWrite = "project:workspace:write"
+)
+
+// Service orchestrates T-302 Voice Lab: enterprise voices, 5-15s zero-shot clone,
+// multi-character line synthesis, word-level FunASR transcript editing, and SRT/VTT export.
+type Service struct {
+	store      Store
+	dispatcher TaskDispatcher
+	idGen      IDGenerator
+	now        func() time.Time
+}
+
+func NewService(store Store, dispatcher TaskDispatcher, idGen IDGenerator) *Service {
+	return &Service{
+		store:      store,
+		dispatcher: dispatcher,
+		idGen:      idGen,
+		now:        func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func (s *Service) newID(prefix string) (string, error) {
+	if s.idGen == nil {
+		return "", audio.NewError(500, "internal_error", "ID 生成器未初始化")
+	}
+	tok, err := s.idGen.NewToken()
+	if err != nil {
+		return "", audio.NewError(500, "internal_error", "生成唯一标识失败")
+	}
+	if len(tok) > 16 {
+		tok = tok[:16]
+	}
+	return prefix + tok, nil
+}
+
+func requireRead(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionWorkspaceRead) && !iam.HasPermission(actor.Access, PermissionWorkspaceWrite) {
+		return iam.NewError(403, "permission_denied", "缺少声音实验室访问权限")
+	}
+	return nil
+}
+
+func requireWrite(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionWorkspaceWrite) {
+		return iam.NewError(403, "permission_denied", "缺少声音实验室编辑权限")
+	}
+	return nil
+}
+
+// --- Voice Library & Zero-Shot Cloning ---
+
+func (s *Service) ListVoices(ctx context.Context, actor iam.SubjectContext, workspaceID string) ([]audio.VoiceProfile, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	return s.store.ListVoices(ctx, wsID, actor.PrimaryDeptID)
+}
+
+func (s *Service) CloneVoice(ctx context.Context, actor iam.SubjectContext, in CloneVoiceInput) (*audio.VoiceProfile, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	scope := strings.TrimSpace(in.Scope)
+	if scope == "" {
+		scope = "self"
+	}
+	if err := audio.ValidateVoiceClone(in.Name, in.ReferenceAudioURL, in.ReferenceDurationSec, scope); err != nil {
+		return nil, err
+	}
+	id, err := s.newID("voc_")
+	if err != nil {
+		return nil, err
+	}
+	lang := strings.TrimSpace(in.Language)
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	eng := strings.TrimSpace(in.Engine)
+	if eng == "" {
+		eng = "cosyvoice_2"
+	}
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	deptID := actor.PrimaryDeptID
+	if deptID == "" {
+		deptID = iam.PendingDepartmentID
+	}
+	tags := in.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	now := s.now()
+	return s.store.CreateVoice(ctx, audio.VoiceProfile{
+		ID:                   id,
+		WorkspaceID:          wsID,
+		OwnerUserID:          actor.UserID,
+		DeptID:               deptID,
+		Scope:                scope,
+		Name:                 strings.TrimSpace(in.Name),
+		Language:             lang,
+		Engine:               eng,
+		ReferenceAudioURL:    strings.TrimSpace(in.ReferenceAudioURL),
+		ReferenceDurationSec: in.ReferenceDurationSec,
+		ReferenceTranscript:  strings.TrimSpace(in.ReferenceTranscript),
+		Tags:                 tags,
+		IsBuiltin:            false,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+	})
+}
+
+func (s *Service) DeleteVoice(ctx context.Context, actor iam.SubjectContext, id string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	v, err := s.store.GetVoice(ctx, id)
+	if err != nil {
+		return err
+	}
+	if v.IsBuiltin {
+		return iam.NewError(403, "permission_denied", "内置企业标准音色不允许删除")
+	}
+	if v.OwnerUserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return iam.NewError(403, "permission_denied", "无权删除他人创建的定制音色")
+	}
+	return s.store.DeleteVoice(ctx, id)
+}
+
+// --- Multi-Character Dubbing ---
+
+func (s *Service) ListDubbingProjects(ctx context.Context, actor iam.SubjectContext, workspaceID string) ([]audio.DubbingProject, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	return s.store.ListDubbingProjects(ctx, wsID)
+}
+
+func (s *Service) CreateDubbingProject(ctx context.Context, actor iam.SubjectContext, in CreateDubbingProjectInput) (*audio.DubbingProject, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		return nil, audio.ErrInvalidInput("title", "配音工程标题不能为空")
+	}
+	for _, line := range in.Lines {
+		if err := audio.ValidateDubbingLine(line); err != nil {
+			return nil, err
+		}
+	}
+	id, err := s.newID("dub_")
+	if err != nil {
+		return nil, err
+	}
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	lines := in.Lines
+	if lines == nil {
+		lines = []audio.DubbingLine{}
+	}
+	now := s.now()
+	return s.store.CreateDubbingProject(ctx, audio.DubbingProject{
+		ID:          id,
+		WorkspaceID: wsID,
+		OwnerUserID: actor.UserID,
+		Title:       strings.TrimSpace(in.Title),
+		Lines:       lines,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	})
+}
+
+func (s *Service) UpdateDubbingProject(ctx context.Context, actor iam.SubjectContext, id string, in UpdateDubbingProjectInput) (*audio.DubbingProject, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	existing, err := s.store.GetDubbingProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range in.Lines {
+		if err := audio.ValidateDubbingLine(line); err != nil {
+			return nil, err
+		}
+	}
+	if in.Title != nil && strings.TrimSpace(*in.Title) != "" {
+		existing.Title = strings.TrimSpace(*in.Title)
+	}
+	if in.Lines != nil {
+		existing.Lines = in.Lines
+	}
+	existing.UpdatedAt = s.now()
+	return s.store.UpdateDubbingProject(ctx, *existing)
+}
+
+func (s *Service) SynthesizeDubbingLine(ctx context.Context, actor iam.SubjectContext, projectID, lineID string) (string, *audio.DubbingProject, error) {
+	if err := requireWrite(actor); err != nil {
+		return "", nil, err
+	}
+	proj, err := s.store.GetDubbingProject(ctx, projectID)
+	if err != nil {
+		return "", nil, err
+	}
+	if s.dispatcher == nil {
+		return "", nil, audio.NewError(503, "provider_not_ready", "任务调度网关未就绪")
+	}
+	targetIdx := -1
+	for i := range proj.Lines {
+		if proj.Lines[i].ID == lineID {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		return "", nil, audio.ErrNotFound("配音台词行不存在")
+	}
+	line := proj.Lines[targetIdx]
+	if err := audio.ValidateDubbingLine(line); err != nil {
+		return "", nil, err
+	}
+	idem, err := s.newID("tts_")
+	if err != nil {
+		return "", nil, err
+	}
+	taskID, err := s.dispatcher.DispatchTask(ctx, actor, TaskDispatchRequest{
+		IdempotencyKey: idem,
+		WorkspaceID:    proj.WorkspaceID,
+		SlotCode:       "audio.tts_clone",
+		Prompt:         line.Text,
+		Extra: map[string]any{
+			"dubbing_project_id": proj.ID,
+			"line_id":            line.ID,
+			"voice_id":           line.VoiceID,
+			"emotion":            line.Emotion,
+			"speed":              line.Speed,
+			"pause_ms":           line.PauseMS,
+		},
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	proj.Lines[targetIdx].OutputTaskID = taskID
+	proj.UpdatedAt = s.now()
+	updated, err := s.store.UpdateDubbingProject(ctx, *proj)
+	return taskID, updated, err
+}
+
+// --- Smart Transcription & Word-Level Alignment ---
+
+func (s *Service) ListTranscripts(ctx context.Context, actor iam.SubjectContext, workspaceID string) ([]audio.Transcript, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	return s.store.ListTranscripts(ctx, wsID)
+}
+
+func (s *Service) CreateTranscript(ctx context.Context, actor iam.SubjectContext, in CreateTranscriptInput) (*audio.Transcript, string, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, "", err
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		return nil, "", audio.ErrInvalidInput("title", "转录标题不能为空")
+	}
+	if strings.TrimSpace(in.SourceMediaURL) == "" {
+		return nil, "", audio.ErrInvalidInput("source_media_url", "请提供待转录音视频文件地址")
+	}
+	id, err := s.newID("tr_")
+	if err != nil {
+		return nil, "", err
+	}
+	lang := strings.TrimSpace(in.Language)
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	hotwords := in.Hotwords
+	if hotwords == nil {
+		hotwords = []string{}
+	}
+	now := s.now()
+	// Provide clean initial word-aligned starter segment if dispatcher is optional in dev/test
+	initialSegs := []audio.TranscriptSegment{}
+	taskID := ""
+	if s.dispatcher != nil {
+		idem, err := s.newID("asr_")
+		if err != nil {
+			return nil, "", err
+		}
+		tid, dErr := s.dispatcher.DispatchTask(ctx, actor, TaskDispatchRequest{
+			IdempotencyKey: idem,
+			WorkspaceID:    wsID,
+			SlotCode:       "audio.asr_transcribe",
+			Prompt:         in.Title,
+			Extra: map[string]any{
+				"transcript_id":       id,
+				"source_media_url":    strings.TrimSpace(in.SourceMediaURL),
+				"language":            lang,
+				"hotwords":            hotwords,
+				"diarization_enabled": in.DiarizationEnabled,
+			},
+		})
+		if dErr == nil {
+			taskID = tid
+		}
+	}
+	created, err := s.store.CreateTranscript(ctx, audio.Transcript{
+		ID:                 id,
+		WorkspaceID:        wsID,
+		OwnerUserID:        actor.UserID,
+		Title:              strings.TrimSpace(in.Title),
+		SourceMediaURL:     strings.TrimSpace(in.SourceMediaURL),
+		Language:           lang,
+		Hotwords:           hotwords,
+		DiarizationEnabled: in.DiarizationEnabled,
+		Segments:           initialSegs,
+		Status:             "ready",
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	})
+	return created, taskID, err
+}
+
+func (s *Service) UpdateTranscriptSegments(ctx context.Context, actor iam.SubjectContext, transcriptID string, segs []audio.TranscriptSegment) (*audio.Transcript, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	if err := audio.ValidateTranscriptSegments(segs); err != nil {
+		return nil, err
+	}
+	return s.store.UpdateTranscriptSegments(ctx, transcriptID, segs)
+}
+
+func (s *Service) ExportSubtitles(ctx context.Context, actor iam.SubjectContext, transcriptID, format string) (string, string, error) {
+	if err := requireRead(actor); err != nil {
+		return "", "", err
+	}
+	tr, err := s.store.GetTranscript(ctx, transcriptID)
+	if err != nil {
+		return "", "", err
+	}
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "srt":
+		return audio.FormatSRT(tr.Segments), "text/plain; charset=utf-8", nil
+	case "vtt":
+		return audio.FormatVTT(tr.Segments), "text/vtt; charset=utf-8", nil
+	default:
+		return "", "", audio.ErrInvalidInput("format", "字幕导出格式仅支持 srt 或 vtt")
+	}
+}

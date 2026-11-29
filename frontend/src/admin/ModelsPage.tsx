@@ -1,0 +1,282 @@
+import { Checkbox, Table } from 'antd'
+import { useCallback, useState } from 'react'
+import { StudioButton } from '../design-system/components/StudioButton'
+import { StudioCard } from '../design-system/components/StudioCard'
+import { StudioDialog } from '../design-system/components/StudioDialog'
+import { StudioError } from '../design-system/components/StudioError'
+import { StudioField } from '../design-system/components/StudioField'
+import { StudioInput } from '../design-system/components/StudioInput'
+import { StudioSelect } from '../design-system/components/StudioSelect'
+import { StudioSkeleton } from '../design-system/components/StudioSkeleton'
+import { StudioTag } from '../design-system/components/StudioTag'
+import { useLoad } from '../hooks/useLoad'
+import { useI18n } from '../i18n'
+import {
+  createModel,
+  listModels,
+  listProviders,
+  updateModel,
+  upsertCapability,
+  type ModelItem,
+  type ModelModality,
+} from '../services/catalog'
+
+export function ModelsPage() {
+  const { t } = useI18n()
+  const loadAll = useCallback(async () => {
+    const [models, providers] = await Promise.all([listModels(), listProviders()])
+    return { models, providers }
+  }, [])
+  const { data, error, loading, reload } = useLoad(loadAll)
+
+  const [createOpen, setCreateOpen] = useState(false)
+  const [providerID, setProviderID] = useState('')
+  const [modelCode, setModelCode] = useState('')
+  const [displayName, setDisplayName] = useState('')
+
+  const [capTargetModel, setCapTargetModel] = useState<ModelItem | null>(null)
+  const [modality, setModality] = useState<ModelModality>('image_generation')
+  const [aspectRatios, setAspectRatios] = useState('1:1, 16:9, 9:16')
+  const [resolutions, setResolutions] = useState('1K, 2K')
+  const [durationsText, setDurationsText] = useState('')
+  const [maxRefs, setMaxRefs] = useState('4')
+  const [maxPromptChars, setMaxPromptChars] = useState('4000')
+  const [requiredEngine, setRequiredEngine] = useState('')
+  const [supportsInpaint, setSupportsInpaint] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<unknown>(undefined)
+
+  async function onCreateModel() {
+    setBusy(true)
+    setActionError(undefined)
+    try {
+      await createModel({
+        provider_id: providerID,
+        model_code: modelCode.trim(),
+        display_name: displayName.trim(),
+      })
+      setCreateOpen(false)
+      setModelCode('')
+      setDisplayName('')
+      await reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onToggleStatus(m: ModelItem) {
+    setBusy(true)
+    setActionError(undefined)
+    try {
+      await updateModel(m.id, { status: m.status === 'active' ? 'disabled' : 'active' })
+      await reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onSaveCapability() {
+    if (!capTargetModel) return
+    setBusy(true)
+    setActionError(undefined)
+    try {
+      const durations = durationsText
+        .split(',')
+        .map((s) => Number.parseInt(s.trim(), 10))
+        .filter((n) => Number.isFinite(n) && n > 0)
+      await upsertCapability(capTargetModel.id, {
+        modality,
+        capability_spec: {
+          modality,
+          aspectRatios: aspectRatios
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          resolutions: resolutions
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          durations: durations.length > 0 ? durations : undefined,
+          maxReferenceImages: Number.parseInt(maxRefs, 10) || 0,
+          maxPromptChars: Number.parseInt(maxPromptChars, 10) || 0,
+          supportsInpaintMask: supportsInpaint,
+          requiredEngine: requiredEngine.trim() || undefined,
+        },
+      })
+      setCapTargetModel(null)
+      await reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="studio-admin-grid" style={{ maxWidth: 1360, margin: '0 auto' }}>
+      <header className="studio-page-header">
+        <div>
+          <h1>{t('模型能力目录')}</h1>
+          <p>{t('为底层模型声明严格的 capability_spec 物理边界契约，入队前严格校验比例、参考图数量与字数上限。')}</p>
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
+          <StudioButton
+            variant="primary"
+            onClick={() => {
+              setProviderID(data?.providers[0]?.id ?? '')
+              setCreateOpen(true)
+            }}
+          >
+            {t('新增模型')}
+          </StudioButton>
+        </div>
+      </header>
+
+      {error !== undefined && <StudioError error={error} />}
+      {actionError !== undefined && <StudioError error={actionError} />}
+      {loading && !data && <StudioSkeleton shape="card" rows={5} />}
+
+      {data && (
+        <StudioCard title={t('模型与能力契约')} eyebrow={`${data.models.length}`}>
+          <Table<ModelItem>
+            rowKey="id"
+            size="small"
+            pagination={false}
+            dataSource={data.models}
+            columns={[
+              { title: t('模型标识'), dataIndex: 'model_code' },
+              { title: t('展示名称'), dataIndex: 'display_name' },
+              {
+                title: t('已声明能力契约'),
+                key: 'caps',
+                render: (_, r) => (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {r.capabilities.map((c) => (
+                      <StudioTag key={c.id} tone={c.enabled ? 'success' : 'default'}>
+                        {c.modality}
+                      </StudioTag>
+                    ))}
+                  </div>
+                ),
+              },
+              {
+                title: t('状态'),
+                dataIndex: 'status',
+                render: (val: string) => <StudioTag tone={val === 'active' ? 'success' : 'default'}>{val}</StudioTag>,
+              },
+              {
+                title: t('操作'),
+                key: 'actions',
+                render: (_, r) => (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <StudioButton size="small" onClick={() => setCapTargetModel(r)}>
+                      {t('配置能力契约')}
+                    </StudioButton>
+                    <StudioButton size="small" disabled={busy} onClick={() => void onToggleStatus(r)}>
+                      {r.status === 'active' ? t('禁用') : t('启用')}
+                    </StudioButton>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </StudioCard>
+      )}
+
+      {createOpen && (
+        <StudioDialog title={t('新增模型')} onClose={() => setCreateOpen(false)} busy={busy} width={500}>
+          <div className="studio-dialog-body studio-form-stack">
+            <StudioField label={t('所属供应商')}>
+              {(p) => (
+                <StudioSelect
+                  {...p}
+                  value={providerID}
+                  onChange={setProviderID}
+                  options={(data?.providers ?? []).map((item) => ({
+                    value: item.id,
+                    label: `${item.display_name} (${item.provider_code})`,
+                  }))}
+                />
+              )}
+            </StudioField>
+            <StudioField label={t('模型标识')}>
+              {(p) => <StudioInput {...p} value={modelCode} onChange={setModelCode} placeholder="flux-pro-1.1" />}
+            </StudioField>
+            <StudioField label={t('展示名称')}>
+              {(p) => <StudioInput {...p} value={displayName} onChange={setDisplayName} placeholder="Flux Pro 1.1" />}
+            </StudioField>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <StudioButton onClick={() => setCreateOpen(false)}>{t('取消')}</StudioButton>
+              <StudioButton variant="primary" disabled={busy} onClick={() => void onCreateModel()}>
+                {t('保存')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
+      )}
+
+      {capTargetModel && (
+        <StudioDialog
+          title={`${t('配置能力契约')} · ${capTargetModel.display_name}`}
+          onClose={() => setCapTargetModel(null)}
+          busy={busy}
+          width={560}
+        >
+          <div className="studio-dialog-body studio-form-stack">
+            <StudioField label={t('能力模态')}>
+              {(p) => (
+                <StudioSelect
+                  {...p}
+                  value={modality}
+                  onChange={(val) => setModality(val as ModelModality)}
+                  options={[
+                    { value: 'text_chat', label: 'text_chat' },
+                    { value: 'image_generation', label: 'image_generation' },
+                    { value: 'image_inpaint', label: 'image_inpaint' },
+                    { value: 'video_generation', label: 'video_generation' },
+                    { value: 'audio_tts', label: 'audio_tts' },
+                    { value: 'audio_asr', label: 'audio_asr' },
+                    { value: 'avatar_lipsync', label: 'avatar_lipsync' },
+                    { value: 'avatar_rtc', label: 'avatar_rtc' },
+                  ]}
+                />
+              )}
+            </StudioField>
+            <StudioField label={t('允许画幅比例（逗号分隔）')}>
+              {(p) => <StudioInput {...p} value={aspectRatios} onChange={setAspectRatios} />}
+            </StudioField>
+            <StudioField label={t('允许分辨率档位（逗号分隔）')}>
+              {(p) => <StudioInput {...p} value={resolutions} onChange={setResolutions} />}
+            </StudioField>
+            <StudioField label={t('允许时长枚举（秒，逗号分隔）')}>
+              {(p) => <StudioInput {...p} value={durationsText} onChange={setDurationsText} placeholder="5, 10" />}
+            </StudioField>
+            <StudioField label={t('最大参考图张数')}>
+              {(p) => <StudioInput {...p} value={maxRefs} onChange={setMaxRefs} />}
+            </StudioField>
+            <StudioField label={t('提示词最大字符数')}>
+              {(p) => <StudioInput {...p} value={maxPromptChars} onChange={setMaxPromptChars} />}
+            </StudioField>
+            <StudioField label={t('绑定内网算力引擎（可选，如 comfyui / cosyvoice_2）')}>
+              {(p) => <StudioInput {...p} value={requiredEngine} onChange={setRequiredEngine} />}
+            </StudioField>
+            <Checkbox checked={supportsInpaint} onChange={(e) => setSupportsInpaint(e.target.checked)}>
+              {t('支持局部重绘蒙版 (supportsInpaintMask)')}
+            </Checkbox>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <StudioButton onClick={() => setCapTargetModel(null)}>{t('取消')}</StudioButton>
+              <StudioButton variant="primary" disabled={busy} onClick={() => void onSaveCapability()}>
+                {t('保存')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
+      )}
+    </div>
+  )
+}

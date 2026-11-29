@@ -13,14 +13,20 @@ import (
 
 func configStore(t *testing.T) *Store {
 	t.Helper()
-	t.Setenv("STUDIO_CONFIG_FILE", filepath.Join(t.TempDir(), "backend-config.json"))
+	privDir := filepath.Join(t.TempDir(), "cfg")
+	if err := nativefs.EnsurePrivateDirectory(privDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STUDIO_CONFIG_FILE", filepath.Join(privDir, "backend-config.json"))
 	s, err := Open()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
 }
+
 func pointer(v string) *string { return &v }
+
 func findField(t *testing.T, r Report, key string) Field {
 	t.Helper()
 	for _, f := range r.Fields {
@@ -31,6 +37,7 @@ func findField(t *testing.T, r Report, key string) Field {
 	t.Fatal("missing field", key)
 	return Field{}
 }
+
 func TestPatchRedactionCASAndRestore(t *testing.T) {
 	t.Setenv("FRONTEND_ORIGIN", "https://environment.example")
 	s := configStore(t)
@@ -38,12 +45,15 @@ func TestPatchRedactionCASAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.Save(initial.Version, map[string]*string{"DATABASE_URL": pointer("postgres://synthetic:password@localhost/db"), "FRONTEND_ORIGIN": pointer("https://configured.example")})
+	saved, err := s.Save(initial.Version, map[string]*string{
+		"DATABASE_URL":    pointer("postgres://synthetic:password@localhost/db"),
+		"FRONTEND_ORIGIN": pointer("https://configured.example"),
+	})
 	if err != nil || !saved.RestartRequired {
 		t.Fatal("save failed", err)
 	}
 	info, err := os.Stat(s.path)
-	if err != nil || info.Mode().IsRegular() == false || !nativefs.Private(s.path) {
+	if err != nil || !info.Mode().IsRegular() || !nativefs.Private(s.path) {
 		t.Fatal("configuration file is not private", err)
 	}
 	raw, _ := json.Marshal(saved)
@@ -75,30 +85,31 @@ func TestPatchRedactionCASAndRestore(t *testing.T) {
 		t.Fatal("explicit clear failed", err)
 	}
 }
+
 func TestRejectsProtectedUnknownAndMalformedConfig(t *testing.T) {
 	s := configStore(t)
 	initial, _ := s.Report()
-	for _, key := range []string{"DATA_DIR", "AUTH_MODE", "MODEL_CONFIG_KEK_BASE64", "STUDIO_ADMIN_EMAILS", "UNKNOWN"} {
+	for _, key := range []string{"STUDIO_CONFIG_FILE", "STUDIO_KEK_BASE64", "STUDIO_KEK_FILE", "MODEL_CONFIG_KEK_BASE64", "MODEL_CONFIG_KEK_FILE", "STORAGE_BACKEND", "DIGITAL_HUMAN_PHOTO_COMMAND", "UNKNOWN"} {
 		if _, err := s.Save(initial.Version, map[string]*string{key: pointer("x")}); !errors.Is(err, ErrInput) {
-			t.Fatal("protected key accepted", key, err)
+			t.Fatal("protected or legacy key accepted", key, err)
 		}
 	}
-	for key, value := range map[string]string{"FRONTEND_ORIGIN": "bad\nvalue", "AUTH_COOKIE_SECURE": "yes"} {
+	for key, value := range map[string]string{
+		"FRONTEND_ORIGIN":            "bad\nvalue",
+		"AUTH_COOKIE_SECURE":         "yes",
+		"BLOB_S3_USE_PATH_STYLE":     "1",
+		"PG_MAX_CONNS":               "0",
+		"WORKER_CONCURRENCY":         "99",
+		"AUTH_ALLOWED_EMAIL_DOMAINS": "bad domain.com",
+		"AUTH_TRUSTED_PROXY_CIDRS":   "not-a-cidr",
+	} {
 		if _, err := s.Save(initial.Version, map[string]*string{key: pointer(value)}); !errors.Is(err, ErrInput) {
 			t.Fatal("bad value accepted", key, err)
 		}
 	}
-	if err := os.WriteFile(s.path, []byte(`{"DATA_DIR":"elsewhere"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writePrivateTestFile(t, s.path, []byte(`{"STUDIO_KEK_BASE64":"elsewhere"}`))
 	if _, err := s.Report(); !errors.Is(err, ErrInput) {
 		t.Fatal("malformed config not rejected", err)
-	}
-}
-func TestDeploymentAdminIsExplicit(t *testing.T) {
-	t.Setenv("STUDIO_ADMIN_EMAILS", "operator@example.test, Second@example.test ")
-	if !IsReservedEmail("SECOND@example.test", ReservedEmails()) || IsReservedEmail("owner@example.test", ReservedEmails()) || IsReservedEmail("", []string{""}) {
-		t.Fatal("administrator boundary failed")
 	}
 }
 
@@ -135,86 +146,31 @@ func TestStartupLoadAndRemovingOverride(t *testing.T) {
 	}
 }
 
-func TestEmbeddedURLSecretsAndModerationMode(t *testing.T) {
-	t.Setenv("REFERENCE_S3_ENDPOINT", "https://synthetic:private@example.test/path?token=private")
+func TestV2ConfigFieldsAndSecrets(t *testing.T) {
+	t.Setenv("BLOB_S3_ENDPOINT", "https://synthetic:private@minio.local/path?token=private")
 	s := configStore(t)
 	r, err := s.Report()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := findField(t, r, "REFERENCE_S3_ENDPOINT")
+	f := findField(t, r, "BLOB_S3_ENDPOINT")
 	if !f.Secret || f.Value != "" {
 		t.Fatal("embedded URL credentials leaked")
 	}
-	if _, err = s.Save(r.Version, map[string]*string{"CONTENT_MODERATION_MODE": pointer("always_allow")}); !errors.Is(err, ErrInput) {
-		t.Fatal("invalid moderation mode saved", err)
+	if !findField(t, r, "STUDIO_KEK_BASE64").Secret || !findField(t, r, "STUDIO_KEK_BASE64").ReadOnly {
+		t.Fatal("STUDIO_KEK_BASE64 must be secret and read-only")
 	}
-	if _, err = s.Save(r.Version, map[string]*string{"CONTENT_MODERATION_MODE": pointer("disabled")}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestAvatarFileProtocolConfigurationPersistsAndLoadsOnlyOnRestart(t *testing.T) {
-	old := beforeLoad
-	t.Cleanup(func() { beforeLoad = old })
-	for _, key := range []string{"DIGITAL_HUMAN_PHOTO_COMMAND", "DIGITAL_HUMAN_PHOTO_MODEL", "DIGITAL_HUMAN_PHOTO_PROTOCOL", "DIGITAL_HUMAN_PHOTO_TIMEOUT_SECONDS", "DIGITAL_HUMAN_LICENSE_ACK", "LIP_SYNC_PROTOCOL", "LIP_SYNC_TIMEOUT_SECONDS"} {
-		t.Setenv(key, "")
-	}
-	s := configStore(t)
-	initial, err := s.Report()
+	saved, err := s.Save(r.Version, map[string]*string{
+		"AUTH_ALLOWED_EMAIL_DOMAINS": pointer("corp.example.com, studio.example.org"),
+		"PG_MAX_CONNS":               pointer("32"),
+		"WORKER_CONCURRENCY":         pointer("4"),
+		"BLOB_S3_USE_PATH_STYLE":     pointer("true"),
+		"AUTH_TRUSTED_PROXY_CIDRS":   pointer("10.0.0.0/8,127.0.0.1/32"),
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("valid v2 fields rejected:", err)
 	}
-	changes := map[string]*string{"DIGITAL_HUMAN_PHOTO_COMMAND": pointer(filepath.Join(t.TempDir(), "trusted-engine")), "DIGITAL_HUMAN_PHOTO_MODEL": pointer("synthetic-contract"), "DIGITAL_HUMAN_PHOTO_PROTOCOL": pointer("files-v1"), "DIGITAL_HUMAN_PHOTO_TIMEOUT_SECONDS": pointer("180"), "DIGITAL_HUMAN_LICENSE_ACK": pointer("false"), "LIP_SYNC_PROTOCOL": pointer("files-v1"), "LIP_SYNC_TIMEOUT_SECONDS": pointer("240")}
-	saved, err := s.Save(initial.Version, changes)
-	if err != nil || !saved.RestartRequired {
-		t.Fatal(saved, err)
-	}
-	for key, value := range changes {
-		if got := findField(t, saved, key); got.Value != *value || got.Group != "providers" || !got.Pending {
-			t.Fatal(key, got)
-		}
-		if os.Getenv(key) != "" {
-			t.Fatal("applied without restart", key)
-		}
-	}
-	if err = Load(); err != nil {
-		t.Fatal(err)
-	}
-	for key, value := range changes {
-		if os.Getenv(key) != *value {
-			t.Fatal("startup did not apply", key)
-		}
-	}
-	reopened, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	report, err := reopened.Report()
-	if err != nil || report.RestartRequired {
-		t.Fatal(report, err)
-	}
-	for _, bad := range []struct{ key, value string }{{"DIGITAL_HUMAN_PHOTO_PROTOCOL", "shell"}, {"LIP_SYNC_PROTOCOL", "files-v2"}, {"DIGITAL_HUMAN_PHOTO_TIMEOUT_SECONDS", "0"}, {"LIP_SYNC_TIMEOUT_SECONDS", "2147483648"}, {"DIGITAL_HUMAN_LICENSE_ACK", "yes"}} {
-		if _, err = reopened.Save(report.Version, map[string]*string{bad.key: pointer(bad.value)}); !errors.Is(err, ErrInput) {
-			t.Fatal("accepted invalid engine configuration", bad, err)
-		}
-	}
-}
-
-func TestDedicatedCloudAvatarSettingsArePrivateAndExplicit(t *testing.T) {
-	defs := map[string]Field{}
-	for _, f := range definitions() {
-		defs[f.Key] = f
-	}
-	if !defs["DIGITAL_HUMAN_CLOUD_API_KEY"].Secret || defs["DIGITAL_HUMAN_CLOUD_WORKSPACE"].Secret {
-		t.Fatal("incorrect cloud config secret classification")
-	}
-	for _, item := range []struct{ key, value string }{{"DIGITAL_HUMAN_PHOTO_PROVIDER", "dashscope-s2v"}, {"DIGITAL_HUMAN_CLOUD_RESOLUTION", "720P"}} {
-		if !validValue(item.key, item.value) {
-			t.Fatal(item)
-		}
-	}
-	if validValue("DIGITAL_HUMAN_PHOTO_PROVIDER", "generic-video") || validValue("DIGITAL_HUMAN_CLOUD_RESOLUTION", "4K") {
-		t.Fatal("unimplemented cloud capability accepted")
+	if findField(t, saved, "PG_MAX_CONNS").Value != "32" || findField(t, saved, "BLOB_S3_USE_PATH_STYLE").Value != "true" {
+		t.Fatal("saved v2 values mismatch")
 	}
 }

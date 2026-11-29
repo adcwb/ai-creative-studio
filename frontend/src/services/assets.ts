@@ -1,0 +1,42 @@
+import { request } from '../api'
+
+export type LibraryAssetScope = 'self' | 'group' | 'dept' | 'company'
+export type LibraryAssetKind = 'character' | 'scene' | 'prop' | 'brand' | 'audio'
+
+export interface LibraryAssetRecord {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  dept_id: string
+  scope_level: number
+  scope: LibraryAssetScope
+  kind: LibraryAssetKind
+  name: string
+  media_url: string
+  meta?: string
+  locked_version: number
+  created_at: string
+  updated_at: string
+}
+
+export async function listLibraryAssets(workspaceId: string): Promise<LibraryAssetRecord[]> {
+  const res = await request<{ items: LibraryAssetRecord[] }>(
+    `/assets?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export async function createLibraryAsset(input: {
+  workspace_id: string
+  scope: LibraryAssetScope
+  kind: LibraryAssetKind
+  name: string
+  media_url: string
+  meta?: string
+}): Promise<LibraryAssetRecord> {
+  return request<LibraryAssetRecord>('/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}

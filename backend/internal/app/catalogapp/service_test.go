@@ -1,0 +1,541 @@
+package catalogapp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+)
+
+type fakeCipher struct{}
+
+func (fakeCipher) Encrypt(aad, pt string) (string, error) { return "enc:" + aad + ":" + pt, nil }
+func (fakeCipher) Decrypt(aad, ct string) (string, error) {
+	prefix := "enc:" + aad + ":"
+	if len(ct) < len(prefix) || ct[:len(prefix)] != prefix {
+		return "", errors.New("bad aad")
+	}
+	return ct[len(prefix):], nil
+}
+
+type seqIDGen struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (g *seqIDGen) NewToken() (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.n++
+	return fmt.Sprintf("%016d", g.n), nil
+}
+
+type fakeStore struct {
+	mu        sync.Mutex
+	providers map[string]ProviderRecord
+	nodes     map[string]catalog.ComputeNode
+	models    map[string]catalog.Model
+	caps      map[string]catalog.ModelCapability
+	slots     map[string]catalog.SlotBinding
+	tasks     map[string]catalog.Task
+	usage     []catalog.UsageRecord
+}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{
+		providers: map[string]ProviderRecord{},
+		nodes:     map[string]catalog.ComputeNode{},
+		models:    map[string]catalog.Model{},
+		caps:      map[string]catalog.ModelCapability{},
+		slots: map[string]catalog.SlotBinding{
+			"canvas.image_hq": {
+				SlotCode:    "canvas.image_hq",
+				DisplayName: "高清生图",
+				Modality:    catalog.ModalityImageGeneration,
+			},
+			"avatar.lipsync_hd": {
+				SlotCode:    "avatar.lipsync_hd",
+				DisplayName: "数字人",
+				Modality:    catalog.ModalityAvatarLipsync,
+			},
+		},
+		tasks: map[string]catalog.Task{},
+	}
+}
+
+func (f *fakeStore) ListProviders(context.Context) ([]ProviderRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []ProviderRecord
+	for _, p := range f.providers {
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (f *fakeStore) GetProvider(_ context.Context, id string) (*ProviderRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.providers[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("provider not found")
+	}
+	return &p, nil
+}
+func (f *fakeStore) CreateProvider(_ context.Context, rec ProviderRecord) (*ProviderRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.providers[rec.ID] = rec
+	return &rec, nil
+}
+func (f *fakeStore) UpdateProvider(_ context.Context, rec ProviderRecord) (*ProviderRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.providers[rec.ID] = rec
+	return &rec, nil
+}
+func (f *fakeStore) DeleteProvider(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.providers, id)
+	return nil
+}
+func (f *fakeStore) UpdateProviderProbe(_ context.Context, id string, at time.Time, status string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.providers[id]
+	p.LastProbeAt = &at
+	p.LastProbeState = status
+	f.providers[id] = p
+	return nil
+}
+func (f *fakeStore) ListComputeNodes(context.Context) ([]catalog.ComputeNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []catalog.ComputeNode
+	for _, n := range f.nodes {
+		out = append(out, n)
+	}
+	return out, nil
+}
+func (f *fakeStore) GetComputeNode(_ context.Context, id string) (*catalog.ComputeNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.nodes[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("node not found")
+	}
+	return &n, nil
+}
+func (f *fakeStore) CreateComputeNode(_ context.Context, n catalog.ComputeNode) (*catalog.ComputeNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nodes[n.ID] = n
+	return &n, nil
+}
+func (f *fakeStore) UpdateComputeNode(_ context.Context, n catalog.ComputeNode) (*catalog.ComputeNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nodes[n.ID] = n
+	return &n, nil
+}
+func (f *fakeStore) RecordNodeHeartbeat(_ context.Context, id string, gpu map[string]any, leases *int, st catalog.NodeStatus, now time.Time) (*catalog.ComputeNode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := f.nodes[id]
+	if gpu != nil {
+		n.GPUInfo = gpu
+	}
+	if leases != nil {
+		n.ActiveLeases = *leases
+	}
+	n.Status = st
+	n.LastHeartbeatAt = &now
+	f.nodes[id] = n
+	return &n, nil
+}
+func (f *fakeStore) ListModels(context.Context) ([]catalog.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []catalog.Model
+	for _, m := range f.models {
+		m.Capabilities = nil
+		for _, c := range f.caps {
+			if c.ModelID == m.ID {
+				m.Capabilities = append(m.Capabilities, c)
+			}
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+func (f *fakeStore) GetModel(_ context.Context, id string) (*catalog.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.models[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("model not found")
+	}
+	return &m, nil
+}
+func (f *fakeStore) CreateModel(_ context.Context, m catalog.Model) (*catalog.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.models[m.ID] = m
+	return &m, nil
+}
+func (f *fakeStore) UpdateModel(_ context.Context, m catalog.Model) (*catalog.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.models[m.ID] = m
+	return &m, nil
+}
+func (f *fakeStore) UpsertCapability(_ context.Context, cap catalog.ModelCapability) (*catalog.ModelCapability, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.caps[cap.ID] = cap
+	return &cap, nil
+}
+func (f *fakeStore) GetCapability(_ context.Context, id string) (*catalog.ModelCapability, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.caps[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("capability not found")
+	}
+	return &c, nil
+}
+func (f *fakeStore) ListSlotBindings(context.Context) ([]catalog.SlotBinding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []catalog.SlotBinding
+	for _, b := range f.slots {
+		out = append(out, b)
+	}
+	return out, nil
+}
+func (f *fakeStore) GetSlotBinding(_ context.Context, slotCode string) (*catalog.SlotBinding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.slots[slotCode]
+	if !ok {
+		return nil, catalog.ErrNotFound("slot not found")
+	}
+	return &b, nil
+}
+func (f *fakeStore) UpdateSlotBinding(_ context.Context, b catalog.SlotBinding) (*catalog.SlotBinding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slots[b.SlotCode] = b
+	return &b, nil
+}
+func payloadDigest(v map[string]any) string {
+	raw, _ := json.Marshal(v)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+func (f *fakeStore) EnqueueTask(_ context.Context, rec EnqueueTaskRecord) (*catalog.Task, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, existing := range f.tasks {
+		if existing.UserID == rec.UserID && existing.IdempotencyKey == rec.IdempotencyKey {
+			if payloadDigest(existing.Payload) != payloadDigest(rec.Payload) || existing.SlotCode != rec.SlotCode {
+				return nil, false, catalog.ErrConflict("idempotency_conflict", "幂等键与已有任务参数不一致")
+			}
+			cp := existing
+			return &cp, false, nil
+		}
+	}
+	capID := rec.CapabilityID
+	now := time.Now().UTC()
+	t := catalog.Task{
+		ID:             rec.ID,
+		IdempotencyKey: rec.IdempotencyKey,
+		UserID:         rec.UserID,
+		DeptID:         rec.DeptID,
+		GroupID:        rec.GroupID,
+		WorkspaceID:    rec.WorkspaceID,
+		SlotCode:       rec.SlotCode,
+		CapabilityID:   &capID,
+		NodeID:         rec.NodeID,
+		Status:         catalog.TaskQueued,
+		Priority:       rec.Priority,
+		Payload:        rec.Payload,
+		MaxAttempts:    rec.MaxAttempts,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	f.tasks[t.ID] = t
+	return &t, true, nil
+}
+func (f *fakeStore) GetTask(_ context.Context, id string) (*catalog.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("task not found")
+	}
+	return &t, nil
+}
+func (f *fakeStore) ListTasks(_ context.Context, userFilter, _ string, _ int) ([]catalog.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []catalog.Task
+	for _, t := range f.tasks {
+		if userFilter != "" && t.UserID != userFilter {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+func (f *fakeStore) CancelTask(_ context.Context, id, _ string, _ bool) (*catalog.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tasks[id]
+	t.Status = catalog.TaskCancelled
+	f.tasks[id] = t
+	return &t, nil
+}
+func (f *fakeStore) ClaimNextTask(_ context.Context, leaseToken string, ttl time.Duration, now time.Time) (*catalog.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, t := range f.tasks {
+		if t.Status == catalog.TaskQueued {
+			exp := now.Add(ttl)
+			t.Status = catalog.TaskLeased
+			t.LeaseToken = leaseToken
+			t.LeaseExpiresAt = &exp
+			t.Attempt++
+			f.tasks[id] = t
+			return &t, nil
+		}
+	}
+	return nil, nil
+}
+func (f *fakeStore) RenewTaskLease(_ context.Context, taskID, leaseToken string, ttl time.Duration, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[taskID]
+	if !ok || t.LeaseToken != leaseToken {
+		return catalog.ErrConflict("version_conflict", "租约已失效")
+	}
+	exp := now.Add(ttl)
+	t.LeaseExpiresAt = &exp
+	f.tasks[taskID] = t
+	return nil
+}
+func (f *fakeStore) CompleteTask(_ context.Context, input CompleteTaskInput, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[input.TaskID]
+	if !ok || t.LeaseToken != input.LeaseToken || (t.Status != catalog.TaskLeased && t.Status != catalog.TaskRunning) {
+		return catalog.ErrConflict("version_conflict", "租约 Token 校验失败，拒绝陈旧提交")
+	}
+	if input.Succeeded {
+		t.Status = catalog.TaskSucceeded
+		t.Result = input.Result
+	} else {
+		t.Status = catalog.TaskFailed
+		t.ErrorCode = input.ErrorCode
+		t.ErrorMessage = input.ErrorMessage
+	}
+	t.CompletedAt = &now
+	f.tasks[input.TaskID] = t
+	f.usage = append(f.usage, input.Usage)
+	return nil
+}
+func (f *fakeStore) ReclaimExpiredLeases(_ context.Context, now time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for id, t := range f.tasks {
+		if (t.Status == catalog.TaskLeased || t.Status == catalog.TaskRunning) && t.LeaseExpiresAt != nil && t.LeaseExpiresAt.Before(now) {
+			if t.Attempt >= t.MaxAttempts {
+				t.Status = catalog.TaskFailed
+				t.ErrorCode = "worker_failed"
+			} else {
+				t.Status = catalog.TaskQueued
+			}
+			t.LeaseToken = ""
+			t.LeaseExpiresAt = nil
+			f.tasks[id] = t
+			count++
+		}
+	}
+	return count, nil
+}
+func (f *fakeStore) ListUsageSummaries(context.Context, string) ([]catalog.UsageSummary, error) {
+	return nil, nil
+}
+
+func TestCatalogService_PreflightHotSwapIdempotencyAndLeaseFencing(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	svc := NewService(store, fakeCipher{}, nil, nil, &seqIDGen{})
+	svc.now = func() time.Time { return now }
+
+	admin := iam.SubjectContext{
+		UserID: "usr_admin",
+		Access: iam.EffectiveAccess{IsSuperAdmin: true, PermissionSet: map[string]bool{"avatar:studio:full_control": true}},
+	}
+	designer := iam.SubjectContext{
+		UserID:        "usr_des",
+		PrimaryDeptID: "dept_visual",
+		Access: iam.EffectiveAccess{
+			PermissionSet: map[string]bool{PermissionCatalogExecute: true},
+		},
+	}
+
+	prov, err := svc.CreateProvider(ctx, admin, CreateProviderInput{
+		ProviderCode: "openai-corp",
+		DisplayName:  "Corp Gateway",
+		Protocol:     catalog.ProtocolOpenAIChat,
+		BaseURL:      "https://llm.internal/v1",
+		APIKey:       "sk-secret-123",
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider failed: %v", err)
+	}
+	if !prov.HasCredential {
+		t.Fatal("expected HasCredential=true")
+	}
+
+	m1, err := svc.CreateModel(ctx, admin, CreateModelInput{ProviderID: prov.ID, ModelCode: "flux-pro", DisplayName: "Flux Pro"})
+	if err != nil {
+		t.Fatalf("CreateModel failed: %v", err)
+	}
+	cap1, err := svc.UpsertCapability(ctx, admin, m1.ID, UpsertCapabilityInput{
+		Modality: catalog.ModalityImageGeneration,
+		Spec: catalog.CapabilitySpec{
+			AspectRatios:       []string{"1:1", "16:9"},
+			Resolutions:        []string{"1K", "2K"},
+			MaxReferenceImages: 2,
+			MaxPromptChars:     100,
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertCapability failed: %v", err)
+	}
+
+	// Bind slot
+	if _, err := svc.UpdateSlotBinding(ctx, admin, "canvas.image_hq", UpdateSlotBindingInput{
+		PrimaryCapabilityID: &cap1.ID,
+	}); err != nil {
+		t.Fatalf("UpdateSlotBinding failed: %v", err)
+	}
+
+	// 1) Pre-flight violation blocked with 400 capability_constraint_violation
+	_, _, err = svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-bad",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "canvas.image_hq",
+		Params:         catalog.TaskRequestParams{Prompt: "a poster", AspectRatio: "21:9"},
+	})
+	var catErr *catalog.Error
+	if !errors.As(err, &catErr) || catErr.Code != "capability_constraint_violation" {
+		t.Fatalf("expected capability_constraint_violation, got %v", err)
+	}
+
+	// 2) Non-super_admin cannot submit avatar slot task
+	_, _, err = svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-avatar",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "avatar.lipsync_hd",
+	})
+	var iamErr *iam.Error
+	if !errors.As(err, &iamErr) || iamErr.HTTPStatus != 403 {
+		t.Fatalf("expected 403 for non-admin avatar slot, got %v", err)
+	}
+
+	// 3) Valid task + idempotency replay + mismatch conflict
+	t1, created, err := svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-ok",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "canvas.image_hq",
+		Params:         catalog.TaskRequestParams{Prompt: "brand kv", AspectRatio: "16:9"},
+	})
+	if err != nil || !created {
+		t.Fatalf("expected task created, got %v / %v", t1, err)
+	}
+	t1Replay, createdReplay, err := svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-ok",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "canvas.image_hq",
+		Params:         catalog.TaskRequestParams{Prompt: "brand kv", AspectRatio: "16:9"},
+	})
+	if err != nil || createdReplay || t1Replay.ID != t1.ID {
+		t.Fatalf("expected idempotent hit, got id=%v created=%v err=%v", t1Replay, createdReplay, err)
+	}
+	if _, _, err := svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-ok",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "canvas.image_hq",
+		Params:         catalog.TaskRequestParams{Prompt: "changed", AspectRatio: "16:9"},
+	}); err == nil {
+		t.Fatal("expected idempotency conflict for changed payload")
+	}
+
+	// 4) Hot swap slot binding -> next task immediately routes to cap2
+	m2, _ := svc.CreateModel(ctx, admin, CreateModelInput{ProviderID: prov.ID, ModelCode: "seedream-4", DisplayName: "SeeDream 4"})
+	cap2, _ := svc.UpsertCapability(ctx, admin, m2.ID, UpsertCapabilityInput{
+		Modality: catalog.ModalityImageGeneration,
+		Spec:     catalog.CapabilitySpec{AspectRatios: []string{"16:9", "21:9"}, MaxPromptChars: 200},
+	})
+	if _, err := svc.UpdateSlotBinding(ctx, admin, "canvas.image_hq", UpdateSlotBindingInput{
+		PrimaryCapabilityID: &cap2.ID,
+	}); err != nil {
+		t.Fatalf("hot swap failed: %v", err)
+	}
+	t2, _, err := svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-hotswap",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "canvas.image_hq",
+		Params:         catalog.TaskRequestParams{Prompt: "wide shot", AspectRatio: "21:9"},
+	})
+	if err != nil || *t2.CapabilityID != cap2.ID {
+		t.Fatalf("expected hot-swapped cap2, got %v err=%v", t2, err)
+	}
+
+	// 5) Lease claim + fenced commit + stale lease rejection + reclaim
+	leased, err := svc.ClaimNextTask(ctx)
+	if err != nil || leased == nil {
+		t.Fatalf("expected claimed task, got %v", err)
+	}
+	if err := svc.CompleteTask(ctx, CompleteTaskInput{TaskID: leased.ID, LeaseToken: "wrong-token", Succeeded: true}); err == nil {
+		t.Fatal("expected stale lease token to be rejected")
+	}
+	// Advance clock past lease expiry and reclaim
+	svc.now = func() time.Time { return now.Add(2 * time.Minute) }
+	reclaimed, err := svc.ReclaimExpiredLeases(ctx, admin)
+	if err != nil || reclaimed != 1 {
+		t.Fatalf("expected 1 reclaimed lease, got %d err=%v", reclaimed, err)
+	}
+
+	// 6) Explicit IAM ResourceModel deny blocks execution with 403 permission_denied
+	restricted := iam.SubjectContext{
+		UserID: "usr_restricted",
+		Access: iam.EffectiveAccess{
+			PermissionSet: map[string]bool{PermissionCatalogExecute: true},
+			ResourceGrants: []iam.RoleResourceGrant{
+				{ResourceType: iam.ResourceModel, ResourceKey: m2.ModelCode, Effect: iam.GrantDeny},
+			},
+		},
+	}
+	if _, _, err := svc.SubmitTask(ctx, restricted, SubmitTaskInput{
+		IdempotencyKey: "idem-denied-model",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "canvas.image_hq",
+		Params:         catalog.TaskRequestParams{Prompt: "blocked", AspectRatio: "16:9"},
+	}); !errors.As(err, &iamErr) || iamErr.HTTPStatus != 403 {
+		t.Fatalf("expected 403 for denied ResourceModel, got %v", err)
+	}
+}

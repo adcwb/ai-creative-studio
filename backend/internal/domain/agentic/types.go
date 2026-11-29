@@ -1,0 +1,157 @@
+package agentic
+
+import "time"
+
+type VisibilityScope string
+
+const (
+	VisibilityCompany VisibilityScope = "company"
+	VisibilityDept    VisibilityScope = "dept"
+	VisibilityGroup   VisibilityScope = "group"
+)
+
+type MCPTransport string
+
+const (
+	MCPStreamableHTTP MCPTransport = "streamable_http"
+	MCPSSE            MCPTransport = "sse"
+	MCPStdio          MCPTransport = "stdio"
+)
+
+type RunStatus string
+
+const (
+	RunRunning     RunStatus = "running"
+	RunInterrupted RunStatus = "interrupted"
+	RunCompleted   RunStatus = "completed"
+	RunRejected    RunStatus = "rejected"
+	RunFailed      RunStatus = "failed"
+)
+
+type InterruptStatus string
+
+const (
+	InterruptPending  InterruptStatus = "pending"
+	InterruptApproved InterruptStatus = "approved"
+	InterruptRejected InterruptStatus = "rejected"
+)
+
+// SkillVersion represents an immutable published SKILL.md snapshot.
+type SkillVersion struct {
+	ID             string         `json:"id"`
+	SkillID        string         `json:"skill_id"`
+	Semver         string         `json:"semver"`
+	SkillMarkdown  string         `json:"skill_markdown"`
+	InputSchema    map[string]any `json:"input_schema_json"`
+	BoundToolNames []string       `json:"bound_tool_names"`
+	ExampleIO      map[string]any `json:"example_io_json,omitempty"`
+	PublishedBy    string         `json:"published_by"`
+	CreatedAt      time.Time      `json:"created_at"`
+}
+
+// Skill represents a managed enterprise agent skill entry.
+type Skill struct {
+	ID              string          `json:"id"`
+	Slug            string          `json:"slug"`
+	Name            string          `json:"name"`
+	Category        string          `json:"category"`
+	StudioDomain    string          `json:"studio_domain"`
+	Description     string          `json:"description"`
+	VisibilityScope VisibilityScope `json:"visibility_scope"`
+	AllowedDeptIDs  []string        `json:"allowed_dept_ids"`
+	AllowedGroupIDs []string        `json:"allowed_group_ids"`
+	ActiveVersionID *string         `json:"active_version_id,omitempty"`
+	ActiveVersion   *SkillVersion   `json:"active_version,omitempty"`
+	Status          string          `json:"status"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+// ParsedSkillDoc holds validated frontmatter fields and Markdown body parsed from SKILL.md.
+type ParsedSkillDoc struct {
+	Name         string
+	Slug         string
+	Category     string
+	StudioDomain string
+	Description  string
+	Tools        []string
+	Body         string
+}
+
+// MCPToolDescriptor caches metadata discovered from an MCP server.
+type MCPToolDescriptor struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"input_schema,omitempty"`
+}
+
+// MCPServer defines an enterprise MCP gateway endpoint & tool whitelist.
+type MCPServer struct {
+	ID              string              `json:"id"`
+	ServerCode      string              `json:"server_code"`
+	DisplayName     string              `json:"display_name"`
+	Transport       MCPTransport        `json:"transport"`
+	EndpointURL     string              `json:"endpoint_url,omitempty"`
+	StdioCommand    string              `json:"stdio_command,omitempty"`
+	StdioArgs       []string            `json:"stdio_args,omitempty"`
+	HasAuthHeaders  bool                `json:"has_auth_headers"`
+	TimeoutMS       int                 `json:"timeout_ms"`
+	ToolAllowlist   []string            `json:"tool_allowlist"`
+	AllowedRoles    []string            `json:"allowed_role_codes"`
+	DiscoveredTools []MCPToolDescriptor `json:"discovered_tools_json"`
+	Status          string              `json:"status"`
+	LastProbeAt     *time.Time          `json:"last_probe_at,omitempty"`
+	LastProbeState  string              `json:"last_probe_status"`
+	CreatedAt       time.Time           `json:"created_at"`
+	UpdatedAt       time.Time           `json:"updated_at"`
+}
+
+// CopilotEvent represents one SSE event emitted by the Eino ADK runtime.
+type CopilotEvent struct {
+	Type         string             `json:"type"` // status | token | tool_call | tool_result | interrupt | done | error
+	Timestamp    time.Time          `json:"timestamp"`
+	Step         string             `json:"step,omitempty"`
+	Text         string             `json:"text,omitempty"`
+	ToolName     string             `json:"tool_name,omitempty"`
+	ToolArgs     map[string]any     `json:"tool_args,omitempty"`
+	ToolResult   map[string]any     `json:"tool_result,omitempty"`
+	Interrupt    *InterruptProposal `json:"interrupt,omitempty"`
+	ErrorCode    string             `json:"error_code,omitempty"`
+	ErrorMessage string             `json:"error_message,omitempty"`
+}
+
+// InterruptProposal describes a pending human-in-the-loop approval checkpoint.
+type InterruptProposal struct {
+	ID           string          `json:"id"`
+	RunID        string          `json:"run_id"`
+	CheckpointID string          `json:"checkpoint_id"`
+	ToolName     string          `json:"tool_name"`
+	Title        string          `json:"title"`
+	Summary      string          `json:"summary"`
+	Proposal     map[string]any  `json:"proposal_json"`
+	Status       InterruptStatus `json:"status"`
+	DecidedBy    string          `json:"decided_by,omitempty"`
+	DecisionNote string          `json:"decision_note,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	DecidedAt    *time.Time      `json:"decided_at,omitempty"`
+}
+
+// CopilotRun records one full execution trace of the Right AI Copilot.
+type CopilotRun struct {
+	ID               string             `json:"id"`
+	UserID           string             `json:"user_id"`
+	DeptID           string             `json:"dept_id"`
+	WorkspaceID      string             `json:"workspace_id"`
+	StudioDomain     string             `json:"studio_domain"`
+	SkillSlug        string             `json:"skill_slug,omitempty"`
+	Prompt           string             `json:"prompt"`
+	Inputs           map[string]any     `json:"inputs_json"`
+	Status           RunStatus          `json:"status"`
+	Events           []CopilotEvent     `json:"events_json"`
+	OutputText       string             `json:"output_text"`
+	ErrorCode        string             `json:"error_code,omitempty"`
+	PendingInterrupt *InterruptProposal `json:"pending_interrupt,omitempty"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+}

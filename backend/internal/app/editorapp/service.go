@@ -1,0 +1,347 @@
+package editorapp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+)
+
+const (
+	PermissionWorkspaceRead  = "project:workspace:read"
+	PermissionWorkspaceWrite = "project:workspace:write"
+)
+
+type Service struct {
+	store    Store
+	exporter DraftExporter
+	renders  RenderDispatcher
+	ids      IDGenerator
+}
+
+func NewService(store Store, exporter DraftExporter, renders RenderDispatcher, ids IDGenerator) *Service {
+	return &Service{store: store, exporter: exporter, renders: renders, ids: ids}
+}
+
+func requireRead(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionWorkspaceRead) && !iam.HasPermission(actor.Access, PermissionWorkspaceWrite) {
+		return iam.NewError(403, "permission_denied", "缺少有声剪辑台读取权限")
+	}
+	return nil
+}
+
+func requireWrite(actor iam.SubjectContext) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !iam.HasPermission(actor.Access, PermissionWorkspaceWrite) {
+		return iam.NewError(403, "permission_denied", "缺少有声剪辑台编辑权限")
+	}
+	return nil
+}
+
+func checkProjectScope(actor iam.SubjectContext, p *editor.Project) error {
+	if actor.Access.IsSuperAdmin {
+		return nil
+	}
+	target := iam.ResourceAccessTarget{
+		OwnerUserID: p.OwnerUserID,
+		OwnerDeptID: p.DeptID,
+	}
+	if !iam.CanAccessData(actor, target) {
+		return iam.NewError(403, "permission_denied", "当前角色无权跨部门访问该剪辑工程")
+	}
+	return nil
+}
+
+func (s *Service) newID(prefix string) (string, error) {
+	if s.ids == nil {
+		return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano()), nil
+	}
+	tok, err := s.ids.NewToken()
+	if err != nil {
+		return "", err
+	}
+	if len(tok) > 12 {
+		tok = tok[:12]
+	}
+	return prefix + "_" + tok, nil
+}
+
+func defaultTracks() []editor.TimelineTrack {
+	return []editor.TimelineTrack{
+		{ID: "tr_video", Kind: editor.TrackVideo, Name: "主视频轨", Clips: []editor.TimelineClip{}},
+		{ID: "tr_voice", Kind: editor.TrackVoice, Name: "角色配音轨", Clips: []editor.TimelineClip{}},
+		{ID: "tr_bgm", Kind: editor.TrackBGM, Name: "背景音乐轨 (自动闪避)", Clips: []editor.TimelineClip{}},
+		{ID: "tr_sub", Kind: editor.TrackSubtitle, Name: "字幕轨", Clips: []editor.TimelineClip{}},
+	}
+}
+
+func (s *Service) ListProjects(ctx context.Context, actor iam.SubjectContext, workspaceID string) ([]editor.Project, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(workspaceID) == "" {
+		workspaceID = "ws_default"
+	}
+	items, err := s.store.ListProjects(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]editor.Project, 0, len(items))
+	for _, p := range items {
+		if err := checkProjectScope(actor, &p); err == nil {
+			visible = append(visible, p)
+		}
+	}
+	return visible, nil
+}
+
+func (s *Service) GetProject(ctx context.Context, actor iam.SubjectContext, projectID string) (*editor.Project, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	p, err := s.store.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkProjectScope(actor, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (s *Service) CreateProject(ctx context.Context, actor iam.SubjectContext, in CreateProjectInput) (*editor.Project, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	id, err := s.newID("ed")
+	if err != nil {
+		return nil, err
+	}
+	tracks := in.Tracks
+	if len(tracks) == 0 {
+		tracks = defaultTracks()
+	}
+	ducking := editor.DefaultDucking()
+	if in.Ducking != nil {
+		ducking = *in.Ducking
+	}
+	deptID := actor.PrimaryDeptID
+	if deptID == "" {
+		deptID = iam.PendingDepartmentID
+	}
+	now := time.Now().UTC()
+	p := editor.Project{
+		ID:          id,
+		WorkspaceID: wsID,
+		OwnerUserID: actor.UserID,
+		DeptID:      deptID,
+		Title:       in.Title,
+		FPS:         in.FPS,
+		Width:       in.Width,
+		Height:      in.Height,
+		Tracks:      tracks,
+		Ducking:     ducking,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := editor.ValidateProject(&p); err != nil {
+		return nil, err
+	}
+	return s.store.CreateProject(ctx, p)
+}
+
+func (s *Service) UpdateProject(ctx context.Context, actor iam.SubjectContext, projectID string, in UpdateProjectInput) (*editor.Project, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	p, err := s.store.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkProjectScope(actor, p); err != nil {
+		return nil, err
+	}
+	if in.Title != nil {
+		p.Title = *in.Title
+	}
+	if in.FPS != nil {
+		p.FPS = *in.FPS
+	}
+	if in.Width != nil {
+		p.Width = *in.Width
+	}
+	if in.Height != nil {
+		p.Height = *in.Height
+	}
+	if in.Tracks != nil {
+		p.Tracks = in.Tracks
+	}
+	if in.Ducking != nil {
+		p.Ducking = *in.Ducking
+	}
+	p.UpdatedAt = time.Now().UTC()
+	if err := editor.ValidateProject(p); err != nil {
+		return nil, err
+	}
+	return s.store.UpdateProject(ctx, *p)
+}
+
+func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext, workspaceID, title string, clips []DramaClipImport) (*editor.Project, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	if len(clips) == 0 {
+		return nil, editor.ErrValidation("clips", "待导入镜头列表不能为空")
+	}
+	videoClips := make([]editor.TimelineClip, 0, len(clips))
+	voiceClips := make([]editor.TimelineClip, 0)
+	subClips := make([]editor.TimelineClip, 0)
+
+	cursorMS := 0
+	for i, c := range clips {
+		dur := c.DurationMS
+		if dur <= 0 {
+			dur = 4000
+		}
+		vClip := editor.TimelineClip{
+			ID:         fmt.Sprintf("v_%s_%d", c.ShotID, i+1),
+			Label:      c.Title,
+			MediaURL:   c.MediaURL,
+			StartMS:    cursorMS,
+			DurationMS: dur,
+			TrimInMS:   0,
+			TrimOutMS:  dur,
+			Volume:     1,
+		}
+		if i > 0 && dur > 800 {
+			vClip.StartMS = max(0, cursorMS-400)
+			vClip.Transition = &editor.TransitionSpec{Kind: "cross_dissolve", DurationMS: 400}
+		}
+		videoClips = append(videoClips, vClip)
+
+		if strings.TrimSpace(c.Dialogue) != "" {
+			voiceClips = append(voiceClips, editor.TimelineClip{
+				ID:         fmt.Sprintf("vo_%s_%d", c.ShotID, i+1),
+				Label:      c.Title + " · 配音",
+				MediaURL:   fmt.Sprintf("s3://studio/audio/%s.wav", c.ShotID),
+				StartMS:    vClip.StartMS,
+				DurationMS: dur,
+				TrimInMS:   0,
+				TrimOutMS:  dur,
+				Volume:     1,
+				VoiceID:    c.VoiceID,
+				Text:       c.Dialogue,
+			})
+			subClips = append(subClips, editor.TimelineClip{
+				ID:         fmt.Sprintf("sub_%s_%d", c.ShotID, i+1),
+				Label:      c.Title,
+				StartMS:    vClip.StartMS,
+				DurationMS: dur,
+				TrimInMS:   0,
+				TrimOutMS:  dur,
+				Volume:     1,
+				Text:       c.Dialogue,
+			})
+		}
+		cursorMS = vClip.StartMS + dur
+	}
+
+	tracks := []editor.TimelineTrack{
+		{ID: "tr_video", Kind: editor.TrackVideo, Name: "主视频轨", Clips: videoClips},
+		{ID: "tr_voice", Kind: editor.TrackVoice, Name: "角色配音轨", Clips: voiceClips},
+		{ID: "tr_bgm", Kind: editor.TrackBGM, Name: "背景音乐轨 (自动闪避)", Clips: []editor.TimelineClip{}},
+		{ID: "tr_sub", Kind: editor.TrackSubtitle, Name: "字幕轨", Clips: subClips},
+	}
+
+	return s.CreateProject(ctx, actor, CreateProjectInput{
+		WorkspaceID: workspaceID,
+		Title:       title,
+		Tracks:      tracks,
+	})
+}
+
+func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext, projectID string) (string, *editor.Project, error) {
+	if err := requireWrite(actor); err != nil {
+		return "", nil, err
+	}
+	p, err := s.store.GetProject(ctx, projectID)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := checkProjectScope(actor, p); err != nil {
+		return "", nil, err
+	}
+	if err := editor.ValidateProject(p); err != nil {
+		return "", nil, err
+	}
+	totalMS := editor.ComputeTotalDurationMS(*p)
+	if totalMS <= 0 {
+		return "", nil, editor.ErrValidation("tracks_json", "请先向时间轴添加至少一个有效片段后再发起渲染")
+	}
+
+	tok, err := s.newID("render")
+	if err != nil {
+		return "", nil, err
+	}
+	taskID := "task_" + tok
+	if s.renders != nil {
+		taskID, err = s.renders.DispatchRenderTask(ctx, actor, RenderDispatchRequest{
+			IdempotencyKey: "editor-render-" + tok,
+			WorkspaceID:    p.WorkspaceID,
+			ProjectID:      p.ID,
+			Title:          p.Title,
+			TotalMS:        totalMS,
+			Extra: map[string]any{
+				"fps":             p.FPS,
+				"width":           p.Width,
+				"height":          p.Height,
+				"ducking_windows": editor.ComputeBgmDuckingWindows(*p),
+			},
+		})
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	p.LastRenderTaskID = taskID
+	p.LastRenderURL = fmt.Sprintf("s3://studio/renders/%s/%s.mp4", p.ID, taskID)
+	p.UpdatedAt = time.Now().UTC()
+	updated, err := s.store.UpdateProject(ctx, *p)
+	if err != nil {
+		return "", nil, err
+	}
+	return taskID, updated, nil
+}
+
+func (s *Service) ExportJianYingDraft(ctx context.Context, actor iam.SubjectContext, projectID string) (string, []byte, error) {
+	if err := requireRead(actor); err != nil {
+		return "", nil, err
+	}
+	p, err := s.store.GetProject(ctx, projectID)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := checkProjectScope(actor, p); err != nil {
+		return "", nil, err
+	}
+	if s.exporter == nil {
+		return "", nil, editor.ErrValidation("exporter", "剪映草稿构建器未配置")
+	}
+	zipBytes, err := s.exporter.BuildZip(*p)
+	if err != nil {
+		return "", nil, err
+	}
+	filename := fmt.Sprintf("jianying-draft-%s.zip", p.ID)
+	return filename, zipBytes, nil
+}

@@ -9,25 +9,23 @@
     "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run src",
-    "test:e2e": "playwright test",
-    "test:routing": "playwright test --config playwright.routing.config.ts",
-    "test:gateway": "node ../scripts/gateway_browser_check.mjs",
-    "test:consumer": "playwright test --config playwright.consumer.config.ts"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@met4citizen/talkinghead": "1.8.2",
+    "@lobehub/icons": "^6.20.0",
     "@xyflow/react": "12.12.1",
     "antd": "6.7.0",
-    "antd-mobile": "5.43.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
+    "react-resizable-panels": "^4.26.0",
     "react-router-dom": "7.18.5",
     "react-virtuoso": "^4.18.23",
-    "three": "0.186.0"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",
-    "@playwright/test": "1.56.1",
+    "@playwright/test": "^1.65.1",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "24.10.1",
     "@types/pngjs": "6.0.5",
     "@types/react": "19.2.5",
@@ -37,6 +35,7 @@
     "eslint-plugin-react-hooks": "7.0.1",
     "eslint-plugin-react-refresh": "0.4.24",
     "globals": "16.5.0",
+    "jsdom": "^31.0.1",
     "pngjs": "7.0.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.72.0",
