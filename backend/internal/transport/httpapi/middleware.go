@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/diagnostics"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/tracing"
 )
@@ -233,46 +233,31 @@ func IsMutationMethod(method string) bool {
 	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 }
 
-// WithOrigin enforces an explicit Origin allowlist and rejects unauthenticated cross-site writes.
-func WithOrigin(trusted map[string]bool, originErr error) func(http.Handler) http.Handler {
+// WithOrigin allows all CORS origins, echoing any single Origin header for credentialed browser requests.
+func WithOrigin(_ map[string]bool, _ error) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if originErr != nil || len(trusted) == 0 {
-				WriteError(w, http.StatusServiceUnavailable, "trusted_origin_unconfigured", "可信前端来源未配置")
-				return
-			}
 			originHeaders := r.Header.Values("Origin")
-			if len(originHeaders) > 1 {
-				WriteError(w, http.StatusForbidden, "origin_denied", "不允许多个 Origin 请求头")
-				return
-			}
 			if len(originHeaders) == 1 {
-				rawOrigin := originHeaders[0]
-				if rawOrigin == "" {
-					if IsMutationMethod(r.Method) {
-						WriteError(w, http.StatusForbidden, "origin_required", "写操作需要 Origin")
-					} else {
-						WriteError(w, http.StatusForbidden, "origin_denied", "此来源未获授权")
-					}
-					return
+				rawOrigin := strings.TrimSpace(originHeaders[0])
+				if rawOrigin != "" && !strings.ContainsAny(rawOrigin, "\r\n") {
+					w.Header().Set("Access-Control-Allow-Origin", rawOrigin)
+					w.Header().Set("Access-Control-Allow-Credentials", "true")
+					w.Header().Set("Vary", "Origin")
+				} else {
+					w.Header().Set("Access-Control-Allow-Origin", "*")
 				}
-				normalized, err := deployconfig.CanonicalOrigin(rawOrigin)
-				if err != nil || !trusted[normalized] {
-					WriteError(w, http.StatusForbidden, "origin_denied", "此来源未获授权")
-					return
-				}
-				w.Header().Set("Access-Control-Allow-Origin", normalized)
-				w.Header().Set("Access-Control-Allow-Credentials", "true")
-				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, X-CSRF-Token")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+			} else {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
 			}
+			allowHeaders := "Content-Type, Authorization, Idempotency-Key, X-CSRF-Token"
+			if reqHeaders := strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")); reqHeaders != "" && !strings.ContainsAny(reqHeaders, "\r\n") {
+				allowHeaders = reqHeaders
+			}
+			w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			if IsMutationMethod(r.Method) && len(originHeaders) == 0 {
-				WriteError(w, http.StatusForbidden, "origin_required", "写操作需要 Origin")
 				return
 			}
 			next.ServeHTTP(w, r)

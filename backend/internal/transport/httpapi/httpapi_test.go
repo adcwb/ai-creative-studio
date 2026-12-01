@@ -157,68 +157,66 @@ func TestOriginMiddlewareAllowlistAndPreflight(t *testing.T) {
 		WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})))
 
-	// Mutation without Origin -> 403 origin_required
+	// Mutation without Origin -> permitted with wildcard ACAO
 	recMissing := httptest.NewRecorder()
 	h.ServeHTTP(recMissing, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
-	if recMissing.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d", recMissing.Code)
+	if recMissing.Code != http.StatusOK {
+		t.Fatalf("expected 200 without Origin, got %d", recMissing.Code)
 	}
-	var env ErrorEnvelope
-	_ = json.Unmarshal(recMissing.Body.Bytes(), &env)
-	if env.Error.Code != "origin_required" {
-		t.Fatalf("expected origin_required, got %q", env.Error.Code)
+	if recMissing.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("expected wildcard ACAO without Origin, got %q", recMissing.Header().Get("Access-Control-Allow-Origin"))
 	}
 
-	// Untrusted / null / wildcard / multi-Origin -> 403 origin_denied
-	for _, bad := range []string{"null", "*", "https://evil.example.com", "http://localhost:5173/path"} {
+	// Any external or localhost Origin -> allowed and echoed with Credentials=true
+	for _, origin := range []string{"https://any.example.com", "https://studio.corp.test", "http://localhost:5173"} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
-		req.Header.Set("Origin", bad)
+		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("origin %q should be rejected with 403, got %d", bad, rec.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("origin %q should be allowed with 200, got %d", origin, rec.Code)
 		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &env)
-		if env.Error.Code != "origin_denied" {
-			t.Fatalf("origin %q expected origin_denied, got %q", bad, env.Error.Code)
+		if rec.Header().Get("Access-Control-Allow-Origin") != origin {
+			t.Fatalf("origin %q expected echoed ACAO, got %q", origin, rec.Header().Get("Access-Control-Allow-Origin"))
+		}
+		if rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+			t.Fatalf("origin %q missing Access-Control-Allow-Credentials: true", origin)
+		}
+		if rec.Header().Get("Vary") != "Origin" {
+			t.Fatalf("origin %q missing Vary: Origin", origin)
 		}
 	}
 
-	reqMulti := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
-	reqMulti.Header.Add("Origin", "http://localhost:5173")
-	reqMulti.Header.Add("Origin", "https://studio.corp.test")
-	recMulti := httptest.NewRecorder()
-	h.ServeHTTP(recMulti, reqMulti)
-	if recMulti.Code != http.StatusForbidden {
-		t.Fatalf("multiple Origin headers should return 403, got %d", recMulti.Code)
-	}
-
-	// Trusted Origin OPTIONS preflight -> 204 + exact Origin echoed + Credentials=true
+	// Preflight OPTIONS -> 204 + echoed Access-Control-Request-Headers
 	reqPreflight := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
-	reqPreflight.Header.Set("Origin", "https://studio.corp.test")
+	reqPreflight.Header.Set("Origin", "https://arbitrary.panel.local:8443")
+	reqPreflight.Header.Set("Access-Control-Request-Headers", "Content-Type, X-CSRF-Token, X-Custom-Header")
 	recPreflight := httptest.NewRecorder()
 	h.ServeHTTP(recPreflight, reqPreflight)
 	if recPreflight.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 preflight, got %d", recPreflight.Code)
 	}
-	if recPreflight.Header().Get("Access-Control-Allow-Origin") != "https://studio.corp.test" {
+	if recPreflight.Header().Get("Access-Control-Allow-Origin") != "https://arbitrary.panel.local:8443" {
 		t.Fatalf("unexpected ACAO header: %q", recPreflight.Header().Get("Access-Control-Allow-Origin"))
 	}
 	if recPreflight.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatal("missing Access-Control-Allow-Credentials: true")
 	}
+	if recPreflight.Header().Get("Access-Control-Allow-Headers") != "Content-Type, X-CSRF-Token, X-Custom-Header" {
+		t.Fatalf("unexpected ACAH header: %q", recPreflight.Header().Get("Access-Control-Allow-Headers"))
+	}
 	if recPreflight.Header().Get("Vary") != "Origin" {
 		t.Fatal("missing Vary: Origin")
 	}
 
-	// Unconfigured origin -> 503 trusted_origin_unconfigured
+	// Unconfigured origin list still passes requests cleanly
 	hUnconf := WithDiagnostics(WithOrigin(nil, errors.New("missing"))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})))
 	recUnconf := httptest.NewRecorder()
 	hUnconf.ServeHTTP(recUnconf, httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil))
-	if recUnconf.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503, got %d", recUnconf.Code)
+	if recUnconf.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", recUnconf.Code)
 	}
 }
 

@@ -170,9 +170,6 @@ func run(parent context.Context) (resultErr error) {
 		env("FRONTEND_ORIGIN", "http://localhost:5173"),
 		strings.Split(os.Getenv("AUTH_ALLOWED_ORIGINS"), ","),
 	)
-	if originErr != nil {
-		return originErr
-	}
 
 	router := httpapi.NewRouter(httpapi.RouterConfig{
 		HealthService:     healthapp.NewService(httpapi.BuildRevision, pinger),
