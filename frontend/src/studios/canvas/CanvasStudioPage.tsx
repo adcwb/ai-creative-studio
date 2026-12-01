@@ -65,10 +65,10 @@ const canvasNodeTypes = {
 }
 
 const COMPARE_SLOTS = [
-  { slot_code: 'canvas_text_to_image', label: 'Flux / SDXL' },
-  { slot_code: 'image_generate', label: 'Seedream 3.0' },
-  { slot_code: 'canvas_ref_generate', label: 'Ref Consistency' },
-  { slot_code: 'canvas_cutout', label: 'Cutout / Inpaint' },
+  { slot_code: 'canvas.image_fast', label: 'Flux / SDXL' },
+  { slot_code: 'canvas.image_hq', label: 'Seedream 3.0' },
+  { slot_code: 'canvas.image_inpaint', label: 'Inpaint / Edit' },
+  { slot_code: 'canvas.image_cutout', label: 'Cutout' },
 ]
 
 export function CanvasStudioPage() {
@@ -94,8 +94,8 @@ export function CanvasStudioPage() {
   const [aspectRatio, setAspectRatio] = useState('16:9')
   const [resolution, setResolution] = useState('1k')
   const [selectedSlots, setSelectedSlots] = useState<string[]>([
-    'canvas_text_to_image',
-    'image_generate',
+    'canvas.image_fast',
+    'canvas.image_hq',
   ])
   const [edgeKind, setEdgeKind] = useState<CanvasEdgeKind>('character_ref')
   const [sourceNodeId, setSourceNodeId] = useState('')
@@ -188,6 +188,34 @@ export function CanvasStudioPage() {
     [],
   )
 
+  const handleUpdateNodeData = useCallback(
+    async (nodeId: string, patch: Record<string, unknown>) => {
+      const boardId = activeBoardIdRef.current
+      const target = nodesRef.current.find((n) => n.id === nodeId)
+      if (!boardId || !target) return
+      setError(null)
+      try {
+        const nextData = { ...(target.data_json ?? {}), ...patch }
+        const updated = await updateCanvasNode(boardId, nodeId, { data_json: nextData })
+        setBackendNodes((prev) => {
+          const next = prev.map((n) => (n.id === nodeId ? updated : n))
+          nodesRef.current = next
+          return next
+        })
+        setFlowNodes((prev) =>
+          prev.map((n) =>
+            n.id === nodeId
+              ? { ...n, data: { ...n.data, rawData: updated.data_json ?? nextData } }
+              : n,
+          ),
+        )
+      } catch (err) {
+        setError(err)
+      }
+    },
+    [],
+  )
+
   const syncFlowNodes = useCallback(
     (items: CanvasNode[]) => {
       nodesRef.current = items
@@ -206,11 +234,12 @@ export function CanvasStudioPage() {
             onTriggerInpaint: handleTriggerInpaint,
             onOpenLayerEditor: handleOpenLayerEditor,
             onDeleteNode: handleDeleteNode,
+            onUpdateNodeData: handleUpdateNodeData,
           },
         })),
       )
     },
-    [handleDeleteNode, handleOpenLayerEditor, handleTriggerInpaint],
+    [handleDeleteNode, handleOpenLayerEditor, handleTriggerInpaint, handleUpdateNodeData],
   )
 
   const loadSnapshot = useCallback(
@@ -445,6 +474,10 @@ export function CanvasStudioPage() {
     event.preventDefault()
     try {
       const asset = JSON.parse(raw) as StudioAssetItem
+      if (!asset.media_url) {
+        setNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
       const rect = event.currentTarget.getBoundingClientRect()
       const posX = Math.max(40, Math.round(event.clientX - rect.left))
       const posY = Math.max(40, Math.round(event.clientY - rect.top))
@@ -460,7 +493,8 @@ export function CanvasStudioPage() {
           asset_id: asset.id,
           asset_name: asset.name,
           asset_kind: asset.kind,
-          asset_url: `s3://studio/assets/${asset.id}`,
+          asset_url: asset.media_url,
+          asset_version: asset.locked_version,
         },
       })
       syncFlowNodes([...backendNodes, created])
@@ -861,6 +895,9 @@ export function CanvasStudioPage() {
       {inpaintingNode && (
         <MaskInpaintModal
           nodeTitle={inpaintingNode.title || inpaintingNode.id}
+          imageUrl={String(
+            inpaintingNode.data_json?.asset_url ?? inpaintingNode.data_json?.image_url ?? '',
+          )}
           defaultPrompt={prompt}
           busy={busy}
           onClose={() => setInpaintingNode(null)}

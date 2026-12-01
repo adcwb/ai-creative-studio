@@ -16,7 +16,7 @@ import (
 )
 
 // DramaScriptGenerator implements dramaapp.ScriptGenerator backed by configured LLM slots
-// ("drama.script" -> "copilot.planner") with a deterministic structured fallback when offline.
+// ("drama.script_writer" / "drama.storyboard_director" -> "copilot.planner") with a deterministic structured fallback when offline.
 type DramaScriptGenerator struct {
 	resolver   SlotResolver
 	httpClient *http.Client
@@ -32,7 +32,7 @@ func NewDramaScriptGenerator(resolver SlotResolver, client *http.Client) *DramaS
 }
 
 func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.GenerateScriptRequest) (*dramaapp.GeneratedScriptResult, error) {
-	if slot := g.resolveLiveSlot(ctx); slot != nil {
+	if slot := g.resolveLiveSlot(ctx, "drama.script_writer"); slot != nil {
 		prompt := fmt.Sprintf(
 			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，输出严格 JSON（不加 markdown 代码块）：\n"+
 				`{"episode_title":"第1集 ...","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":4,"aspect_ratio":"16:9"}}]}`,
@@ -50,7 +50,7 @@ func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.
 }
 
 func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req dramaapp.GenerateStoryboardRequest) (*dramaapp.GenerateStoryboardResult, error) {
-	if slot := g.resolveLiveSlot(ctx); slot != nil {
+	if slot := g.resolveLiveSlot(ctx, "drama.storyboard_director"); slot != nil {
 		paraBytes, _ := json.Marshal(req.Paragraphs)
 		prompt := fmt.Sprintf(
 			"你是漫剧分镜导演。将系列《%s》分集《%s》的剧本段落 %s 拆解为逐镜十要素分镜数组，输出严格 JSON："+
@@ -68,11 +68,11 @@ func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req drama
 	return buildStructuredStoryboardFallback(req.Paragraphs), nil
 }
 
-func (g *DramaScriptGenerator) resolveLiveSlot(ctx context.Context) *catalogapp.ResolvedSlotExecution {
+func (g *DramaScriptGenerator) resolveLiveSlot(ctx context.Context, primarySlot string) *catalogapp.ResolvedSlotExecution {
 	if g.resolver == nil {
 		return nil
 	}
-	for _, code := range []string{"drama.script", "copilot.planner"} {
+	for _, code := range []string{primarySlot, "copilot.planner"} {
 		slot, err := g.resolver.ResolveSlotExecution(ctx, code)
 		if err == nil && slot != nil && slot.Provider.BaseURL != "" && slot.APIKey != "" {
 			return slot

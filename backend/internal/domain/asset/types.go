@@ -10,6 +10,8 @@ const (
 	KindProp      AssetKind = "prop"
 	KindBrand     AssetKind = "brand"
 	KindAudio     AssetKind = "audio"
+	KindImage     AssetKind = "image"
+	KindVideo     AssetKind = "video"
 )
 
 type Asset struct {

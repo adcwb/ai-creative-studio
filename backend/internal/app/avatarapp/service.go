@@ -131,10 +131,7 @@ func (s *Service) CreateScienceVideoJob(ctx context.Context, actor iam.SubjectCo
 	if engineMode == "" {
 		engineMode = prof.PreferredEngine
 	}
-	slotCode := "avatar_lipsync_musetalk"
-	if engineMode == avatar.EngineEchoMimicV2 {
-		slotCode = "avatar_portrait_echomimic"
-	}
+	slotCode := "avatar.lipsync_hd"
 
 	taskID := "task_" + id
 	if s.tasks != nil {

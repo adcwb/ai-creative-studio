@@ -63,6 +63,15 @@ func (m *mockDramaStoreHTTP) CreateSeries(_ context.Context, s drama.Series) (*d
 	m.series[s.ID] = s
 	return &s, nil
 }
+func (m *mockDramaStoreHTTP) UpdateSeries(_ context.Context, s drama.Series) (*drama.Series, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.series[s.ID]; !ok {
+		return nil, drama.ErrNotFound("not found")
+	}
+	m.series[s.ID] = s
+	return &s, nil
+}
 func (m *mockDramaStoreHTTP) ListAssets(_ context.Context, sid string) ([]drama.BibleAsset, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

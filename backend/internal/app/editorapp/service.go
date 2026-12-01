@@ -315,7 +315,7 @@ func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext
 		}
 	}
 	p.LastRenderTaskID = taskID
-	p.LastRenderURL = fmt.Sprintf("s3://studio/renders/%s/%s.mp4", p.ID, taskID)
+	p.LastRenderURL = ""
 	p.UpdatedAt = time.Now().UTC()
 	updated, err := s.store.UpdateProject(ctx, *p)
 	if err != nil {

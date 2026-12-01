@@ -45,7 +45,7 @@ describe('AudioStudioPage', () => {
               scope: 'company',
               name: '企业知性旁白',
               language: 'zh-CN',
-              engine: 'cosyvoice',
+              engine: 'cosyvoice_2',
               reference_duration_sec: 8,
               tags: ['旁白'],
               is_builtin: true,
@@ -65,7 +65,7 @@ describe('AudioStudioPage', () => {
             scope: 'self',
             name: '技术布道师',
             language: 'zh-CN',
-            engine: 'cosyvoice',
+            engine: 'cosyvoice_2',
             reference_audio_url: 's3://studio/voices/evangelist-8s.wav',
             reference_duration_sec: 8,
             tags: [],
@@ -221,20 +221,27 @@ describe('AudioStudioPage', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '提交零样本克隆' }))
     await waitFor(() => expect(screen.getByText('技术布道师')).toBeTruthy())
+    const voicePost = fetchMock.mock.calls.find(
+      ([u, opts]) => String(u).endsWith('/api/v1/audio/voices') && (opts?.method ?? 'GET') === 'POST',
+    )
+    expect(JSON.parse(String(voicePost?.[1]?.body ?? '{}')).engine).toBe('cosyvoice_2')
 
     // Switch to Dubbing Studio tab -> check waveform canvas, synthesize, and push to editor
     fireEvent.click(screen.getByText('多角色台词合成台'))
     await waitFor(() => expect(screen.getByTestId('audio-waveform-canvas')).toBeTruthy())
+    expect(screen.getByLabelText('语速')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '合成该句配音' }))
     await waitFor(() => expect(screen.getByText(/task_tts_99/)).toBeTruthy())
     const pushBtn = await waitFor(() => screen.getByRole('button', { name: '发送至快剪时间轴' }))
     fireEvent.click(pushBtn)
     await waitFor(() => expect(screen.getByText(/已发送至快剪时间轴: 春季快剪工程/)).toBeTruthy())
 
-    // Switch to ASR Transcription tab and export SRT
+    // Switch to ASR Transcription tab, export SRT, and push subtitles to editor
     fireEvent.click(screen.getByText('智能听写转录台'))
     await waitFor(() => expect(screen.getByText('0-600ms')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '导出 SRT' }))
     await waitFor(() => expect(screen.getByText(/00:00:00,000 --> 00:00:02,200/)).toBeTruthy())
-  })
+    fireEvent.click(screen.getByRole('button', { name: '字幕推入剪辑台' }))
+    await waitFor(() => expect(screen.getByText(/已将字幕推入剪辑台: 春季快剪工程/)).toBeTruthy())
+  }, 15000)
 })

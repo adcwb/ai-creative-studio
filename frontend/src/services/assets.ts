@@ -1,7 +1,7 @@
 import { request } from '../api'
 
 export type LibraryAssetScope = 'self' | 'group' | 'dept' | 'company'
-export type LibraryAssetKind = 'character' | 'scene' | 'prop' | 'brand' | 'audio'
+export type LibraryAssetKind = 'character' | 'scene' | 'prop' | 'brand' | 'audio' | 'image' | 'video'
 
 export interface LibraryAssetRecord {
   id: string

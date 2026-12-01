@@ -105,6 +105,16 @@ type SubmitTaskInput struct {
 	Params         catalog.TaskRequestParams `json:"params"`
 }
 
+// SubmitLocalTaskInput queues a local system execution task (e.g. editor.render_mp4) without a model slot binding.
+type SubmitLocalTaskInput struct {
+	IdempotencyKey string                    `json:"idempotency_key"`
+	WorkspaceID    string                    `json:"workspace_id"`
+	GroupID        *string                   `json:"group_id,omitempty"`
+	Kind           string                    `json:"kind"`
+	Priority       int                       `json:"priority,omitempty"`
+	Params         catalog.TaskRequestParams `json:"params"`
+}
+
 // EnqueueTaskRecord carries validated DB fields for single-transaction idempotent task creation.
 type EnqueueTaskRecord struct {
 	ID             string

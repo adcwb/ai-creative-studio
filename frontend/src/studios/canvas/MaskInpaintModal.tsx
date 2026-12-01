@@ -8,6 +8,7 @@ import { useI18n } from '../../i18n'
 
 interface MaskInpaintModalProps {
   nodeTitle: string
+  imageUrl?: string
   defaultPrompt?: string
   busy?: boolean
   onClose: () => void
@@ -18,10 +19,11 @@ const CANVAS_WIDTH = 512
 const CANVAS_HEIGHT = 320
 
 /**
- * Interactive Canvas brush modal for painting white-on-black inpainting masks.
+ * Interactive Canvas brush modal for painting white-on-black inpainting masks over an optional reference image.
  */
 export function MaskInpaintModal({
   nodeTitle,
+  imageUrl = '',
   defaultPrompt = '',
   busy = false,
   onClose,
@@ -32,14 +34,16 @@ export function MaskInpaintModal({
   const drawingRef = useRef(false)
   const [brushSize, setBrushSize] = useState(28)
   const [prompt, setPrompt] = useState(defaultPrompt)
+  const isRenderableImage = Boolean(
+    imageUrl && /^(https?:\/\/|blob:|data:image\/|\/)/i.test(imageUrl),
+  )
 
   const resetMaskCanvas = useCallback(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    ctx.fillStyle = '#111827'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
   }, [])
 
   useEffect(() => {
@@ -67,9 +71,23 @@ export function MaskInpaintModal({
     let maskData = 'data:image/png;base64,mask'
     if (canvas) {
       try {
-        const exported = canvas.toDataURL('image/png')
-        if (exported && exported.startsWith('data:image/')) {
-          maskData = exported
+        const offscreen = document.createElement('canvas')
+        offscreen.width = canvas.width
+        offscreen.height = canvas.height
+        const offCtx = offscreen.getContext('2d')
+        if (offCtx) {
+          offCtx.fillStyle = '#000000'
+          offCtx.fillRect(0, 0, offscreen.width, offscreen.height)
+          offCtx.drawImage(canvas, 0, 0)
+          const exported = offscreen.toDataURL('image/png')
+          if (exported && exported.startsWith('data:image/')) {
+            maskData = exported
+          }
+        } else {
+          const exported = canvas.toDataURL('image/png')
+          if (exported && exported.startsWith('data:image/')) {
+            maskData = exported
+          }
         }
       } catch {
         // jsdom without canvas backend keeps fallback mask token
@@ -100,34 +118,59 @@ export function MaskInpaintModal({
           </div>
         </div>
 
-        <canvas
-          ref={canvasRef}
-          data-testid="inpaint-mask-canvas"
-          width={CANVAS_WIDTH}
-          height={CANVAS_HEIGHT}
-          onPointerDown={(e) => {
-            drawingRef.current = true
-            paintAt(e)
-          }}
-          onPointerMove={(e) => {
-            if (drawingRef.current) paintAt(e)
-          }}
-          onPointerUp={() => {
-            drawingRef.current = false
-          }}
-          onPointerLeave={() => {
-            drawingRef.current = false
-          }}
+        <div
           style={{
+            position: 'relative',
             width: '100%',
             height: 240,
             borderRadius: 8,
             border: '1px solid var(--studio-border)',
             background: '#111827',
-            cursor: 'crosshair',
-            touchAction: 'none',
+            overflow: 'hidden',
           }}
-        />
+        >
+          {isRenderableImage && (
+            <img
+              src={imageUrl}
+              alt={nodeTitle}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                pointerEvents: 'none',
+              }}
+            />
+          )}
+          <canvas
+            ref={canvasRef}
+            data-testid="inpaint-mask-canvas"
+            width={CANVAS_WIDTH}
+            height={CANVAS_HEIGHT}
+            onPointerDown={(e) => {
+              drawingRef.current = true
+              paintAt(e)
+            }}
+            onPointerMove={(e) => {
+              if (drawingRef.current) paintAt(e)
+            }}
+            onPointerUp={() => {
+              drawingRef.current = false
+            }}
+            onPointerLeave={() => {
+              drawingRef.current = false
+            }}
+            style={{
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              background: 'transparent',
+              cursor: 'crosshair',
+              touchAction: 'none',
+            }}
+          />
+        </div>
 
         <StudioField label={t('重绘提示词')}>
           {(props) => (

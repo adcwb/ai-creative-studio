@@ -21,6 +21,7 @@ import {
   listDramaSeries,
   listDramaShots,
   pushEpisodeToEditor,
+  updateDramaSeries,
   upsertBibleAsset,
   upsertDramaShot,
   type AssetKind,
@@ -56,6 +57,8 @@ export function DramaStudioPage() {
   const [seriesList, setSeriesList] = useState<DramaSeries[]>([])
   const [activeSeriesId, setActiveSeriesId] = useState('')
   const [newSeriesTitle, setNewSeriesTitle] = useState('')
+  const [worldSettingInput, setWorldSettingInput] = useState('')
+  const [styleGuideInput, setStyleGuideInput] = useState('')
   const [assets, setAssets] = useState<BibleAsset[]>([])
   const [episodes, setEpisodes] = useState<DramaEpisode[]>([])
   const [activeEpisodeId, setActiveEpisodeId] = useState('')
@@ -76,11 +79,10 @@ export function DramaStudioPage() {
   const [assetVoiceId, setAssetVoiceId] = useState('voice_corp_narrator')
   const [assetDesc, setAssetDesc] = useState('')
 
-  // Quick add shot form
+  // Ten-element shot creation & editing form
+  const [editingShotId, setEditingShotId] = useState<string | null>(null)
   const [shotTitle, setShotTitle] = useState('')
-  const [shotAction, setShotAction] = useState('')
-  const [shotDialogue, setShotDialogue] = useState('')
-  const [shotDuration, setShotDuration] = useState('4')
+  const [shotTen, setShotTen] = useState<TenElements>({ ...EMPTY_TEN })
 
   // LLM scene-to-script & auto-storyboard state
   const [sceneIdea, setSceneIdea] = useState('')
@@ -105,6 +107,8 @@ export function DramaStudioPage() {
   const loadSeriesDetail = useCallback(
     async (seriesId: string) => {
       if (!seriesId) {
+        setWorldSettingInput('')
+        setStyleGuideInput('')
         setAssets([])
         setEpisodes([])
         setActiveEpisodeId('')
@@ -114,6 +118,8 @@ export function DramaStudioPage() {
       setError(null)
       try {
         const detail = await getDramaSeriesDetail(seriesId)
+        setWorldSettingInput(detail.series.world_setting ?? '')
+        setStyleGuideInput(detail.series.style_guide ?? '')
         setAssets(detail.assets ?? [])
         setEpisodes(detail.episodes ?? [])
         const firstEp = detail.episodes?.[0]?.id ?? ''
@@ -223,37 +229,75 @@ export function DramaStudioPage() {
     }
   }
 
-  const handleAddShot = async () => {
-    if (!activeEpisodeId || (!shotTitle.trim() && !shotAction.trim())) return
+  const handleSaveSeriesMeta = async () => {
+    if (!activeSeriesId) return
     setBusy(true)
     setError(null)
     try {
-      const firstChar = assets.find((a) => a.kind === 'character')
-      const created = await upsertDramaShot(activeEpisodeId, {
-        sequence_no: shots.length + 1,
-        source_paragraph_id: activeParagraphId,
-        title: shotTitle.trim() || shotAction.trim(),
-        ten_elements_json: {
-          ...EMPTY_TEN,
-          subject_action: shotAction.trim() || shotTitle.trim(),
-          dialogue: shotDialogue.trim(),
-          duration_sec: Number(shotDuration) || 4,
-        },
-        pinned_assets_json: firstChar
-          ? [
-              {
-                asset_id: firstChar.id,
-                asset_kind: firstChar.kind,
-                pinned_version: firstChar.locked_version,
-                voice_id: firstChar.voice_id,
-              },
-            ]
-          : [],
+      const updated = await updateDramaSeries(activeSeriesId, {
+        world_setting: worldSettingInput,
+        style_guide: styleGuideInput,
       })
-      setShots((prev) => [...prev, created])
+      setSeriesList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+      setEngineNotice(t('已保存世界观与风格指南'))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleStartEditShot = (sh: DramaShot) => {
+    setEditingShotId(sh.id)
+    setShotTitle(sh.title)
+    setShotTen({ ...EMPTY_TEN, ...sh.ten_elements_json })
+  }
+
+  const handleCancelEditShot = () => {
+    setEditingShotId(null)
+    setShotTitle('')
+    setShotTen({ ...EMPTY_TEN })
+  }
+
+  const handleAddShot = async () => {
+    if (!activeEpisodeId || (!shotTitle.trim() && !shotTen.subject_action.trim())) return
+    setBusy(true)
+    setError(null)
+    try {
+      const existing = editingShotId ? shots.find((s) => s.id === editingShotId) : undefined
+      const firstChar = assets.find((a) => a.kind === 'character')
+      const saved = await upsertDramaShot(activeEpisodeId, {
+        id: existing?.id,
+        sequence_no: existing?.sequence_no ?? shots.length + 1,
+        source_paragraph_id: existing?.source_paragraph_id ?? activeParagraphId,
+        title: shotTitle.trim() || shotTen.subject_action.trim(),
+        ten_elements_json: {
+          ...shotTen,
+          subject_action: shotTen.subject_action.trim() || shotTitle.trim(),
+          duration_sec: Number(shotTen.duration_sec) || 4,
+        },
+        pinned_assets_json:
+          existing?.pinned_assets_json ??
+          (firstChar
+            ? [
+                {
+                  asset_id: firstChar.id,
+                  asset_kind: firstChar.kind,
+                  pinned_version: firstChar.locked_version,
+                  voice_id: firstChar.voice_id,
+                },
+              ]
+            : []),
+        candidates_json: existing?.candidates_json,
+        selected_candidate_id: existing?.selected_candidate_id,
+        status: existing?.status,
+      })
+      setShots((prev) =>
+        existing ? prev.map((s) => (s.id === saved.id ? saved : s)) : [...prev, saved],
+      )
+      setEditingShotId(null)
       setShotTitle('')
-      setShotAction('')
-      setShotDialogue('')
+      setShotTen({ ...EMPTY_TEN })
     } catch (err) {
       setError(err)
     } finally {
@@ -272,12 +316,12 @@ export function DramaStudioPage() {
     }
   }
 
-  const handleGenerateCandidate = async (shotId: string) => {
+  const handleGenerateCandidate = async (shotId: string, kind: 'image' | 'video') => {
     if (!activeEpisodeId) return
     setBusy(true)
     setError(null)
     try {
-      const res = await generateShotCandidate(activeEpisodeId, shotId)
+      const res = await generateShotCandidate(activeEpisodeId, shotId, { kind })
       setShots((prev) => prev.map((s) => (s.id === res.shot.id ? res.shot : s)))
     } catch (err) {
       setError(err)
@@ -358,13 +402,17 @@ export function DramaStudioPage() {
     event.preventDefault()
     try {
       const dropped = JSON.parse(raw) as StudioAssetItem
+      if (!dropped.media_url) {
+        setEngineNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
       const mappedKind: AssetKind =
         dropped.kind === 'scene' || dropped.kind === 'prop' ? dropped.kind : 'character'
       const saved = await upsertBibleAsset(activeSeriesId, {
         kind: mappedKind,
         name: dropped.name,
         description: dropped.meta || dropped.id,
-        ref_image_urls: [`s3://studio/assets/${dropped.id}`],
+        ref_image_urls: [dropped.media_url],
       })
       setAssets((prev) => [...prev, saved])
     } catch (err) {
@@ -611,28 +659,112 @@ export function DramaStudioPage() {
                   </StudioField>
                   <StudioField label={t('时长（秒）')}>
                     {(props) => (
-                      <StudioInput {...props} type="number" value={shotDuration} onChange={setShotDuration} />
+                      <StudioInput
+                        {...props}
+                        type="number"
+                        value={String(shotTen.duration_sec)}
+                        onChange={(val) =>
+                          setShotTen((prev) => ({ ...prev, duration_sec: Number(val) || 4 }))
+                        }
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('景别')}>
+                    {(props) => (
+                      <StudioInput
+                        {...props}
+                        value={shotTen.shot_size}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, shot_size: val }))}
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('机位角度')}>
+                    {(props) => (
+                      <StudioInput
+                        {...props}
+                        value={shotTen.camera_angle}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, camera_angle: val }))}
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('运镜方式')}>
+                    {(props) => (
+                      <StudioInput
+                        {...props}
+                        value={shotTen.camera_movement}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, camera_movement: val }))}
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('光影风格')}>
+                    {(props) => (
+                      <StudioInput
+                        {...props}
+                        value={shotTen.lighting}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, lighting: val }))}
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('场景氛围')}>
+                    {(props) => (
+                      <StudioInput
+                        {...props}
+                        value={shotTen.atmosphere}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, atmosphere: val }))}
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('环境音效')}>
+                    {(props) => (
+                      <StudioInput
+                        {...props}
+                        value={shotTen.sound_fx}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, sound_fx: val }))}
+                      />
+                    )}
+                  </StudioField>
+                  <StudioField label={t('画幅比例')}>
+                    {(props) => (
+                      <StudioSelect
+                        id={props.id}
+                        value={shotTen.aspect_ratio}
+                        options={['16:9', '9:16', '1:1', '4:3', '3:4'].map((r) => ({ label: r, value: r }))}
+                        onChange={(val) => setShotTen((prev) => ({ ...prev, aspect_ratio: val }))}
+                      />
                     )}
                   </StudioField>
                 </div>
                 <StudioField label={t('主体动作与画面调度')}>
                   {(props) => (
-                    <StudioInput {...props} value={shotAction} onChange={setShotAction} />
+                    <StudioInput
+                      {...props}
+                      value={shotTen.subject_action}
+                      onChange={(val) => setShotTen((prev) => ({ ...prev, subject_action: val }))}
+                    />
                   )}
                 </StudioField>
                 <StudioField label={t('镜头对白 / 旁白')}>
                   {(props) => (
-                    <StudioInput {...props} value={shotDialogue} onChange={setShotDialogue} />
+                    <StudioInput
+                      {...props}
+                      value={shotTen.dialogue}
+                      onChange={(val) => setShotTen((prev) => ({ ...prev, dialogue: val }))}
+                    />
                   )}
                 </StudioField>
-                <StudioButton
-                  variant="primary"
-                  disabled={!activeEpisodeId}
-                  loading={busy}
-                  onClick={() => void handleAddShot()}
-                >
-                  {t('新增十要素分镜')}
-                </StudioButton>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <StudioButton
+                    variant="primary"
+                    disabled={!activeEpisodeId}
+                    loading={busy}
+                    onClick={() => void handleAddShot()}
+                  >
+                    {editingShotId ? t('保存分镜修改') : t('新增十要素分镜')}
+                  </StudioButton>
+                  {editingShotId && (
+                    <StudioButton onClick={handleCancelEditShot}>{t('取消编辑')}</StudioButton>
+                  )}
+                </div>
 
                 {shots.map((sh) => {
                   const isLinked = sh.source_paragraph_id !== '' && sh.source_paragraph_id === activeParagraphId
@@ -659,7 +791,10 @@ export function DramaStudioPage() {
                       {sh.ten_elements_json.dialogue && (
                         <div style={{ fontSize: 12 }}>{`${t('台词')}: ${sh.ten_elements_json.dialogue}`}</div>
                       )}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      <div
+                        style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {sh.pinned_assets_json.map((pin) => (
                           <StudioTag key={pin.asset_id} tone="warning">
                             {`${pin.asset_id} @ v${pin.pinned_version}`}
@@ -668,8 +803,20 @@ export function DramaStudioPage() {
                         {sh.candidates_json.length > 0 && (
                           <StudioTag tone="success">{`${sh.candidates_json.length} ${t('组候选生成')}`}</StudioTag>
                         )}
-                        <StudioButton size="small" onClick={() => void handleGenerateCandidate(sh.id)}>
-                          {t('抽卡生成首尾帧/视频')}
+                        <StudioButton size="small" onClick={() => handleStartEditShot(sh)}>
+                          {t('编辑')}
+                        </StudioButton>
+                        <StudioButton
+                          size="small"
+                          onClick={() => void handleGenerateCandidate(sh.id, 'image')}
+                        >
+                          {t('生成首尾帧')}
+                        </StudioButton>
+                        <StudioButton
+                          size="small"
+                          onClick={() => void handleGenerateCandidate(sh.id, 'video')}
+                        >
+                          {t('生成镜头视频')}
                         </StudioButton>
                       </div>
                     </div>
@@ -681,6 +828,33 @@ export function DramaStudioPage() {
 
           {/* Right Column: Fixed Story Bible Assets */}
           <div className="studio-drama-col">
+            <StudioCard title={t('世界观与视觉风格设定')}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <StudioField label={t('世界观设定')}>
+                  {(props) => (
+                    <StudioTextArea
+                      {...props}
+                      rows={2}
+                      value={worldSettingInput}
+                      onChange={setWorldSettingInput}
+                    />
+                  )}
+                </StudioField>
+                <StudioField label={t('视觉风格指南')}>
+                  {(props) => (
+                    <StudioTextArea
+                      {...props}
+                      rows={2}
+                      value={styleGuideInput}
+                      onChange={setStyleGuideInput}
+                    />
+                  )}
+                </StudioField>
+                <StudioButton loading={busy} onClick={() => void handleSaveSeriesMeta()}>
+                  {t('保存世界观与风格')}
+                </StudioButton>
+              </div>
+            </StudioCard>
             <StudioCard title={t('故事圣经固定资产锁控')} eyebrow={`${assets.length} ${t('项设定')}`}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <StudioField label={t('资产类型')}>

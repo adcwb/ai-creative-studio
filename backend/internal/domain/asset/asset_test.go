@@ -15,4 +15,14 @@ func TestValidateAssetScopesAndKinds(t *testing.T) {
 	if a.ScopeLevel != 5 || a.LockedVersion != 1 {
 		t.Fatalf("unexpected normalized asset: %+v", a)
 	}
+
+	img := Asset{
+		Kind:      KindImage,
+		ScopeCode: "self",
+		Name:      "渲染成片主图",
+		MediaURL:  "s3://studio/assets/render.png",
+	}
+	if err := ValidateAsset(&img); err != nil {
+		t.Fatalf("expected valid image asset, got %v", err)
+	}
 }

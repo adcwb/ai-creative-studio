@@ -821,6 +821,61 @@ func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in S
 	})
 }
 
+var localTaskKinds = map[string]bool{
+	"editor.render_mp4": true,
+}
+
+// SubmitLocalTask queues a local execution task (such as editor.render_mp4) into ai_tasks without requiring a model slot binding.
+func (s *Service) SubmitLocalTask(ctx context.Context, actor iam.SubjectContext, in SubmitLocalTaskInput) (*catalog.Task, bool, error) {
+	if actor.UserID == "" {
+		return nil, false, iam.NewError(401, "authentication_required", "需要登录后才能提交本地任务")
+	}
+	if !iam.HasPermission(actor.Access, "project:workspace:write") &&
+		!iam.HasPermission(actor.Access, PermissionCatalogExecute) &&
+		!iam.HasPermission(actor.Access, PermissionCatalogManage) {
+		return nil, false, iam.NewError(403, "permission_denied", "当前角色未授权提交本地执行任务")
+	}
+	kind := strings.TrimSpace(in.Kind)
+	if !localTaskKinds[kind] {
+		return nil, false, catalog.ErrInvalidInput("kind", "不支持的本地执行任务类型")
+	}
+	if strings.TrimSpace(in.IdempotencyKey) == "" {
+		return nil, false, catalog.ErrInvalidInput("idempotency_key", "必须提供幂等键 Idempotency-Key")
+	}
+	if strings.TrimSpace(in.WorkspaceID) == "" {
+		return nil, false, catalog.ErrInvalidInput("workspace_id", "必须提供所属工作空间 ID")
+	}
+
+	id, err := s.newID("tsk_")
+	if err != nil {
+		return nil, false, err
+	}
+	payloadRaw, _ := json.Marshal(in.Params)
+	var payloadMap map[string]any
+	_ = json.Unmarshal(payloadRaw, &payloadMap)
+	if payloadMap == nil {
+		payloadMap = map[string]any{}
+	}
+	deptID := actor.PrimaryDeptID
+	if deptID == "" {
+		deptID = iam.PendingDepartmentID
+	}
+	return s.store.EnqueueTask(ctx, EnqueueTaskRecord{
+		ID:             id,
+		IdempotencyKey: strings.TrimSpace(in.IdempotencyKey),
+		UserID:         actor.UserID,
+		DeptID:         deptID,
+		GroupID:        in.GroupID,
+		WorkspaceID:    strings.TrimSpace(in.WorkspaceID),
+		SlotCode:       kind,
+		CapabilityID:   "",
+		NodeID:         nil,
+		Priority:       in.Priority,
+		Payload:        payloadMap,
+		MaxAttempts:    3,
+	})
+}
+
 func (s *Service) ListTasks(ctx context.Context, actor iam.SubjectContext, adminAll bool, statusFilter string, limit int) ([]catalog.Task, error) {
 	if actor.UserID == "" {
 		return nil, iam.NewError(401, "authentication_required", "需要登录")

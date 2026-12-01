@@ -65,23 +65,6 @@ const IMAGE_PRESETS: StylePreset[] = [
   },
 ]
 
-const FALLBACK_IMAGE_SLOTS: Array<{ label: string; value: string; ratios: string[]; resolutions: string[]; maxRef: number }> = [
-  {
-    label: '文生图主力引擎 (canvas_text_to_image)',
-    value: 'canvas_text_to_image',
-    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4'],
-    resolutions: ['1k', '2k'],
-    maxRef: 4,
-  },
-  {
-    label: '图像生成标准引擎 (image_generate)',
-    value: 'image_generate',
-    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4'],
-    resolutions: ['1k', '2k'],
-    maxRef: 4,
-  },
-]
-
 /**
  * Dedicated Image Creation Studio with capability-aware parameters, presets, reference drop, and history reuse.
  */
@@ -92,8 +75,10 @@ export function ImageStudioPage() {
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [slots, setSlots] = useState<ResolvedSlotView[]>([])
+  const [slotsLoaded, setSlotsLoaded] = useState(false)
+  const [enhanceSlotBound, setEnhanceSlotBound] = useState(false)
   const [tasks, setTasks] = useState<TaskItem[]>([])
-  const [slotCode, setSlotCode] = useState('canvas_text_to_image')
+  const [slotCode, setSlotCode] = useState('')
   const [prompt, setPrompt] = useState('')
   const [negativePrompt, setNegativePrompt] = useState('')
   const [aspectRatio, setAspectRatio] = useState('16:9')
@@ -101,7 +86,7 @@ export function ImageStudioPage() {
   const [batchCount, setBatchCount] = useState('1')
   const [seed, setSeed] = useState('')
   const [refInputUrl, setRefInputUrl] = useState('')
-  const [refImages, setRefImages] = useState<Array<{ id: string; name: string; url: string }>>([])
+  const [refImages, setRefImages] = useState<Array<{ id: string; name: string; url: string; version?: number }>>([])
   const [dropActive, setDropActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -113,22 +98,35 @@ export function ImageStudioPage() {
       const [slotList, taskList] = await Promise.all([listPublicSlots(), listOwnTasks()])
       const imageSlots = slotList.filter(
         (item) =>
-          item.binding.modality === 'image_generation' ||
-          item.binding.modality === 'image_inpaint' ||
-          item.binding.slot_code.includes('image'),
+          (item.binding.modality === 'image_generation' ||
+            item.binding.modality === 'image_inpaint') &&
+          Boolean(item.primary?.id),
       )
       setSlots(imageSlots)
-      if (imageSlots[0] && !imageSlots.some((s) => s.binding.slot_code === slotCode)) {
-        setSlotCode(imageSlots[0].binding.slot_code)
+      setEnhanceSlotBound(
+        slotList.some(
+          (item) => item.binding.slot_code === 'image.prompt_enhance' && Boolean(item.primary?.id),
+        ),
+      )
+      if (imageSlots[0]) {
+        if (!imageSlots.some((s) => s.binding.slot_code === slotCode)) {
+          setSlotCode(imageSlots[0].binding.slot_code)
+        }
+      } else {
+        setSlotCode('')
       }
       setTasks(
         taskList.filter(
           (tk) =>
-            tk.slot_code.includes('image') || tk.slot_code.startsWith('canvas_'),
+            tk.slot_code.includes('image') ||
+            tk.slot_code.startsWith('canvas.') ||
+            tk.slot_code.startsWith('canvas_'),
         ),
       )
+      setSlotsLoaded(true)
     } catch (err) {
       setError(err)
+      setSlotsLoaded(true)
     }
   }, [slotCode])
 
@@ -174,8 +172,8 @@ export function ImageStudioPage() {
         value: s.binding.slot_code,
       }))
     }
-    return FALLBACK_IMAGE_SLOTS.map((s) => ({ label: s.label, value: s.value }))
-  }, [slots])
+    return [{ label: t('图像生成能力未配置，请先在管理后台绑定模型槽位'), value: '' }]
+  }, [slots, t])
 
   const handleApplyPreset = (preset: StylePreset) => {
     setPrompt(t(preset.prompt))
@@ -186,12 +184,25 @@ export function ImageStudioPage() {
     setNotice(`${t('已应用视觉模板')}: ${t(preset.title)}`)
   }
 
-  const handleEnhancePrompt = () => {
+  const handleEnhancePrompt = async () => {
     const base = prompt.trim()
-    if (!base) return
-    if (base.includes('8K')) return
-    setPrompt(`${base}，商业影棚级布光，精细材质纹理，构图稳定`)
-    setNotice(t('已优化图像提示词细节描述'))
+    if (!base || !enhanceSlotBound) return
+    setBusy(true)
+    setError(null)
+    try {
+      const task = await submitTask({
+        idempotency_key: `img_enh_${Date.now()}`,
+        workspace_id: workspaceId,
+        slot_code: 'image.prompt_enhance',
+        params: { prompt: base },
+      })
+      setTasks((prev) => [task, ...prev])
+      setNotice(t('已提交图像描述增强任务'))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleAddReferenceUrl = () => {
@@ -211,12 +222,17 @@ export function ImageStudioPage() {
     event.preventDefault()
     try {
       const asset = JSON.parse(raw) as StudioAssetItem
+      if (!asset.media_url) {
+        setNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
       setRefImages((prev) => [
         ...prev,
         {
           id: asset.id,
           name: asset.name,
-          url: `s3://studio/assets/${asset.id}`,
+          url: asset.media_url,
+          version: asset.locked_version,
         },
       ])
       setNotice(`${t('已添加参考图')}: ${asset.name}`)
@@ -226,7 +242,7 @@ export function ImageStudioPage() {
   }
 
   const handleSubmit = async () => {
-    if (!prompt.trim()) return
+    if (!prompt.trim() || !slotCode) return
     const count = Math.min(4, Math.max(1, Number(batchCount) || 1))
     setBusy(true)
     setError(null)
@@ -248,6 +264,9 @@ export function ImageStudioPage() {
               negative_prompt: negativePrompt.trim() || undefined,
               seed: baseSeed !== undefined && !Number.isNaN(baseSeed) ? baseSeed + i : undefined,
               reference_urls: refImages.map((r) => r.url),
+              reference_versions: refImages
+                .map((r) => r.version)
+                .filter((v): v is number => typeof v === 'number'),
             },
           },
         })
@@ -277,12 +296,16 @@ export function ImageStudioPage() {
   }
 
   const handleSaveToAssets = async (task: TaskItem) => {
+    const resultUrl =
+      typeof task.result_json?.media_url === 'string' && task.result_json.media_url.trim()
+        ? task.result_json.media_url.trim()
+        : ''
+    if (!resultUrl) {
+      setNotice(t('当前任务尚未产出可保存的媒体文件'))
+      return
+    }
     setError(null)
     try {
-      const resultUrl =
-        typeof task.result_json?.media_url === 'string'
-          ? task.result_json.media_url
-          : `s3://studio/renders/${task.id}.png`
       const promptText = String(
         ((task.payload_json?.params as Record<string, unknown> | undefined)?.prompt ??
           task.payload_json?.prompt ??
@@ -290,8 +313,8 @@ export function ImageStudioPage() {
       )
       await createLibraryAsset({
         workspace_id: workspaceId,
-        scope: 'dept',
-        kind: 'prop',
+        scope: 'self',
+        kind: 'image',
         name: promptText.slice(0, 28) || task.id,
         media_url: resultUrl,
         meta: task.slot_code,
@@ -327,14 +350,24 @@ export function ImageStudioPage() {
       <div className="studio-image-grid">
         <StudioCard
           title={t('图像生成控制台')}
-          eyebrow={activeSlot?.model_code || slotCode}
+          eyebrow={activeSlot?.model_code || slotCode || t('未绑定')}
           extra={
-            <StudioButton size="small" disabled={!prompt.trim()} onClick={handleEnhancePrompt}>
-              {t('增强描述词')}
+            <StudioButton
+              size="small"
+              disabled={!prompt.trim() || !enhanceSlotBound || busy}
+              title={!enhanceSlotBound ? t('提示词增强能力未配置') : undefined}
+              onClick={() => void handleEnhancePrompt()}
+            >
+              {enhanceSlotBound ? t('增强描述词') : t('提示词增强能力未配置')}
             </StudioButton>
           }
         >
           <div className="studio-form-stack">
+            {slotsLoaded && slots.length === 0 && (
+              <StudioTag tone="warning">
+                {t('图像生成能力未配置，请先在管理后台绑定模型槽位')}
+              </StudioTag>
+            )}
             <StudioField label={t('生成模型槽位')}>
               {(props) => (
                 <StudioSelect
@@ -479,7 +512,7 @@ export function ImageStudioPage() {
               variant="primary"
               block
               loading={busy}
-              disabled={!prompt.trim()}
+              disabled={!prompt.trim() || !slotCode}
               onClick={() => void handleSubmit()}
             >
               {t('生成图像')}
@@ -509,6 +542,11 @@ export function ImageStudioPage() {
                 const taskPrompt = String(params.prompt ?? task.slot_code)
                 const ratio = String(params.aspect_ratio ?? '16:9')
                 const res = String(params.resolution ?? '1k')
+                const resultUrl =
+                  typeof task.result_json?.media_url === 'string' && task.result_json.media_url.trim()
+                    ? task.result_json.media_url.trim()
+                    : ''
+                const isRenderable = /^(https?:\/\/|blob:|data:image\/|\/)/i.test(resultUrl)
                 return (
                   <div key={task.id} className="studio-image-task-card">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -523,14 +561,30 @@ export function ImageStudioPage() {
                         </StudioTag>
                       </div>
                     </div>
+                    {isRenderable && (
+                      <img
+                        src={resultUrl}
+                        alt={taskPrompt}
+                        style={{ width: '100%', maxHeight: 220, objectFit: 'cover', borderRadius: 8 }}
+                      />
+                    )}
                     <div style={{ fontSize: 13 }}>{taskPrompt}</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       <StudioButton size="small" onClick={() => handleReuseTask(task)}>
                         {t('复用参数')}
                       </StudioButton>
-                      <StudioButton size="small" onClick={() => void handleSaveToAssets(task)}>
+                      <StudioButton
+                        size="small"
+                        disabled={!resultUrl}
+                        onClick={() => void handleSaveToAssets(task)}
+                      >
                         {t('保存至素材库')}
                       </StudioButton>
+                      {resultUrl && (
+                        <a href={resultUrl} download={`${task.id}.png`}>
+                          <StudioButton size="small">{t('下载结果')}</StudioButton>
+                        </a>
+                      )}
                       <Link to="/studio/canvas">
                         <StudioButton size="small">{t('送入无限画布')}</StudioButton>
                       </Link>

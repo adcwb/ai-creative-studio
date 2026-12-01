@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -144,35 +145,57 @@ func run(parent context.Context) (resultErr error) {
 
 	component = "serve"
 	slog.Info("durable worker ready with Phase 2 task claim & lease recovery loop", "concurrency", concurrency)
-	pollTicker := time.NewTicker(2 * time.Second)
-	defer pollTicker.Stop()
-	reclaimTicker := time.NewTicker(30 * time.Second)
-	defer reclaimTicker.Stop()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-pollTicker.C:
-			claimCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			worked, claimErr := processNextTask(claimCtx, catalogRepo, time.Now().UTC())
-			cancel()
-			if claimErr != nil {
-				slog.Warn("worker task execution failed", "error", claimErr)
-			} else if worked {
-				slog.Info("worker completed queued ai_task")
+	var wg sync.WaitGroup
+	for workerIdx := 0; workerIdx < concurrency; workerIdx++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			pollTicker := time.NewTicker(2 * time.Second)
+			defer pollTicker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-pollTicker.C:
+					claimCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+					worked, claimErr := processNextTask(claimCtx, catalogRepo, time.Now().UTC())
+					cancel()
+					if claimErr != nil {
+						slog.Warn("worker task execution failed", "worker", idx, "error", claimErr)
+					} else if worked {
+						slog.Info("worker completed queued ai_task", "worker", idx)
+					}
+				}
 			}
-		case <-reclaimTicker.C:
-			reclaimCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			reclaimed, recErr := catalogRepo.ReclaimExpiredLeases(reclaimCtx, time.Now().UTC())
-			cancel()
-			if recErr != nil {
-				slog.Warn("expired lease reclaim check failed", "error", recErr)
-			} else if reclaimed > 0 {
-				slog.Info("reclaimed expired phase 2 task leases", "count", reclaimed)
+		}(workerIdx)
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		reclaimTicker := time.NewTicker(30 * time.Second)
+		defer reclaimTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-reclaimTicker.C:
+				reclaimCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				reclaimed, recErr := catalogRepo.ReclaimExpiredLeases(reclaimCtx, time.Now().UTC())
+				cancel()
+				if recErr != nil {
+					slog.Warn("expired lease reclaim check failed", "error", recErr)
+				} else if reclaimed > 0 {
+					slog.Info("reclaimed expired phase 2 task leases", "count", reclaimed)
+				}
 			}
 		}
-	}
+	}()
+
+	<-ctx.Done()
+	wg.Wait()
+	return nil
 }
 
 func workerConcurrency(raw string) (int, error) {

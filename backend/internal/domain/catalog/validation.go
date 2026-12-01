@@ -22,7 +22,7 @@ func IsValidProtocol(p Protocol) bool {
 
 func IsValidModality(m Modality) bool {
 	switch m {
-	case ModalityTextChat, ModalityImageGeneration, ModalityImageInpaint, ModalityVideoGeneration,
+	case ModalityTextChat, ModalityImageGeneration, ModalityImageInpaint, ModalityImageCutout, ModalityVideoGeneration,
 		ModalityAudioTTS, ModalityAudioASR, ModalityAvatarLipsync, ModalityAvatarRTC:
 		return true
 	default:
@@ -187,6 +187,9 @@ func ValidateRequestAgainstSpec(spec CapabilitySpec, req TaskRequestParams) erro
 	if req.RequiresInpaintMask && !spec.SupportsInpaintMask {
 		return ErrCapabilityViolation("requires_inpaint_mask", "当前模型不支持局部重绘蒙版（supportsInpaintMask=false）")
 	}
+	if req.RequiresFirstLastFrame && !spec.SupportsFirstLastFrame {
+		return ErrCapabilityViolation("requires_first_last_frame", "当前模型不支持首尾帧（supportsFirstLastFrame=false）")
+	}
 	return nil
 }
 
@@ -231,5 +234,6 @@ func SelectHealthyNode(nodes []ComputeNode, requiredEngine string, now time.Time
 
 // IsAvatarSlot reports whether the semantic slot controls restricted digital human capabilities.
 func IsAvatarSlot(slotCode string) bool {
-	return strings.HasPrefix(strings.TrimSpace(slotCode), "avatar.")
+	s := strings.TrimSpace(slotCode)
+	return strings.HasPrefix(s, "avatar.") || strings.HasPrefix(s, "avatar_")
 }

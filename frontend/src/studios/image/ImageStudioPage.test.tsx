@@ -39,7 +39,7 @@ describe('ImageStudioPage', () => {
           items: [
             {
               binding: {
-                slot_code: 'canvas_text_to_image',
+                slot_code: 'canvas.image_hq',
                 display_name: '图像生成主力',
                 modality: 'image_generation',
                 candidate_capability_ids: [],
@@ -75,10 +75,11 @@ describe('ImageStudioPage', () => {
             user_id: 'u1',
             dept_id: 'd1',
             workspace_id: 'ws_demo',
-            slot_code: 'canvas_text_to_image',
-            status: 'queued',
+            slot_code: 'canvas.image_hq',
+            status: 'succeeded',
             priority: 0,
             payload_json: { params: { prompt: '极简工业设计产品', aspect_ratio: '16:9', resolution: '1k' } },
+            result_json: { media_url: 'https://cdn.example.com/renders/tsk_img_101.png' },
             attempt: 0,
             max_attempts: 3,
             created_at: '',
@@ -94,11 +95,11 @@ describe('ImageStudioPage', () => {
             workspace_id: 'ws_demo',
             owner_user_id: 'u1',
             dept_id: 'd1',
-            scope_level: 3,
-            scope: 'dept',
-            kind: 'prop',
+            scope_level: 1,
+            scope: 'self',
+            kind: 'image',
             name: '极简工业设计产品',
-            media_url: 's3://studio/renders/tsk_img_101.png',
+            media_url: 'https://cdn.example.com/renders/tsk_img_101.png',
             locked_version: 1,
             created_at: '',
             updated_at: '',
@@ -113,6 +114,7 @@ describe('ImageStudioPage', () => {
     renderImagePage()
 
     await waitFor(() => expect(screen.getByText('图像创作工作台')).toBeTruthy())
+    await waitFor(() => expect(screen.getAllByText(/seedream-3.0/).length).toBeGreaterThan(0))
 
     fireEvent.click(screen.getByText('商业产品主视觉'))
     fireEvent.click(screen.getByRole('button', { name: '生成图像' }))
@@ -125,5 +127,26 @@ describe('ImageStudioPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存至素材库' }))
     await waitFor(() => expect(screen.getByText(/已保存至企业素材库: tsk_img_101/)).toBeTruthy())
+    const assetCall = fetchMock.mock.calls.find(
+      ([u, opts]) => String(u).endsWith('/api/v1/assets') && (opts?.method ?? 'GET') === 'POST',
+    )
+    expect(assetCall).toBeTruthy()
+    const savedPayload = JSON.parse(String(assetCall?.[1]?.body ?? '{}'))
+    expect(savedPayload.scope).toBe('self')
+    expect(savedPayload.kind).toBe('image')
+  })
+
+  it('disables generation and prompt enhancement when slots are unbound', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ items: [] }))
+    globalThis.fetch = fetchMock as typeof fetch
+    renderImagePage()
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/图像生成能力未配置/).length).toBeGreaterThan(0),
+    )
+    const generateBtn = screen.getByRole('button', { name: '生成图像' }) as HTMLButtonElement
+    expect(generateBtn.disabled).toBe(true)
+    const enhanceBtn = screen.getByRole('button', { name: '提示词增强能力未配置' }) as HTMLButtonElement
+    expect(enhanceBtn.disabled).toBe(true)
   })
 })

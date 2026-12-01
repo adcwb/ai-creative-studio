@@ -20,6 +20,7 @@ const (
 	ModalityTextChat        Modality = "text_chat"
 	ModalityImageGeneration Modality = "image_generation"
 	ModalityImageInpaint    Modality = "image_inpaint"
+	ModalityImageCutout     Modality = "image_cutout"
 	ModalityVideoGeneration Modality = "video_generation"
 	ModalityAudioTTS        Modality = "audio_tts"
 	ModalityAudioASR        Modality = "audio_asr"
@@ -104,15 +105,18 @@ type Model struct {
 
 // CapabilitySpec defines strict JSON-schema-validated physical limits for a model modality.
 type CapabilitySpec struct {
-	Modality            Modality `json:"modality"`
-	AspectRatios        []string `json:"aspectRatios,omitempty"`
-	Resolutions         []string `json:"resolutions,omitempty"`
-	Durations           []int    `json:"durations,omitempty"`
-	MaxReferenceImages  int      `json:"maxReferenceImages,omitempty"`
-	SupportsInpaintMask bool     `json:"supportsInpaintMask,omitempty"`
-	MaxPromptChars      int      `json:"maxPromptChars,omitempty"`
-	BrandIcon           string   `json:"brandIcon,omitempty"`
-	RequiredEngine      string   `json:"requiredEngine,omitempty"`
+	Modality               Modality `json:"modality"`
+	AspectRatios           []string `json:"aspectRatios,omitempty"`
+	Resolutions            []string `json:"resolutions,omitempty"`
+	Durations              []int    `json:"durations,omitempty"`
+	MaxReferenceImages     int      `json:"maxReferenceImages,omitempty"`
+	SupportsInpaintMask    bool     `json:"supportsInpaintMask,omitempty"`
+	SupportsFirstLastFrame bool     `json:"supportsFirstLastFrame,omitempty"`
+	SupportsStreaming      bool     `json:"supportsStreaming,omitempty"`
+	SupportsToolCalling    bool     `json:"supportsToolCalling,omitempty"`
+	MaxPromptChars         int      `json:"maxPromptChars,omitempty"`
+	BrandIcon              string   `json:"brandIcon,omitempty"`
+	RequiredEngine         string   `json:"requiredEngine,omitempty"`
 }
 
 // ModelCapability represents one concrete modality entry under an AI model.
@@ -140,13 +144,14 @@ type SlotBinding struct {
 
 // TaskRequestParams carries user-supplied generation parameters validated pre-flight against CapabilitySpec.
 type TaskRequestParams struct {
-	Prompt              string         `json:"prompt,omitempty"`
-	AspectRatio         string         `json:"aspect_ratio,omitempty"`
-	Resolution          string         `json:"resolution,omitempty"`
-	DurationSeconds     int            `json:"duration_seconds,omitempty"`
-	ReferenceImageCount int            `json:"reference_image_count,omitempty"`
-	RequiresInpaintMask bool           `json:"requires_inpaint_mask,omitempty"`
-	Extra               map[string]any `json:"extra,omitempty"`
+	Prompt                 string         `json:"prompt,omitempty"`
+	AspectRatio            string         `json:"aspect_ratio,omitempty"`
+	Resolution             string         `json:"resolution,omitempty"`
+	DurationSeconds        int            `json:"duration_seconds,omitempty"`
+	ReferenceImageCount    int            `json:"reference_image_count,omitempty"`
+	RequiresInpaintMask    bool           `json:"requires_inpaint_mask,omitempty"`
+	RequiresFirstLastFrame bool           `json:"requires_first_last_frame,omitempty"`
+	Extra                  map[string]any `json:"extra,omitempty"`
 }
 
 // Task represents Layer 4 single-tx PostgreSQL leased async work item.

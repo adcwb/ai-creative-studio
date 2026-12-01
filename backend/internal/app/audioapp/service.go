@@ -99,7 +99,7 @@ func (s *Service) CloneVoice(ctx context.Context, actor iam.SubjectContext, in C
 		lang = "zh-CN"
 	}
 	eng := strings.TrimSpace(in.Engine)
-	if eng == "" {
+	if eng == "" || eng == "cosyvoice" {
 		eng = "cosyvoice_2"
 	}
 	wsID := strings.TrimSpace(in.WorkspaceID)

@@ -37,6 +37,7 @@ import {
 } from '../../services/editor'
 import { useShellStore } from '../../stores/shell'
 import '../canvas/canvas.css'
+import { downloadBlob } from '../download'
 import { WaveformPreview } from './WaveformPreview'
 
 type AudioLabTab = 'voices' | 'dubbing' | 'asr'
@@ -52,6 +53,7 @@ export function AudioStudioPage() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [pushingLineId, setPushingLineId] = useState<string | null>(null)
+  const [pushingAsr, setPushingAsr] = useState(false)
 
   // Voice Workshop state
   const [voices, setVoices] = useState<VoiceProfile[]>([])
@@ -88,19 +90,21 @@ export function AudioStudioPage() {
       ])
       setVoices(vList)
       setDubbingProjects(dList)
-      if (dList[0] && !selectedDubbingId) {
-        setSelectedDubbingId(dList[0].id)
+      setSelectedDubbingId((prev) => {
+        if (prev || !dList[0]) return prev
         setDraftLines(dList[0].lines_json ?? [])
-      }
+        return dList[0].id
+      })
       setTranscripts(tList)
-      if (tList[0] && !selectedTranscriptId) {
-        setSelectedTranscriptId(tList[0].id)
+      setSelectedTranscriptId((prev) => {
+        if (prev || !tList[0]) return prev
         setDraftSegments(tList[0].segments_json ?? [])
-      }
+        return tList[0].id
+      })
     } catch (err) {
       setError(err)
     }
-  }, [selectedDubbingId, selectedTranscriptId, workspaceId])
+  }, [workspaceId])
 
   useEffect(() => {
     void refreshAll()
@@ -117,7 +121,7 @@ export function AudioStudioPage() {
         scope: voiceScope,
         name: voiceName.trim(),
         language: voiceLang,
-        engine: 'cosyvoice',
+        engine: 'cosyvoice_2',
         reference_audio_url: refAudioUrl.trim(),
         reference_duration_sec: duration,
         reference_transcript: refTranscript.trim() || undefined,
@@ -338,8 +342,64 @@ export function AudioStudioPage() {
     try {
       const text = await exportSubtitles(selectedTranscriptId, format)
       setSubtitlePreview({ format, text })
+      const activeTranscript = transcripts.find((item) => item.id === selectedTranscriptId)
+      const baseName = (activeTranscript?.title || selectedTranscriptId).replace(/[\\/:*?"<>|]/g, '_')
+      downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${baseName}.${format}`)
     } catch (err) {
       setError(err)
+    }
+  }
+
+  const handlePushTranscriptToEditor = async () => {
+    if (!selectedTranscriptId || draftSegments.length === 0) return
+    setPushingAsr(true)
+    setError(null)
+    try {
+      const existingProjects = await listEditorProjects(workspaceId)
+      const activeTranscript = transcripts.find((item) => item.id === selectedTranscriptId)
+      let targetProject = existingProjects[0]
+      if (!targetProject) {
+        targetProject = await createEditorProject({
+          workspace_id: workspaceId,
+          title: activeTranscript?.title || t('配音快剪工程'),
+        })
+      }
+      const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
+      const hasSubTrack = currentTracks.some((tr) => tr.kind === 'subtitle')
+      const baseTracks: TimelineTrack[] = hasSubTrack
+        ? currentTracks
+        : [
+            ...currentTracks,
+            { id: 'tr_subtitle', kind: 'subtitle', name: t('字幕轨'), muted: false, clips: [] },
+          ]
+      const updatedTracks = baseTracks.map((tr) => {
+        if (tr.kind !== 'subtitle') return tr
+        return {
+          ...tr,
+          clips: [
+            ...tr.clips,
+            ...draftSegments.map((seg, idx) => {
+              const duration = Math.max(200, seg.end_ms - seg.start_ms)
+              return {
+                id: `asr_sub_${seg.id || idx}_${Date.now()}`,
+                label: seg.speaker || t('旁白'),
+                start_ms: Math.max(0, seg.start_ms),
+                duration_ms: duration,
+                trim_in_ms: 0,
+                trim_out_ms: duration,
+                volume: 1,
+                text: seg.text,
+              }
+            }),
+          ],
+        }
+      })
+      const updated = await updateEditorProject(targetProject.id, { tracks_json: updatedTracks })
+      setNotice(`${t('已将字幕推入剪辑台')}: ${updated.title}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setPushingAsr(false)
     }
   }
 
@@ -565,7 +625,7 @@ export function AudioStudioPage() {
                       borderRadius: 8,
                     }}
                   >
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr 120px 100px', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr 120px 100px 90px', gap: 8 }}>
                       <StudioInput
                         value={line.character_name}
                         aria-label={`${t('角色名')} ${index + 1}`}
@@ -610,6 +670,24 @@ export function AudioStudioPage() {
                             ),
                           )
                         }
+                      />
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        max={2}
+                        className="studio-input"
+                        value={String(line.speed ?? 1)}
+                        aria-label={t('语速')}
+                        onChange={(e) => {
+                          const parsed = Number(e.target.value)
+                          const clamped = Number.isNaN(parsed)
+                            ? 1
+                            : Math.min(2, Math.max(0.5, parsed))
+                          setDraftLines((prev) =>
+                            prev.map((l) => (l.id === line.id ? { ...l, speed: clamped } : l)),
+                          )
+                        }}
                       />
                     </div>
                     <StudioTextArea
@@ -731,6 +809,14 @@ export function AudioStudioPage() {
                   onClick={() => void handleExportSubtitles('vtt')}
                 >
                   {`${t('导出')} VTT`}
+                </StudioButton>
+                <StudioButton
+                  size="small"
+                  disabled={!selectedTranscriptId || draftSegments.length === 0}
+                  loading={pushingAsr}
+                  onClick={() => void handlePushTranscriptToEditor()}
+                >
+                  {t('字幕推入剪辑台')}
                 </StudioButton>
                 <StudioButton
                   size="small"

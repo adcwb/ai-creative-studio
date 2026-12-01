@@ -100,6 +100,29 @@ func handleGetDramaSeriesDetail(svc *dramaapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleUpdateDramaSeries(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.UpdateSeriesInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		updated, err := svc.UpdateSeries(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, updated)
+	}
+}
+
 func handleUpsertDramaAsset(svc *dramaapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireDramaService(w, svc) {
@@ -219,11 +242,12 @@ func handleGenerateDramaShotCandidate(svc *dramaapp.Service) http.HandlerFunc {
 		}
 		var body struct {
 			SlotCode string `json:"slot_code,omitempty"`
+			Kind     string `json:"kind,omitempty"`
 		}
 		if r.Body != nil {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 		}
-		taskID, sh, err := svc.GenerateShotCandidate(r.Context(), subj, r.PathValue("id"), r.PathValue("shotId"), body.SlotCode)
+		taskID, sh, err := svc.GenerateShotCandidate(r.Context(), subj, r.PathValue("id"), r.PathValue("shotId"), body.SlotCode, body.Kind)
 		if err != nil {
 			writeDramaError(w, err)
 			return

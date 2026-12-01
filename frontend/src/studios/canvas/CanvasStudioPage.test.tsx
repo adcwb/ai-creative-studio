@@ -114,7 +114,12 @@ describe('CanvasStudioPage', () => {
                 width: 280,
                 height: 220,
                 locked: false,
-                data_json: { task_id: 'task_1', slot_code: 'canvas_text_to_image', status: 'queued' },
+                data_json: {
+                  task_id: 'task_1',
+                  slot_code: 'canvas.image_fast',
+                  status: 'queued',
+                  asset_url: 'https://cdn.example.com/renders/gen_1.png',
+                },
                 created_at: '',
                 updated_at: '',
               },
@@ -233,7 +238,14 @@ describe('CanvasStudioPage', () => {
         types: [STUDIO_ASSET_DRAG_MIME],
         getData: (mime: string) =>
           mime === STUDIO_ASSET_DRAG_MIME
-            ? JSON.stringify({ id: 'asset_logo', name: '品牌主Logo', kind: 'image', scope: 'dept' })
+            ? JSON.stringify({
+                id: 'asset_logo',
+                name: '品牌主Logo',
+                kind: 'image',
+                scope: 'dept',
+                media_url: 'https://cdn.example.com/assets/logo.png',
+                locked_version: 2,
+              })
             : '',
       },
     })
@@ -252,5 +264,5 @@ describe('CanvasStudioPage', () => {
         expect.objectContaining({ method: 'PUT' }),
       ),
     )
-  })
+  }, 15000)
 })

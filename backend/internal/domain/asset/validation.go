@@ -47,9 +47,9 @@ func ValidateAsset(a *Asset) error {
 		return ErrValidation("name", "资产名称不能为空")
 	}
 	switch a.Kind {
-	case KindCharacter, KindScene, KindProp, KindBrand, KindAudio:
+	case KindCharacter, KindScene, KindProp, KindBrand, KindAudio, KindImage, KindVideo:
 	default:
-		return ErrValidation("kind", "资产类型必须为 character、scene、prop、brand 或 audio")
+		return ErrValidation("kind", "资产类型必须为 character、scene、prop、brand、audio、image 或 video")
 	}
 	a.ScopeLevel = ScopeLevelFromCode(a.ScopeCode, a.ScopeLevel)
 	if a.ScopeLevel < 1 || a.ScopeLevel > 5 {

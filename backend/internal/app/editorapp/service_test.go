@@ -84,8 +84,8 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	}
 
 	taskID, updated, err := svc.TriggerRenderMP4(ctx, actor, proj.ID)
-	if err != nil || taskID == "" || updated.LastRenderURL == "" {
-		t.Fatalf("TriggerRenderMP4 failed: err=%v task=%q", err, taskID)
+	if err != nil || taskID == "" || updated.LastRenderURL != "" {
+		t.Fatalf("TriggerRenderMP4 failed: err=%v task=%q renderURL=%q", err, taskID, updated.LastRenderURL)
 	}
 
 	filename, rawZip, err := svc.ExportJianYingDraft(ctx, actor, proj.ID)

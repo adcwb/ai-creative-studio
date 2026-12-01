@@ -65,6 +65,21 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 	return &s, nil
 }
 
+func (r *DramaRepo) UpdateSeries(ctx context.Context, s drama.Series) (*drama.Series, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE drama_series
+SET title = $1, world_setting = $2, style_guide = $3, updated_at = $4
+WHERE id = $5`,
+		s.Title, s.WorldSetting, s.StyleGuide, s.UpdatedAt, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, drama.ErrNotFound("漫剧系列不存在")
+	}
+	return &s, nil
+}
+
 func scanDramaAsset(row pgx.Row) (*drama.BibleAsset, error) {
 	var a drama.BibleAsset
 	var kind string

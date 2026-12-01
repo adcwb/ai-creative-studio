@@ -387,7 +387,11 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 	}
 	slot := strings.TrimSpace(req.SlotCode)
 	if slot == "" {
-		slot = "canvas.image_hq"
+		if req.Mode == "cutout" {
+			slot = "canvas.image_cutout"
+		} else {
+			slot = "canvas.image_inpaint"
+		}
 	}
 	idem, err := s.newID("inp_")
 	if err != nil {

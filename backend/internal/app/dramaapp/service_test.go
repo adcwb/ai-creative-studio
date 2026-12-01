@@ -45,6 +45,13 @@ func (m *memDramaStore) CreateSeries(_ context.Context, s drama.Series) (*drama.
 	m.series[s.ID] = s
 	return &s, nil
 }
+func (m *memDramaStore) UpdateSeries(_ context.Context, s drama.Series) (*drama.Series, error) {
+	if _, ok := m.series[s.ID]; !ok {
+		return nil, drama.ErrNotFound("系列不存在")
+	}
+	m.series[s.ID] = s
+	return &s, nil
+}
 func (m *memDramaStore) ListAssets(_ context.Context, seriesID string) ([]drama.BibleAsset, error) {
 	var out []drama.BibleAsset
 	for _, a := range m.assets[seriesID] {
@@ -262,5 +269,24 @@ func TestGenerateEpisodeFromSceneAndStoryboard(t *testing.T) {
 	sbRes, err := svc.GenerateStoryboardFromEpisode(ctx, actor, genRes.Episode.ID)
 	if err != nil || len(sbRes.Shots) == 0 {
 		t.Fatalf("expected generated storyboard shots, got len=%d err=%v", len(sbRes.Shots), err)
+	}
+
+	world := "2099 近地轨道工业风格"
+	guide := "低饱和光学暗房，冷暖对比"
+	updatedSer, err := svc.UpdateSeries(ctx, actor, ser.ID, UpdateSeriesInput{
+		WorldSetting: &world,
+		StyleGuide:   &guide,
+	})
+	if err != nil || updatedSer.WorldSetting != world || updatedSer.StyleGuide != guide {
+		t.Fatalf("UpdateSeries failed: ser=%+v err=%v", updatedSer, err)
+	}
+
+	_, imgShot, err := svc.GenerateShotCandidate(ctx, actor, genRes.Episode.ID, sbRes.Shots[0].ID, "", "image")
+	if err != nil || imgShot.Candidates[len(imgShot.Candidates)-1].SlotCode != "drama.shot_image" {
+		t.Fatalf("expected drama.shot_image candidate, got %+v err=%v", imgShot, err)
+	}
+	_, vidShot, err := svc.GenerateShotCandidate(ctx, actor, genRes.Episode.ID, sbRes.Shots[0].ID, "", "video")
+	if err != nil || vidShot.Candidates[len(vidShot.Candidates)-1].SlotCode != "drama.shot_video" {
+		t.Fatalf("expected drama.shot_video candidate, got %+v err=%v", vidShot, err)
 	}
 }

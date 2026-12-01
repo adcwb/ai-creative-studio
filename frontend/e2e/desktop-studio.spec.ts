@@ -55,7 +55,7 @@ async function mockStudioApis(page: Page) {
           user_id: 'usr_admin',
           dept_id: 'dept_1',
           workspace_id: 'ws_e2e',
-          slot_code: 'canvas_text_to_image',
+          slot_code: 'canvas.image_hq',
           status: 'queued',
           priority: 0,
           payload_json: { params: { prompt: 'E2E Product Shot', aspect_ratio: '16:9', resolution: '1k' } },
@@ -67,7 +67,36 @@ async function mockStudioApis(page: Page) {
       })
     }
     if (path === '/api/v1/catalog/slots') {
-      return route.fulfill({ json: { items: [] } })
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              binding: {
+                slot_code: 'canvas.image_hq',
+                display_name: '图像生成主力',
+                modality: 'image_generation',
+                candidate_capability_ids: [],
+                updated_at: '',
+              },
+              model_code: 'seedream-3.0',
+              primary: {
+                id: 'cap_img_e2e',
+                model_id: 'm_e2e',
+                modality: 'image_generation',
+                enabled: true,
+                capability_spec: {
+                  modality: 'image',
+                  aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4'],
+                  resolutions: ['1k', '2k'],
+                  maxReferenceImages: 4,
+                },
+                created_at: '',
+                updated_at: '',
+              },
+            },
+          ],
+        },
+      })
     }
     if (path === '/api/v1/assets') {
       return route.fulfill({ json: { items: [] } })

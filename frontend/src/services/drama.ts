@@ -124,6 +124,21 @@ export async function createDramaSeries(input: {
   })
 }
 
+export async function updateDramaSeries(
+  seriesId: string,
+  input: {
+    title?: string
+    world_setting?: string
+    style_guide?: string
+  },
+): Promise<DramaSeries> {
+  return request<DramaSeries>(`/drama/series/${encodeURIComponent(seriesId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
 export async function getDramaSeriesDetail(seriesId: string): Promise<SeriesDetail> {
   return request<SeriesDetail>(`/drama/series/${encodeURIComponent(seriesId)}`)
 }
@@ -196,14 +211,18 @@ export async function checkDramaContinuity(episodeId: string): Promise<Continuit
 export async function generateShotCandidate(
   episodeId: string,
   shotId: string,
-  slot_code?: string,
+  input?: string | { slot_code?: string; kind?: 'image' | 'video' },
 ): Promise<{ task_id: string; shot: DramaShot }> {
+  const payload =
+    typeof input === 'string'
+      ? { slot_code: input }
+      : { slot_code: input?.slot_code, kind: input?.kind }
   return request<{ task_id: string; shot: DramaShot }>(
     `/drama/episodes/${encodeURIComponent(episodeId)}/shots/${encodeURIComponent(shotId)}/generate`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slot_code }),
+      body: JSON.stringify(payload),
     },
   )
 }

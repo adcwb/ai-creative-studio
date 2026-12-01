@@ -13,6 +13,7 @@ export type ModelModality =
   | 'text_chat'
   | 'image_generation'
   | 'image_inpaint'
+  | 'image_cutout'
   | 'video_generation'
   | 'audio_tts'
   | 'audio_asr'
@@ -82,6 +83,9 @@ export interface CapabilitySpec {
   durations?: number[]
   maxReferenceImages?: number
   supportsInpaintMask?: boolean
+  supportsFirstLastFrame?: boolean
+  supportsStreaming?: boolean
+  supportsToolCalling?: boolean
   maxPromptChars?: number
   brandIcon?: string
   requiredEngine?: string
@@ -314,6 +318,7 @@ export function submitTask(payload: {
     duration_seconds?: number
     reference_image_count?: number
     requires_inpaint_mask?: boolean
+    requires_first_last_frame?: boolean
     extra?: Record<string, unknown>
   }
 }): Promise<TaskItem> {

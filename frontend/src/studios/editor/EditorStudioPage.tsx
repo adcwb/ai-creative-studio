@@ -266,6 +266,10 @@ export function EditorStudioPage() {
     event.preventDefault()
     try {
       const dropped = JSON.parse(raw) as StudioAssetItem
+      if (!dropped.media_url) {
+        setNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
       const targetKind: TimelineTrack['kind'] = dropped.kind === 'audio' ? 'voice' : 'video'
       const nextTracks = activeProject.tracks_json.map((tr) => {
         if (tr.kind !== targetKind) return tr
@@ -277,7 +281,7 @@ export function EditorStudioPage() {
             {
               id: `ast_${dropped.id}_${Date.now()}`,
               label: dropped.name,
-              media_url: `s3://studio/assets/${dropped.id}`,
+              media_url: dropped.media_url,
               start_ms: start,
               duration_ms: 3000,
               trim_in_ms: 0,

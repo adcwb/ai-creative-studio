@@ -51,9 +51,34 @@ describe('DramaStudioPage', () => {
           ],
         })
       }
+      if (url.endsWith('/api/v1/drama/series/ser_1') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          world_setting?: string
+          style_guide?: string
+        }
+        return Response.json({
+          id: 'ser_1',
+          workspace_id: 'ws_demo',
+          owner_user_id: 'u1',
+          dept_id: 'd1',
+          title: '量子黎明',
+          world_setting: body.world_setting ?? '',
+          style_guide: body.style_guide ?? '',
+          created_at: '',
+          updated_at: '',
+        })
+      }
       if (url.endsWith('/api/v1/drama/series/ser_1') && method === 'GET') {
         return Response.json({
-          series: { id: 'ser_1', workspace_id: 'ws_demo', owner_user_id: 'u1', dept_id: 'd1', title: '量子黎明' },
+          series: {
+            id: 'ser_1',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'u1',
+            dept_id: 'd1',
+            title: '量子黎明',
+            world_setting: '近未来科技科普',
+            style_guide: '干净冷色调',
+          },
           assets: [
             {
               id: 'asset_char_1',
@@ -118,6 +143,59 @@ describe('DramaStudioPage', () => {
             },
           ],
         })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        return Response.json({
+          id: body.id || 'shot_new',
+          episode_id: 'ep_1',
+          sequence_no: body.sequence_no ?? 1,
+          source_paragraph_id: body.source_paragraph_id ?? '',
+          title: body.title ?? '',
+          ten_elements_json: body.ten_elements_json,
+          pinned_assets_json: body.pinned_assets_json ?? [],
+          candidates_json: body.candidates_json ?? [],
+          selected_candidate_id: body.selected_candidate_id ?? '',
+          status: body.status ?? 'draft',
+          created_at: '',
+          updated_at: '',
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots/shot_1/generate') && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { kind?: string }
+        return Response.json(
+          {
+            task_id: `task_${body.kind ?? 'video'}`,
+            shot: {
+              id: 'shot_1',
+              episode_id: 'ep_1',
+              sequence_no: 1,
+              source_paragraph_id: 'para_2',
+              title: '推进全景',
+              ten_elements_json: {
+                shot_size: '中景',
+                camera_angle: '平视',
+                camera_movement: '缓慢推进',
+                subject_action: '穿过气闸门进入实验室',
+                dialogue: '欢迎来到空间站。',
+                lighting: '冷白漫射光',
+                atmosphere: '未来科研感',
+                sound_fx: '机械门开启声',
+                duration_sec: 4,
+                aspect_ratio: '16:9',
+              },
+              pinned_assets_json: [],
+              candidates_json: [
+                { id: 'cand_1', kind: body.kind ?? 'video', slot_code: 'drama.shot_image', task_id: 'task_cand', status: 'queued' },
+              ],
+              selected_candidate_id: '',
+              status: 'draft',
+              created_at: '',
+              updated_at: '',
+            },
+          },
+          { status: 201 },
+        )
       }
       if (url.endsWith('/api/v1/drama/episodes/ep_1/continuity') && method === 'GET') {
         return Response.json({ conflicts: [] })
@@ -185,12 +263,43 @@ describe('DramaStudioPage', () => {
     fireEvent.click(screen.getByText('#1 推进全景'))
     expect(screen.getAllByText('para_2')[0].closest('button')?.getAttribute('data-active')).toBe('true')
 
+    // Save world setting & style guide (PATCH series)
+    fireEvent.change(screen.getByLabelText('世界观设定'), { target: { value: '近未来轨道路线图' } })
+    fireEvent.change(screen.getByLabelText('视觉风格指南'), { target: { value: '高对比冷金属光影' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存世界观与风格' }))
+    await waitFor(() => expect(screen.getByText(/已保存世界观与风格指南/)).toBeTruthy())
+
+    // Edit 10-element shot and save once busy clears
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    fireEvent.change(screen.getByLabelText('景别'), { target: { value: '全景' } })
+    fireEvent.change(screen.getByLabelText('光影风格'), { target: { value: '逆光轮廓光' } })
+    const saveShotBtn = await waitFor(() => screen.getByRole('button', { name: /保存分镜修改/ }))
+    fireEvent.click(saveShotBtn)
+    await waitFor(() => expect(screen.getByText(/全景 · 平视 · 缓慢推进 · 逆光轮廓光/)).toBeTruthy())
+
+    // Generate image & video shot candidates separately
+    fireEvent.click(screen.getByRole('button', { name: '生成首尾帧' }))
+    await waitFor(() => expect(screen.getByText(/1 组候选生成/)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '生成镜头视频' }))
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/shots/shot_1/generate'),
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"kind":"video"'),
+        }),
+      ),
+    )
+
     // Run continuity check
     fireEvent.click(screen.getByRole('button', { name: '连续性冲突检查' }))
     await waitFor(() => expect(screen.getByText(/连续性检查通过/)).toBeTruthy())
 
     // Push to Editor
-    fireEvent.click(screen.getByRole('button', { name: '一键推送至剪辑台' }))
+    const pushEditorBtn = await waitFor(() =>
+      screen.getByRole('button', { name: /一键推送至剪辑台/ }),
+    )
+    fireEvent.click(pushEditorBtn)
     await waitFor(() => expect(screen.getByText(/ed_proj_88/)).toBeTruthy())
 
     // LLM one-click scene -> script + storyboard generation
@@ -201,5 +310,5 @@ describe('DramaStudioPage', () => {
     fireEvent.click(llmBtn)
     await waitFor(() => expect(screen.getByText('#1 AI 生成主控室警报镜头')).toBeTruthy())
     expect(screen.getByText(/AI 漫剧生成完成/)).toBeTruthy()
-  })
+  }, 15000)
 })

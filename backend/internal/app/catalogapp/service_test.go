@@ -253,7 +253,11 @@ func (f *fakeStore) EnqueueTask(_ context.Context, rec EnqueueTaskRecord) (*cata
 			return &cp, false, nil
 		}
 	}
-	capID := rec.CapabilityID
+	var capPtr *string
+	if rec.CapabilityID != "" {
+		capID := rec.CapabilityID
+		capPtr = &capID
+	}
 	now := time.Now().UTC()
 	t := catalog.Task{
 		ID:             rec.ID,
@@ -263,7 +267,7 @@ func (f *fakeStore) EnqueueTask(_ context.Context, rec EnqueueTaskRecord) (*cata
 		GroupID:        rec.GroupID,
 		WorkspaceID:    rec.WorkspaceID,
 		SlotCode:       rec.SlotCode,
-		CapabilityID:   &capID,
+		CapabilityID:   capPtr,
 		NodeID:         rec.NodeID,
 		Status:         catalog.TaskQueued,
 		Priority:       rec.Priority,
@@ -537,5 +541,21 @@ func TestCatalogService_PreflightHotSwapIdempotencyAndLeaseFencing(t *testing.T)
 		Params:         catalog.TaskRequestParams{Prompt: "blocked", AspectRatio: "16:9"},
 	}); !errors.As(err, &iamErr) || iamErr.HTTPStatus != 403 {
 		t.Fatalf("expected 403 for denied ResourceModel, got %v", err)
+	}
+
+	// 7) Local execution task (editor.render_mp4) enqueues without slot binding and completes with empty ModelID
+	localWriter := iam.SubjectContext{
+		UserID:        "usr_editor",
+		PrimaryDeptID: "dept_video",
+		Access:        iam.EffectiveAccess{PermissionSet: map[string]bool{"project:workspace:write": true}},
+	}
+	renderTask, createdLocal, err := svc.SubmitLocalTask(ctx, localWriter, SubmitLocalTaskInput{
+		IdempotencyKey: "idem-render-1",
+		WorkspaceID:    "ws_1",
+		Kind:           "editor.render_mp4",
+		Params:         catalog.TaskRequestParams{Prompt: "Ep1 Cut"},
+	})
+	if err != nil || !createdLocal || renderTask.SlotCode != "editor.render_mp4" || renderTask.CapabilityID != nil {
+		t.Fatalf("SubmitLocalTask failed: task=%+v created=%v err=%v", renderTask, createdLocal, err)
 	}
 }

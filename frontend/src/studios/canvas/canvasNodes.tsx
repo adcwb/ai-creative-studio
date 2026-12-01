@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioTag } from '../../design-system/components/StudioTag'
@@ -11,6 +12,7 @@ export interface CanvasFlowNodeData extends Record<string, unknown> {
   onTriggerInpaint?: (nodeId: string, mode: 'inpaint' | 'cutout') => void
   onOpenLayerEditor?: (nodeId: string) => void
   onDeleteNode?: (nodeId: string) => void
+  onUpdateNodeData?: (nodeId: string, patch: Record<string, unknown>) => void
 }
 
 export type CanvasFlowNode = Node<CanvasFlowNodeData>
@@ -52,6 +54,9 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const taskStatus = String(raw.status ?? '')
   const assetName = String(raw.asset_name ?? '')
   const imageUrl = String(raw.asset_url ?? raw.image_url ?? '')
+  const seedValue =
+    raw.seed !== undefined && raw.seed !== null && String(raw.seed) !== '' ? String(raw.seed) : ''
+  const isRenderable = /^(https?:\/\/|blob:|data:image\/|\/)/i.test(imageUrl)
 
   return (
     <div className="studio-canvas-node is-artboard">
@@ -60,25 +65,34 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
         <span>{data.title}</span>
         {taskStatus ? <StudioTag tone="warning">{taskStatus}</StudioTag> : <StudioTag>{t('图像画板')}</StudioTag>}
       </div>
-      {imageUrl && (
-        <div
-          className="studio-mono"
-          style={{
-            padding: '4px 6px',
-            borderRadius: 6,
-            background: 'var(--studio-bg)',
-            marginBottom: 6,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {imageUrl}
-        </div>
+      {isRenderable ? (
+        <img
+          src={imageUrl}
+          alt={data.title}
+          style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, marginBottom: 6 }}
+        />
+      ) : (
+        imageUrl && (
+          <div
+            className="studio-mono"
+            style={{
+              padding: '4px 6px',
+              borderRadius: 6,
+              background: 'var(--studio-bg)',
+              marginBottom: 6,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {imageUrl}
+          </div>
+        )
       )}
       {assetName && <div style={{ color: 'var(--studio-muted)' }}>{assetName}</div>}
       <div className="studio-canvas-node-meta">
         {(modelLabel || slotCode) && <StudioTag tone="success">{modelLabel || slotCode}</StudioTag>}
+        {seedValue && <StudioTag>{`seed ${seedValue}`}</StudioTag>}
         {latencyMs !== null && <StudioTag>{`${latencyMs} ms`}</StudioTag>}
       </div>
       <div className="studio-canvas-node-actions">
@@ -163,13 +177,41 @@ export function StickyNoteNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const { t } = useI18n()
   const raw = data.rawData ?? {}
   const text = String(raw.text ?? '')
+  const [draft, setDraft] = useState(text)
+
+  useEffect(() => {
+    setDraft(text)
+  }, [text])
+
   return (
     <div className="studio-canvas-node is-sticky">
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         <StudioTag tone="warning">{t('便签')}</StudioTag>
       </div>
-      <div>{text || t('记录创作批注或评审意见')}</div>
+      <textarea
+        className="nodrag"
+        aria-label={t('便签内容')}
+        rows={3}
+        value={draft}
+        placeholder={t('记录创作批注或评审意见')}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== text) {
+            data.onUpdateNodeData?.(id, { text: draft })
+          }
+        }}
+        style={{
+          width: '100%',
+          resize: 'vertical',
+          borderRadius: 6,
+          border: '1px solid var(--studio-border)',
+          background: 'transparent',
+          color: 'inherit',
+          padding: 6,
+          fontSize: 12,
+        }}
+      />
       <div className="studio-canvas-node-actions">
         {typeof data.onDeleteNode === 'function' && (
           <StudioButton size="small" variant="text" onClick={() => data.onDeleteNode?.(id)}>

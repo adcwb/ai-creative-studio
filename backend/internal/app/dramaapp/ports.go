@@ -14,6 +14,12 @@ type CreateSeriesInput struct {
 	StyleGuide   string `json:"style_guide,omitempty"`
 }
 
+type UpdateSeriesInput struct {
+	Title        *string `json:"title,omitempty"`
+	WorldSetting *string `json:"world_setting,omitempty"`
+	StyleGuide   *string `json:"style_guide,omitempty"`
+}
+
 type UpsertAssetInput struct {
 	ID           string          `json:"id,omitempty"`
 	Kind         drama.AssetKind `json:"kind"`
@@ -74,6 +80,7 @@ type Store interface {
 	ListSeries(ctx context.Context, workspaceID string) ([]drama.Series, error)
 	GetSeries(ctx context.Context, seriesID string) (*drama.Series, error)
 	CreateSeries(ctx context.Context, s drama.Series) (*drama.Series, error)
+	UpdateSeries(ctx context.Context, s drama.Series) (*drama.Series, error)
 
 	ListAssets(ctx context.Context, seriesID string) ([]drama.BibleAsset, error)
 	GetAsset(ctx context.Context, seriesID, assetID string) (*drama.BibleAsset, error)

@@ -58,6 +58,11 @@ func TestValidateRequestAgainstSpec_StrictBoundaries(t *testing.T) {
 			req:   TaskRequestParams{Prompt: "ok", RequiresInpaintMask: true},
 			field: "requires_inpaint_mask",
 		},
+		{
+			name:  "first last frame unsupported",
+			req:   TaskRequestParams{Prompt: "ok", RequiresFirstLastFrame: true},
+			field: "requires_first_last_frame",
+		},
 	}
 
 	for _, tc := range cases {

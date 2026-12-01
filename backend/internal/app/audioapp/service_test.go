@@ -137,12 +137,13 @@ func TestAudioService_CloneDubbingAndSubtitleExport(t *testing.T) {
 	v, err := svc.CloneVoice(ctx, actor, CloneVoiceInput{
 		WorkspaceID:          "ws_1",
 		Name:                 "古风女主音色",
+		Engine:               "cosyvoice",
 		ReferenceAudioURL:    "s3://voice/heroine.wav",
 		ReferenceDurationSec: 9.2,
 		Scope:                "dept",
 	})
-	if err != nil {
-		t.Fatalf("CloneVoice failed: %v", err)
+	if err != nil || v.Engine != "cosyvoice_2" {
+		t.Fatalf("CloneVoice failed: err=%v voice=%+v", err, v)
 	}
 
 	proj, err := svc.CreateDubbingProject(ctx, actor, CreateDubbingProjectInput{

@@ -337,10 +337,10 @@ type editorRenderBridge struct {
 }
 
 func (b editorRenderBridge) DispatchRenderTask(ctx context.Context, actor iam.SubjectContext, req editorapp.RenderDispatchRequest) (string, error) {
-	t, _, err := b.svc.SubmitTask(ctx, actor, catalogapp.SubmitTaskInput{
+	t, _, err := b.svc.SubmitLocalTask(ctx, actor, catalogapp.SubmitLocalTaskInput{
 		IdempotencyKey: req.IdempotencyKey,
 		WorkspaceID:    req.WorkspaceID,
-		SlotCode:       "video_render_mp4",
+		Kind:           "editor.render_mp4",
 		Params: catalog.TaskRequestParams{
 			Prompt: req.Title,
 			Extra:  req.Extra,

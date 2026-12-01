@@ -72,7 +72,12 @@ export function RolesPage() {
     setName('')
     setDescription('')
     setDataScope(2)
-    setPermissions(['menu:studio:home', 'menu:studio:canvas', 'project:workspace:read'])
+    setPermissions([
+      'menu:studio:home',
+      'menu:studio:image',
+      'menu:studio:canvas',
+      'project:workspace:read',
+    ])
     setResourceGrants([])
     setNewGrantKey('')
     setModalError(undefined)

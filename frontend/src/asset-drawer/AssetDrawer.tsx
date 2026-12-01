@@ -14,8 +14,10 @@ export type AssetScopeFilter = 'all' | 'self' | 'group' | 'dept' | 'company'
 export interface StudioAssetItem {
   id: string
   name: string
-  kind: 'character' | 'scene' | 'prop' | 'brand' | 'audio'
+  kind: 'character' | 'scene' | 'prop' | 'brand' | 'audio' | 'image' | 'video'
   scope: Exclude<AssetScopeFilter, 'all'>
+  media_url: string
+  locked_version: number
   meta?: string
 }
 
@@ -79,6 +81,8 @@ export function AssetDrawer({
             name: a.name,
             kind: a.kind,
             scope: a.scope,
+            media_url: a.media_url,
+            locked_version: a.locked_version,
             meta: a.meta || `v${a.locked_version}`,
           })),
         )

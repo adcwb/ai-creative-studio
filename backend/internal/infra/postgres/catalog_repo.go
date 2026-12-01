@@ -499,6 +499,10 @@ FOR UPDATE`, rec.UserID, rec.IdempotencyKey)
 	}
 
 	payloadRaw, _ := json.Marshal(rec.Payload)
+	var capID any
+	if rec.CapabilityID != "" {
+		capID = rec.CapabilityID
+	}
 	now := time.Now().UTC()
 	_, err = tx.Exec(ctx, `
 INSERT INTO ai_tasks (
@@ -506,7 +510,7 @@ INSERT INTO ai_tasks (
     capability_id, node_id, status, priority, payload_json, max_attempts, created_at, updated_at
 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11,$12,$13,$13)`,
 		rec.ID, rec.IdempotencyKey, rec.UserID, rec.DeptID, rec.GroupID, rec.WorkspaceID, rec.SlotCode,
-		rec.CapabilityID, rec.NodeID, rec.Priority, payloadRaw, rec.MaxAttempts, now,
+		capID, rec.NodeID, rec.Priority, payloadRaw, rec.MaxAttempts, now,
 	)
 	if err != nil {
 		return nil, false, mapCatalogPGError(err, "任务幂等键冲突")

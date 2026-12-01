@@ -167,6 +167,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/drama/series", handleListDramaSeries(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series", handleCreateDramaSeries(cfg.DramaService))
 	mux.HandleFunc("GET /api/v1/drama/series/{id}", handleGetDramaSeriesDetail(cfg.DramaService))
+	mux.HandleFunc("PATCH /api/v1/drama/series/{id}", handleUpdateDramaSeries(cfg.DramaService))
 	mux.HandleFunc("PUT /api/v1/drama/series/{id}/assets", handleUpsertDramaAsset(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series/{id}/episodes", handleCreateDramaEpisode(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series/{id}/generate-script", handleGenerateDramaFromScene(cfg.DramaService))

@@ -138,6 +138,15 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
           {spec.supportsInpaintMask && (
             <StudioTag tone="success">{t('支持蒙版局部重绘')}</StudioTag>
           )}
+          {spec.supportsFirstLastFrame && (
+            <StudioTag tone="success">{t('支持首尾帧控制')}</StudioTag>
+          )}
+          {spec.supportsStreaming && (
+            <StudioTag tone="success">{t('支持流式输出')}</StudioTag>
+          )}
+          {spec.supportsToolCalling && (
+            <StudioTag tone="success">{t('支持工具调用')}</StudioTag>
+          )}
           {typeof spec.maxPromptChars === 'number' && (
             <StudioTag>{`${t('提示词上限')}: ${spec.maxPromptChars}`}</StudioTag>
           )}

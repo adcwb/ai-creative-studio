@@ -133,6 +133,34 @@ func (s *Service) CreateSeries(ctx context.Context, actor iam.SubjectContext, in
 	})
 }
 
+func (s *Service) UpdateSeries(ctx context.Context, actor iam.SubjectContext, seriesID string, in UpdateSeriesInput) (*drama.Series, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	if in.Title != nil {
+		trimmed := strings.TrimSpace(*in.Title)
+		if trimmed == "" {
+			return nil, drama.ErrValidation("title", "漫剧系列标题不能为空")
+		}
+		ser.Title = trimmed
+	}
+	if in.WorldSetting != nil {
+		ser.WorldSetting = strings.TrimSpace(*in.WorldSetting)
+	}
+	if in.StyleGuide != nil {
+		ser.StyleGuide = strings.TrimSpace(*in.StyleGuide)
+	}
+	ser.UpdatedAt = time.Now().UTC()
+	return s.store.UpdateSeries(ctx, *ser)
+}
+
 func (s *Service) GetSeriesDetail(ctx context.Context, actor iam.SubjectContext, seriesID string) (*SeriesDetail, error) {
 	if err := requireRead(actor); err != nil {
 		return nil, err
@@ -351,7 +379,7 @@ func (s *Service) CheckEpisodeContinuity(ctx context.Context, actor iam.SubjectC
 	return drama.CheckContinuity(*ep, assets, shots), nil
 }
 
-func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectContext, episodeID, shotID, slotCode string) (string, *drama.Shot, error) {
+func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectContext, episodeID, shotID, slotCode, kind string) (string, *drama.Shot, error) {
 	if err := requireWrite(actor); err != nil {
 		return "", nil, err
 	}
@@ -370,8 +398,16 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 	if err != nil {
 		return "", nil, err
 	}
+	normalizedKind := strings.ToLower(strings.TrimSpace(kind))
+	if normalizedKind != "image" {
+		normalizedKind = "video"
+	}
 	if strings.TrimSpace(slotCode) == "" {
-		slotCode = "drama_shot_generate"
+		if normalizedKind == "image" {
+			slotCode = "drama.shot_image"
+		} else {
+			slotCode = "drama.shot_video"
+		}
 	}
 	candID, err := s.newID("cand")
 	if err != nil {
@@ -390,6 +426,7 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 			Extra: map[string]any{
 				"episode_id": episodeID,
 				"shot_id":    shotID,
+				"kind":       normalizedKind,
 			},
 		})
 		if err != nil {

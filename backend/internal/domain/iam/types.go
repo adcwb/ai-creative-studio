@@ -238,6 +238,7 @@ type PermissionCatalogItem struct {
 
 var permissionCatalog = []PermissionCatalogItem{
 	{Code: "menu:studio:home", Domain: "menu", Resource: "studio", Action: "home", Description: "访问创作灵感首页", AdminOnly: false},
+	{Code: "menu:studio:image", Domain: "menu", Resource: "studio", Action: "image", Description: "访问图像创作工作台", AdminOnly: false},
 	{Code: "menu:studio:canvas", Domain: "menu", Resource: "studio", Action: "canvas", Description: "访问无限设计画布", AdminOnly: false},
 	{Code: "menu:studio:drama", Domain: "menu", Resource: "studio", Action: "drama", Description: "访问漫剧与短剧工坊", AdminOnly: false},
 	{Code: "menu:studio:editor", Domain: "menu", Resource: "studio", Action: "editor", Description: "访问有声实时剪辑台", AdminOnly: false},

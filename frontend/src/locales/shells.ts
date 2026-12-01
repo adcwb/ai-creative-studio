@@ -59,6 +59,11 @@ const messages: Record<string, string> = {
   '全部展开': 'Expand All',
   '全部收起': 'Collapse All',
   '图像创作': 'Image Studio',
+  '当前账户无权访问该工作台': 'Your account does not have permission to access this studio',
+  '返回灵感首页': 'Back to Home',
+  '支持首尾帧控制': 'Supports First/Last Frame',
+  '支持流式输出': 'Supports Streaming',
+  '支持工具调用': 'Supports Tool Calling',
 }
 
 export default messages

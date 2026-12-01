@@ -24,6 +24,7 @@ const designerSession: SessionPayload = {
   },
   permissions: [
     'menu:studio:home',
+    'menu:studio:image',
     'menu:studio:canvas',
     'menu:studio:drama',
     'menu:studio:editor',
@@ -87,6 +88,7 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
   it('hides ADM digital human icon and /admin entry from regular designers', () => {
     renderShell(designerSession)
     expect(screen.getByTestId('rail-domain-home')).toBeTruthy()
+    expect(screen.getByTestId('rail-domain-image')).toBeTruthy()
     expect(screen.getByTestId('rail-domain-canvas')).toBeTruthy()
     expect(screen.getByTestId('rail-domain-drama')).toBeTruthy()
     expect(screen.getByTestId('rail-domain-editor')).toBeTruthy()
@@ -97,6 +99,17 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
     expect(screen.queryByTestId('rail-admin-btn')).toBeNull()
     expect(screen.getByTestId('rail-task-center-btn')).toBeTruthy()
     expect(screen.getByTestId('rail-preferences-btn')).toBeTruthy()
+  })
+
+  it('hides studio domains from rail when session lacks corresponding menu permission', () => {
+    renderShell({
+      ...designerSession,
+      permissions: ['menu:studio:home', 'menu:studio:drama'],
+    })
+    expect(screen.getByTestId('rail-domain-home')).toBeTruthy()
+    expect(screen.getByTestId('rail-domain-drama')).toBeTruthy()
+    expect(screen.queryByTestId('rail-domain-image')).toBeNull()
+    expect(screen.queryByTestId('rail-domain-canvas')).toBeNull()
   })
 
   it('shows ADM digital human icon and /admin entries for super_admin', () => {
@@ -145,8 +158,8 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
   it('supports 5-scope filtering including 企业公开 and draggable asset MIME transfer', () => {
     useShellStore.setState({ assetDrawerOpen: true })
     const items: StudioAssetItem[] = [
-      { id: 'ast_dept', name: '视觉一部角色卡', kind: 'character', scope: 'dept' },
-      { id: 'ast_company', name: '集团标准 Logo', kind: 'brand', scope: 'company' },
+      { id: 'ast_dept', name: '视觉一部角色卡', kind: 'character', scope: 'dept', media_url: 's3://studio/char/lin.png', locked_version: 2 },
+      { id: 'ast_company', name: '集团标准 Logo', kind: 'brand', scope: 'company', media_url: 's3://studio/brand/logo.png', locked_version: 1 },
     ]
     render(
       <StudioTheme appearance="dark">

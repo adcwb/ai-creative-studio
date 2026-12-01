@@ -18,6 +18,7 @@ import { StudioTheme } from './design-system/StudioTheme'
 import { useI18n } from './i18n'
 import { AuthPage } from './pages/AuthPage'
 import { AdminShell } from './shells/AdminShell'
+import { StudioRouteGuard } from './shells/StudioRouteGuard'
 import { StudioShell } from './shells/StudioShell'
 import { useSessionStore } from './stores/session'
 import { AudioStudioPage } from './studios/audio/AudioStudioPage'
@@ -80,18 +81,74 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/studio" replace /> },
       { path: '/auth', element: <Navigate to="/studio" replace /> },
-      { path: '/obs/live/:sessionId', element: <ObsCleanStagePage /> },
+      {
+        path: '/obs/live/:sessionId',
+        element: (
+          <StudioRouteGuard domain="avatar">
+            <ObsCleanStagePage />
+          </StudioRouteGuard>
+        ),
+      },
       {
         path: '/studio',
         element: <StudioShell />,
         children: [
-          { index: true, element: <StudioHomePage /> },
-          { path: 'image', element: <ImageStudioPage /> },
-          { path: 'canvas', element: <CanvasStudioPage /> },
-          { path: 'drama', element: <DramaStudioPage /> },
-          { path: 'editor', element: <EditorStudioPage /> },
-          { path: 'audio', element: <AudioStudioPage /> },
-          { path: 'avatar', element: <AvatarStudioPage /> },
+          {
+            index: true,
+            element: (
+              <StudioRouteGuard domain="home">
+                <StudioHomePage />
+              </StudioRouteGuard>
+            ),
+          },
+          {
+            path: 'image',
+            element: (
+              <StudioRouteGuard domain="image">
+                <ImageStudioPage />
+              </StudioRouteGuard>
+            ),
+          },
+          {
+            path: 'canvas',
+            element: (
+              <StudioRouteGuard domain="canvas">
+                <CanvasStudioPage />
+              </StudioRouteGuard>
+            ),
+          },
+          {
+            path: 'drama',
+            element: (
+              <StudioRouteGuard domain="drama">
+                <DramaStudioPage />
+              </StudioRouteGuard>
+            ),
+          },
+          {
+            path: 'editor',
+            element: (
+              <StudioRouteGuard domain="editor">
+                <EditorStudioPage />
+              </StudioRouteGuard>
+            ),
+          },
+          {
+            path: 'audio',
+            element: (
+              <StudioRouteGuard domain="audio">
+                <AudioStudioPage />
+              </StudioRouteGuard>
+            ),
+          },
+          {
+            path: 'avatar',
+            element: (
+              <StudioRouteGuard domain="avatar">
+                <AvatarStudioPage />
+              </StudioRouteGuard>
+            ),
+          },
         ],
       },
       {

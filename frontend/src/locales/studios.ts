@@ -345,6 +345,35 @@ const messages: Record<string, string> = {
   '仅生成剧本与角色圣经': 'Generate Script & Bible Only',
   'LLM 一键生成剧本与全套分镜': 'LLM Generate Script & Storyboard',
   'LLM 自动拆解十要素分镜': 'LLM Auto-Storyboard',
+
+  // V2 Completion Batch 1 Additions
+  '未绑定': 'Unbound',
+  '图像生成能力未配置，请先在管理后台绑定模型槽位':
+    'Image generation slot is unbound; bind a model slot in Admin Console first',
+  '提示词增强能力未配置': 'Prompt enhancement slot unbound',
+  '已提交图像描述增强任务': 'Prompt enhancement task queued',
+  '该资产缺少有效媒体地址，无法引用': 'Asset lacks a valid media URL and cannot be referenced',
+  '当前任务尚未产出可保存的媒体文件': 'Task has no generated media URL yet',
+  '下载结果': 'Download Output',
+  '便签内容': 'Sticky note content',
+  '语速': 'Speed',
+  '字幕推入剪辑台': 'Push Subtitles to Editor',
+  '已将字幕推入剪辑台': 'Pushed subtitles to editor timeline',
+  '世界观与视觉风格设定': 'World Setting & Visual Style Guide',
+  '世界观设定': 'World Setting',
+  '视觉风格指南': 'Visual Style Guide',
+  '保存世界观与风格': 'Save World & Style',
+  '已保存世界观与风格指南': 'Saved world setting & style guide',
+  '保存分镜修改': 'Save Shot Changes',
+  '取消编辑': 'Cancel Edit',
+  '景别': 'Shot Size',
+  '机位角度': 'Camera Angle',
+  '运镜方式': 'Camera Movement',
+  '光影风格': 'Lighting',
+  '场景氛围': 'Atmosphere',
+  '环境音效': 'Sound FX',
+  '生成首尾帧': 'Generate Keyframes',
+  '生成镜头视频': 'Generate Shot Video',
 }
 
 export default messages

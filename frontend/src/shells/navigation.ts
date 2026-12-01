@@ -1,5 +1,5 @@
 import type { IconName } from '../design-system/components/Icon'
-import { canAccessAvatarStudio } from '../permissions'
+import { canAccessAvatarStudio, hasPermission } from '../permissions'
 import type { SessionPayload } from '../services/iam'
 
 export interface StudioDomainNavItem {
@@ -28,10 +28,23 @@ export const STUDIO_DOMAINS: readonly StudioDomainNavItem[] = [
   },
 ]
 
+export function canAccessStudioDomain(
+  session: Pick<SessionPayload, 'authenticated' | 'permissions' | 'is_super_admin'> | null | undefined,
+  domainId: StudioDomainNavItem['id'],
+): boolean {
+  if (!session?.authenticated) {
+    return false
+  }
+  if (domainId === 'avatar') {
+    return canAccessAvatarStudio(session)
+  }
+  return session.is_super_admin === true || hasPermission(session, `menu:studio:${domainId}`)
+}
+
 export function visibleStudioDomains(
   session: Pick<SessionPayload, 'authenticated' | 'permissions' | 'is_super_admin'> | null | undefined,
 ): StudioDomainNavItem[] {
-  return STUDIO_DOMAINS.filter((item) => !item.adminOnly || canAccessAvatarStudio(session))
+  return STUDIO_DOMAINS.filter((item) => canAccessStudioDomain(session, item.id))
 }
 
 export interface AdminNavItem {
