@@ -2,11 +2,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/compute"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/envelope"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/postgres"
@@ -27,6 +31,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/diagnostics"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/jobqueue"
+	"github.com/adcwb/ai-creative-studio/backend/internal/platform/netguard"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/servicehost"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/tracing"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -217,8 +222,19 @@ func run(parent context.Context) (resultErr error) {
 		compute.NewProber(nil),
 		nil,
 	)
+	dataDir := strings.TrimSpace(os.Getenv("DATA_DIR"))
+	if dataDir == "" {
+		dataDir = "./data"
+	}
+	blobStore, blobBackend, blobErr := blob.OpenFromEnv(filepath.Join(dataDir, "blobs"))
+	if blobErr != nil {
+		slog.Warn("worker blob store unavailable; generated images will keep upstream URLs", "error", blobErr)
+	} else {
+		slog.Info("worker blob storage ready", "backend", blobBackend)
+	}
+
 	imageHTTPClient := &http.Client{Timeout: 180 * time.Second}
-	executor := buildLiveTaskExecutor(catalogService, imageHTTPClient)
+	executor := buildLiveTaskExecutorWithStore(catalogService, imageHTTPClient, blobStore, blobBackend)
 
 	component = "serve"
 	slog.Info("durable worker ready with Phase 2 task claim & lease recovery loop", "concurrency", concurrency)
@@ -315,12 +331,29 @@ type slotExecutionResolver interface {
 	ResolveTaskExecution(ctx context.Context, slotCode string, capabilityID *string) (*catalogapp.ResolvedSlotExecution, error)
 }
 
+func isImageGenerationSlotCode(slotCode string) bool {
+	lower := strings.ToLower(strings.TrimSpace(slotCode))
+	if strings.Contains(lower, "prompt_enhance") || strings.Contains(lower, "enhance") {
+		return false
+	}
+	return strings.Contains(lower, "image")
+}
+
 func buildLiveTaskExecutor(resolver slotExecutionResolver, httpClient *http.Client) TaskExecutor {
+	return buildLiveTaskExecutorWithStore(resolver, httpClient, nil, "")
+}
+
+func buildLiveTaskExecutorWithStore(
+	resolver slotExecutionResolver,
+	httpClient *http.Client,
+	blobStore blob.Store,
+	blobBackend string,
+) TaskExecutor {
 	return func(ctx context.Context, task *catalog.Task) (map[string]any, int, error) {
 		if resolver == nil || task == nil {
 			return nil, 0, nil
 		}
-		slotLooksLikeImage := strings.Contains(strings.ToLower(task.SlotCode), "image")
+		slotLooksLikeImage := isImageGenerationSlotCode(task.SlotCode)
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 		if err != nil {
 			if slotLooksLikeImage {
@@ -332,10 +365,15 @@ func buildLiveTaskExecutor(resolver slotExecutionResolver, httpClient *http.Clie
 			return nil, 0, nil
 		}
 		mod := execSlot.Capability.Modality
-		isImageTask := mod == catalog.ModalityImageGeneration ||
-			mod == catalog.ModalityImageInpaint ||
-			mod == catalog.ModalityImageCutout ||
-			slotLooksLikeImage
+		var isImageTask bool
+		switch mod {
+		case catalog.ModalityImageGeneration, catalog.ModalityImageInpaint, catalog.ModalityImageCutout:
+			isImageTask = true
+		case "":
+			isImageTask = slotLooksLikeImage
+		default:
+			isImageTask = false
+		}
 		if !isImageTask {
 			return nil, 0, nil
 		}
@@ -360,14 +398,138 @@ func buildLiveTaskExecutor(resolver slotExecutionResolver, httpClient *http.Clie
 		if genErr != nil {
 			return nil, latencyMS, genErr
 		}
-		return map[string]any{
+
+		result := map[string]any{
 			"media_url":  res.MediaURL,
 			"output_url": res.MediaURL,
 			"slot_code":  task.SlotCode,
 			"model_code": execSlot.Model.ModelCode,
 			"mode":       res.Mode,
-		}, latencyMS, nil
+		}
+		if blobStore != nil {
+			persisted, persistErr := persistGeneratedImage(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, res.MediaURL)
+			if persistErr != nil {
+				slog.Warn("failed to persist generated image to blob store", "task_id", task.ID, "backend", blobBackend, "error", persistErr)
+				result["storage_backend"] = "upstream_fallback"
+				result["storage_error"] = persistErr.Error()
+			} else {
+				storedURL := "/api/v1/media/" + persisted.Key
+				result["media_url"] = storedURL
+				result["output_url"] = storedURL
+				result["storage_backend"] = blobBackend
+				result["storage_key"] = persisted.Key
+				result["content_type"] = persisted.ContentType
+				result["size_bytes"] = persisted.SizeBytes
+				if !strings.HasPrefix(res.MediaURL, "data:") {
+					result["upstream_url"] = res.MediaURL
+				}
+			}
+		}
+		return result, latencyMS, nil
 	}
+}
+
+const maxDownloadImageBytes = 32 << 20
+
+func safePathSegment(raw string, fallback string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return fallback
+	}
+	return b.String()
+}
+
+func extForImageContentType(ct string) string {
+	lower := strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0]))
+	switch lower {
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ".png"
+	}
+}
+
+func persistGeneratedImage(
+	ctx context.Context,
+	httpClient *http.Client,
+	store blob.Store,
+	workspaceID, taskID, mediaURL string,
+) (blob.ObjectInfo, error) {
+	if store == nil {
+		return blob.ObjectInfo{}, errors.New("blob store is nil")
+	}
+	var imgBytes []byte
+	var contentType string
+
+	if strings.HasPrefix(mediaURL, "data:") {
+		comma := strings.IndexByte(mediaURL, ',')
+		if comma < 0 {
+			return blob.ObjectInfo{}, errors.New("invalid data URI")
+		}
+		meta := mediaURL[5:comma]
+		payload := mediaURL[comma+1:]
+		if !strings.Contains(strings.ToLower(meta), ";base64") {
+			return blob.ObjectInfo{}, errors.New("unsupported non-base64 data URI")
+		}
+		contentType = strings.TrimSuffix(meta, ";base64")
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return blob.ObjectInfo{}, fmt.Errorf("decode image data URI: %w", err)
+		}
+		imgBytes = decoded
+	} else {
+		if err := netguard.ValidateOutboundEndpoint(mediaURL); err != nil {
+			return blob.ObjectInfo{}, fmt.Errorf("invalid generated media URL: %w", err)
+		}
+		if httpClient == nil {
+			httpClient = &http.Client{Timeout: 60 * time.Second}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, mediaURL, nil)
+		if err != nil {
+			return blob.ObjectInfo{}, err
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return blob.ObjectInfo{}, fmt.Errorf("download generated image: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return blob.ObjectInfo{}, fmt.Errorf("download generated image status %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadImageBytes+1))
+		if err != nil {
+			return blob.ObjectInfo{}, fmt.Errorf("read generated image body: %w", err)
+		}
+		if int64(len(body)) > maxDownloadImageBytes {
+			return blob.ObjectInfo{}, errors.New("generated image exceeds 32 MiB limit")
+		}
+		imgBytes = body
+		contentType = strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+	}
+
+	if len(imgBytes) == 0 {
+		return blob.ObjectInfo{}, errors.New("downloaded image is empty")
+	}
+	if contentType == "" || contentType == "application/octet-stream" {
+		contentType = http.DetectContentType(imgBytes)
+	}
+	ext := extForImageContentType(contentType)
+	key := fmt.Sprintf(
+		"outputs/%s/%s%s",
+		safePathSegment(workspaceID, "ws_default"),
+		safePathSegment(taskID, "task"),
+		ext,
+	)
+	return store.PutStream(ctx, key, bytes.NewReader(imgBytes), contentType)
 }
 
 func extractImageRequestFromPayload(payload map[string]any) providers.ImageGenRequest {

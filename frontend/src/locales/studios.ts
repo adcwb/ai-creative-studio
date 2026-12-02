@@ -415,6 +415,10 @@ const messages: Record<string, string> = {
   '下一页': 'Next',
   '上一张': 'Prev Image',
   '下一张': 'Next Image',
+  '已删除历史记录': 'Deleted history item',
+  'S3 对象存储': 'S3 Storage',
+  '本地存储': 'Local Storage',
+  '临时外链': 'Temporary External URL',
 }
 
 export default messages

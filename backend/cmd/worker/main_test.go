@@ -10,6 +10,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 )
 
 type fakeWorkerStore struct {
@@ -201,6 +202,77 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		}
 		if store.completed[0].Result != nil {
 			t.Fatalf("expected no stub result on KEK failure, got %+v", store.completed[0].Result)
+		}
+	})
+
+	t.Run("persists generated image into blob store and skips image.prompt_enhance", func(t *testing.T) {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/images/generations":
+				_, _ = w.Write([]byte(`{"data":[{"url":"` + srv.URL + `/upstream/rendered.png"}]}`))
+			case "/upstream/rendered.png":
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nmock-image-bytes"))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		localStore, err := blob.NewLocalStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalStore failed: %v", err)
+		}
+
+		store := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_img_s3",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "canvas.image_fast",
+					Payload:     map[string]any{"prompt": "极简耳机"},
+				},
+			},
+		}
+		resolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "canvas.image_fast",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: srv.URL + "/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-image-3.0-pro"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityImageGeneration},
+			},
+		}
+		executor := buildLiveTaskExecutorWithStore(resolver, srv.Client(), localStore, "s3")
+		worked, err := processNextTaskWithExecutor(context.Background(), store, executor, time.Now().UTC())
+		if err != nil || !worked {
+			t.Fatalf("processNextTaskWithExecutor failed: worked=%v err=%v", worked, err)
+		}
+		res := store.completed[0].Result
+		if res["media_url"] != "/api/v1/media/outputs/ws_demo/tsk_img_s3.png" {
+			t.Fatalf("expected persisted media_url, got %+v", res)
+		}
+		if res["storage_backend"] != "s3" || res["storage_key"] != "outputs/ws_demo/tsk_img_s3.png" {
+			t.Fatalf("expected s3 storage metadata, got %+v", res)
+		}
+
+		// image.prompt_enhance (ModalityTextChat) must NOT be routed to image generator.
+		enhanceResolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "image.prompt_enhance",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: srv.URL + "/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-plus"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityTextChat},
+			},
+		}
+		enhanceOut, _, enhanceErr := buildLiveTaskExecutorWithStore(enhanceResolver, srv.Client(), localStore, "s3")(
+			context.Background(),
+			&catalog.Task{ID: "tsk_enh", SlotCode: "image.prompt_enhance", Payload: map[string]any{"prompt": "x"}},
+		)
+		if enhanceErr != nil || enhanceOut != nil {
+			t.Fatalf("expected image.prompt_enhance to bypass image generator, got out=%+v err=%v", enhanceOut, enhanceErr)
 		}
 	})
 }

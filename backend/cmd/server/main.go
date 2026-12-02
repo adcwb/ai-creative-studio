@@ -26,6 +26,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/compute"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/einort"
@@ -170,6 +171,12 @@ func run(parent context.Context) (resultErr error) {
 	}
 
 	component = "http"
+	blobStore, blobBackend, blobErr := blob.OpenFromEnv(filepath.Join(env("DATA_DIR", "./data"), "blobs"))
+	if blobErr != nil {
+		slog.Warn("server blob store unavailable; /api/v1/media disabled", "error", blobErr)
+	} else {
+		slog.Info("server blob storage ready", "backend", blobBackend)
+	}
 	trustedOrigins, originErr := deployconfig.TrustedOrigins(
 		env("FRONTEND_ORIGIN", "http://localhost:5173"),
 		strings.Split(os.Getenv("AUTH_ALLOWED_ORIGINS"), ","),
@@ -186,6 +193,7 @@ func run(parent context.Context) (resultErr error) {
 		EditorService:     editorService,
 		AvatarService:     avatarService,
 		AssetService:      assetService,
+		MediaStore:        blobStore,
 		ConfigStore:       configStore,
 		TrustedOrigins:    trustedOrigins,
 		OriginErr:         originErr,

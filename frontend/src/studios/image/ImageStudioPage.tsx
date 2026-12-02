@@ -14,6 +14,7 @@ import { useI18n } from '../../i18n'
 import { createLibraryAsset } from '../../services/assets'
 import { createCanvasBoard, createCanvasNode, listCanvasBoards } from '../../services/canvas'
 import {
+  deleteTask,
   listOwnTasks,
   listPublicSlots,
   submitTask,
@@ -37,6 +38,14 @@ function extractTaskMediaUrl(task: TaskItem): string {
 
 function isRenderableMediaUrl(url: string): boolean {
   return /^(https?:\/\/|blob:|data:image\/|\/)/i.test(url)
+}
+
+function extractStorageLabel(task: TaskItem, mediaUrl: string): string {
+  const backend = task.result_json?.storage_backend
+  if (backend === 's3') return 'S3 对象存储'
+  if (backend === 'local') return '本地存储'
+  if (/^https?:\/\//i.test(mediaUrl)) return '临时外链'
+  return ''
 }
 
 interface StylePreset {
@@ -119,6 +128,7 @@ export function ImageStudioPage() {
   const [dropActive, setDropActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
+  const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [previewTask, setPreviewTask] = useState<TaskItem | null>(null)
   const [historyQuery, setHistoryQuery] = useState('')
@@ -428,6 +438,22 @@ export function ImageStudioPage() {
       setError(err)
     } finally {
       setSendingTaskId(null)
+    }
+  }
+
+  const handleDeleteTask = async (task: TaskItem) => {
+    setDeletingTaskId(task.id)
+    setError(null)
+    try {
+      await deleteTask(task.id)
+      setTasks((prev) => prev.filter((item) => item.id !== task.id))
+      setSelectedTaskId((prev) => (prev === task.id ? null : prev))
+      setPreviewTask((prev) => (prev?.id === task.id ? null : prev))
+      setNotice(`${t('已删除历史记录')}: ${task.id}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setDeletingTaskId(null)
     }
   }
 
@@ -765,6 +791,14 @@ export function ImageStudioPage() {
                     >
                       {activePreviewTask.status}
                     </StudioTag>
+                    {(() => {
+                      const storageLabel = extractStorageLabel(activePreviewTask, activePreviewUrl)
+                      return storageLabel ? (
+                        <StudioTag tone={storageLabel === '临时外链' ? 'warning' : 'success'}>
+                          {t(storageLabel)}
+                        </StudioTag>
+                      ) : null
+                    })()}
                   </div>
                   <div style={{ fontSize: 13 }}>{activePreviewMeta?.prompt}</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -793,6 +827,16 @@ export function ImageStudioPage() {
                       {sendingTaskId === activePreviewTask.id
                         ? t('正在送入画布…')
                         : t('送入无限画布')}
+                    </StudioButton>
+                    <StudioButton
+                      size="small"
+                      variant="danger"
+                      data-testid="image-active-preview-delete"
+                      loading={deletingTaskId === activePreviewTask.id}
+                      disabled={deletingTaskId !== null && deletingTaskId !== activePreviewTask.id}
+                      onClick={() => void handleDeleteTask(activePreviewTask)}
+                    >
+                      {t('删除')}
                     </StudioButton>
                   </div>
                 </>
@@ -903,6 +947,14 @@ export function ImageStudioPage() {
                             >
                               {task.status}
                             </StudioTag>
+                            {(() => {
+                              const storageLabel = extractStorageLabel(task, resultUrl)
+                              return storageLabel ? (
+                                <StudioTag tone={storageLabel === '临时外链' ? 'warning' : 'success'}>
+                                  {t(storageLabel)}
+                                </StudioTag>
+                              ) : null
+                            })()}
                           </div>
                         </div>
                         {isRenderable ? (
@@ -972,6 +1024,16 @@ export function ImageStudioPage() {
                             onClick={() => void handleSendToCanvas(task)}
                           >
                             {sendingTaskId === task.id ? t('正在送入画布…') : t('送入无限画布')}
+                          </StudioButton>
+                          <StudioButton
+                            size="small"
+                            variant="danger"
+                            data-testid={`image-delete-task-${task.id}`}
+                            loading={deletingTaskId === task.id}
+                            disabled={deletingTaskId !== null && deletingTaskId !== task.id}
+                            onClick={() => void handleDeleteTask(task)}
+                          >
+                            {t('删除')}
                           </StudioButton>
                         </div>
                       </div>
@@ -1044,6 +1106,14 @@ export function ImageStudioPage() {
                   <StudioTag tone={previewTask.status === 'succeeded' ? 'success' : 'warning'}>
                     {previewTask.status}
                   </StudioTag>
+                  {(() => {
+                    const storageLabel = extractStorageLabel(previewTask, previewUrl)
+                    return storageLabel ? (
+                      <StudioTag tone={storageLabel === '临时外链' ? 'warning' : 'success'}>
+                        {t(storageLabel)}
+                      </StudioTag>
+                    ) : null
+                  })()}
                 </div>
                 <div style={{ fontSize: 13 }}>{taskPrompt}</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
@@ -1090,6 +1160,15 @@ export function ImageStudioPage() {
                       onClick={() => void handleSendToCanvas(previewTask)}
                     >
                       {sendingTaskId === previewTask.id ? t('正在送入画布…') : t('送入无限画布')}
+                    </StudioButton>
+                    <StudioButton
+                      size="small"
+                      variant="danger"
+                      data-testid="image-lightbox-delete"
+                      loading={deletingTaskId === previewTask.id}
+                      onClick={() => void handleDeleteTask(previewTask)}
+                    >
+                      {t('删除')}
                     </StudioButton>
                     <StudioButton size="small" onClick={() => setPreviewTask(null)}>
                       {t('关闭')}

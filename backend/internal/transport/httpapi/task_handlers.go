@@ -105,6 +105,30 @@ func handleCancelTask(svc *catalogapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleDeleteTask(svc *catalogapp.Service, media MediaStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCatalogService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		deleted, err := svc.DeleteTask(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeCatalogError(w, err)
+			return
+		}
+		if media != nil && deleted != nil && deleted.Result != nil {
+			if key, ok := deleted.Result["storage_key"].(string); ok && strings.HasPrefix(key, "outputs/") {
+				_ = media.Delete(r.Context(), key)
+			}
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": deleted.ID})
+	}
+}
+
 func handleReclaimTaskLeases(svc *catalogapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireCatalogService(w, svc) {

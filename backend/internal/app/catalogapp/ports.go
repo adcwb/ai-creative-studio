@@ -172,6 +172,7 @@ type Store interface {
 	GetTask(ctx context.Context, taskID string) (*catalog.Task, error)
 	ListTasks(ctx context.Context, userIDFilter string, statusFilter string, limit int) ([]catalog.Task, error)
 	CancelTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error)
+	DeleteTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error)
 	ClaimNextTask(ctx context.Context, leaseToken string, leaseTTL time.Duration, now time.Time) (*catalog.Task, error)
 	RenewTaskLease(ctx context.Context, taskID, leaseToken string, leaseTTL time.Duration, now time.Time) error
 	CompleteTask(ctx context.Context, input CompleteTaskInput, now time.Time) error

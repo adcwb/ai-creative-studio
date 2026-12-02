@@ -11,6 +11,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -597,6 +598,24 @@ WHERE id=$2 AND ($3 OR user_id=$4) AND status IN ('queued','leased','running')`,
 		return nil, catalog.ErrConflict("version_conflict", "任务不存在、无权取消或已进入终态")
 	}
 	return r.GetTask(ctx, taskID)
+}
+
+func (r *CatalogRepo) DeleteTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error) {
+	task, err := r.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if !isAdmin && task.UserID != userID {
+		return nil, iam.NewError(403, "permission_denied", "无权删除其他成员的异步任务")
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM ai_tasks WHERE id = $1`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, catalog.ErrNotFound("任务不存在")
+	}
+	return task, nil
 }
 
 func (r *CatalogRepo) ClaimNextTask(ctx context.Context, leaseToken string, leaseTTL time.Duration, now time.Time) (*catalog.Task, error) {

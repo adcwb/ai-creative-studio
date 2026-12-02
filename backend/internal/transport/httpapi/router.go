@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -23,6 +24,12 @@ import (
 
 type sessionContextKey struct{}
 
+// MediaStore provides streaming retrieval and deletion of persisted media objects (S3/MinIO or local blobs).
+type MediaStore interface {
+	GetStream(ctx context.Context, key string) (io.ReadCloser, error)
+	Delete(ctx context.Context, key string) error
+}
+
 // RouterConfig provides dependencies and security settings for the HTTP router.
 type RouterConfig struct {
 	HealthService     *healthapp.Service
@@ -35,6 +42,7 @@ type RouterConfig struct {
 	EditorService     *editorapp.Service
 	AvatarService     *avatarapp.Service
 	AssetService      *assetapp.Service
+	MediaStore        MediaStore
 	ConfigStore       *deployconfig.Store
 	TrustedOrigins    map[string]bool
 	OriginErr         error
@@ -63,6 +71,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/workspaces", handleListWorkspaces(cfg.IAMService))
 	mux.HandleFunc("GET /api/v1/assets", handleListAssets(cfg.AssetService))
 	mux.HandleFunc("POST /api/v1/assets", handleCreateAsset(cfg.AssetService))
+	mux.HandleFunc("GET /api/v1/media/{key...}", handleGetMedia(cfg.MediaStore))
 
 	// Admin IAM routes (self-registration only: NO POST /users, NO /users/import)
 	mux.HandleFunc("GET /api/v1/admin/iam/departments", handleListDepartments(cfg.IAMService))
@@ -93,6 +102,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/tasks", handleListTasks(cfg.CatalogService, false))
 	mux.HandleFunc("POST /api/v1/tasks", handleSubmitTask(cfg.CatalogService))
 	mux.HandleFunc("GET /api/v1/tasks/{id}", handleGetTask(cfg.CatalogService))
+	mux.HandleFunc("DELETE /api/v1/tasks/{id}", handleDeleteTask(cfg.CatalogService, cfg.MediaStore))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/cancel", handleCancelTask(cfg.CatalogService))
 
 	mux.HandleFunc("GET /api/v1/admin/catalog/providers", handleListProviders(cfg.CatalogService))

@@ -301,4 +301,49 @@ describe('ImageStudioPage', () => {
     expect(screen.queryByTestId('image-history-card-tsk_page_6')).toBeNull()
     expect(screen.getByTestId('image-history-pagination').textContent).toContain('共 1 条记录')
   })
+
+  it('deletes a history task and removes it from preview and list', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'tsk_del_1',
+              idempotency_key: 'idem_del_1',
+              user_id: 'u1',
+              dept_id: 'd1',
+              workspace_id: 'ws_demo',
+              slot_code: 'canvas.image_fast',
+              status: 'failed',
+              priority: 0,
+              payload_json: { params: { prompt: '失败的历史记录', aspect_ratio: '16:9', resolution: '1k' } },
+              error_message: 'dashscope image response missing image url',
+              attempt: 1,
+              max_attempts: 3,
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/tasks/tsk_del_1') && method === 'DELETE') {
+        return Response.json({ deleted: true, id: 'tsk_del_1' })
+      }
+      return Response.json({ items: [] })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    renderImagePage()
+
+    await waitFor(() => expect(screen.getByTestId('image-delete-task-tsk_del_1')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('image-delete-task-tsk_del_1'))
+
+    await waitFor(() => expect(screen.getByText(/已删除历史记录: tsk_del_1/)).toBeTruthy())
+    expect(screen.queryByTestId('image-history-card-tsk_del_1')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/tasks/tsk_del_1'),
+      expect.objectContaining({ method: 'DELETE' }),
+    )
+  })
 })

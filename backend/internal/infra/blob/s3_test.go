@@ -1,0 +1,124 @@
+package blob
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestS3StorePutGetDeleteAndSigV4(t *testing.T) {
+	var mu sync.Mutex
+	objects := map[string][]byte{}
+	var lastAuth string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastAuth = r.Header.Get("Authorization")
+		if !strings.HasPrefix(lastAuth, "AWS4-HMAC-SHA256 ") || !strings.Contains(lastAuth, "/us-east-1/s3/aws4_request") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("x-amz-date") == "" || r.Header.Get("x-amz-content-sha256") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		switch r.Method {
+		case http.MethodPut:
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			objects[key] = body
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			mu.Lock()
+			body, ok := objects[key]
+			mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write(body)
+		case http.MethodDelete:
+			mu.Lock()
+			delete(objects, key)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+
+	store, err := NewS3Store(S3Config{
+		Endpoint:          srv.URL,
+		Bucket:            "studio-assets",
+		Region:            "",
+		AccessKey:         "AKIA_TEST",
+		SecretKey:         "SECRET_TEST",
+		UsePathStyle:      true,
+		AllowLoopbackHTTP: true,
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("NewS3Store failed: %v", err)
+	}
+
+	ctx := context.Background()
+	if _, err := store.PutStream(ctx, "../escape.png", bytes.NewReader([]byte("x")), "image/png"); err == nil {
+		t.Fatal("expected traversal key to fail")
+	}
+
+	payload := []byte("\x89PNG\r\n\x1a\nhello-s3")
+	info, err := store.PutStream(ctx, "outputs/ws_demo/tsk_1.png", bytes.NewReader(payload), "image/png")
+	if err != nil {
+		t.Fatalf("PutStream failed: %v", err)
+	}
+	if info.SizeBytes != int64(len(payload)) || info.Key != "outputs/ws_demo/tsk_1.png" {
+		t.Fatalf("unexpected ObjectInfo: %+v", info)
+	}
+
+	rc, err := store.GetStream(ctx, "outputs/ws_demo/tsk_1.png")
+	if err != nil {
+		t.Fatalf("GetStream failed: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("GetStream payload mismatch: got %q", got)
+	}
+
+	if err := store.Delete(ctx, "outputs/ws_demo/tsk_1.png"); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if _, err := store.GetStream(ctx, "outputs/ws_demo/tsk_1.png"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist after delete, got %v", err)
+	}
+}
+
+func TestOpenFromEnvLocalAndS3(t *testing.T) {
+	t.Setenv("BLOB_S3_ENDPOINT", "")
+	t.Setenv("BLOB_S3_BUCKET", "")
+	t.Setenv("BLOB_S3_ACCESS_KEY", "")
+	t.Setenv("BLOB_S3_SECRET_KEY", "")
+	st, kind, err := OpenFromEnv(t.TempDir())
+	if err != nil || kind != "local" || st == nil {
+		t.Fatalf("expected local fallback, got kind=%q err=%v", kind, err)
+	}
+
+	t.Setenv("BLOB_S3_ENDPOINT", "https://silo.example.internal")
+	t.Setenv("BLOB_S3_BUCKET", "studio-media")
+	t.Setenv("BLOB_S3_REGION", "")
+	t.Setenv("BLOB_S3_ACCESS_KEY", "ak")
+	t.Setenv("BLOB_S3_SECRET_KEY", "sk")
+	t.Setenv("BLOB_S3_USE_PATH_STYLE", "true")
+	st, kind, err = OpenFromEnv(t.TempDir())
+	if err != nil || kind != "s3" || st == nil {
+		t.Fatalf("expected s3 store, got kind=%q err=%v", kind, err)
+	}
+}

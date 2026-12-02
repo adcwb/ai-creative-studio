@@ -371,6 +371,12 @@ export function cancelTask(id: string): Promise<TaskItem> {
   return request<TaskItem>(`/tasks/${id}/cancel`, { method: 'POST' })
 }
 
+export function deleteTask(id: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/tasks/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
 export function reclaimExpiredTasks(): Promise<{ reclaimed: number }> {
   return request<{ reclaimed: number }>('/admin/ops/tasks/reclaim', { method: 'POST' })
 }

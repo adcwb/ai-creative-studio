@@ -2,7 +2,13 @@ package httpapi
 
 import (
 	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/assetapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/asset"
@@ -77,5 +83,49 @@ func handleCreateAsset(svc *assetapp.Service) http.HandlerFunc {
 			return
 		}
 		WriteJSON(w, http.StatusCreated, created)
+	}
+}
+
+func handleGetMedia(store MediaStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if sessionFromContext(r.Context()) == nil {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if store == nil {
+			WriteError(w, http.StatusServiceUnavailable, "storage_unavailable", "对象存储尚未就绪")
+			return
+		}
+		rawKey := strings.TrimLeft(strings.TrimSpace(r.PathValue("key")), "/")
+		if rawKey == "" || strings.Contains(rawKey, "\\") || strings.ContainsRune(rawKey, 0) {
+			WriteError(w, http.StatusBadRequest, "invalid_media_key", "无效的媒体路径")
+			return
+		}
+		cleanKey := path.Clean(rawKey)
+		if cleanKey == "." || cleanKey == ".." || strings.HasPrefix(cleanKey, "../") ||
+			(!strings.HasPrefix(cleanKey, "outputs/") && !strings.HasPrefix(cleanKey, "assets/")) {
+			WriteError(w, http.StatusBadRequest, "invalid_media_key", "无效的媒体路径")
+			return
+		}
+		rc, err := store.GetStream(r.Context(), cleanKey)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				WriteError(w, http.StatusNotFound, "not_found", "媒体文件不存在")
+				return
+			}
+			WriteError(w, http.StatusBadGateway, "storage_error", "读取对象存储文件失败")
+			return
+		}
+		defer rc.Close()
+
+		ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(cleanKey)))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, rc)
 	}
 }

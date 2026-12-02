@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -237,6 +240,19 @@ func (s *mockCatalogStore) CancelTask(_ context.Context, id, _ string, _ bool) (
 	t := s.tasks[id]
 	t.Status = catalog.TaskCancelled
 	s.tasks[id] = t
+	return &t, nil
+}
+func (s *mockCatalogStore) DeleteTask(_ context.Context, id, userID string, isAdmin bool) (*catalog.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("任务不存在")
+	}
+	if !isAdmin && t.UserID != userID {
+		return nil, iam.NewError(403, "permission_denied", "无权删除其他成员的异步任务")
+	}
+	delete(s.tasks, id)
 	return &t, nil
 }
 func (s *mockCatalogStore) ClaimNextTask(context.Context, string, time.Duration, time.Time) (*catalog.Task, error) {
@@ -784,5 +800,127 @@ func TestSuperAdminSystemConfigHTTP(t *testing.T) {
 	conflictRec := doReq(http.MethodPatch, "/api/v1/admin/system/config", fmt.Sprintf(`{"version":%q,"changes":{"BLOB_S3_BUCKET":"other"}}`, initial.Version), adminCookie, adminSess.CSRFToken)
 	if conflictRec.Code != http.StatusConflict || !strings.Contains(conflictRec.Body.String(), "config_conflict") {
 		t.Fatalf("expected 409 config_conflict for stale version, got %d %s", conflictRec.Code, conflictRec.Body.String())
+	}
+}
+
+type memMediaStore struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func (m *memMediaStore) GetStream(_ context.Context, key string) (io.ReadCloser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data, ok := m.objects[key]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+func (m *memMediaStore) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.objects, key)
+	return nil
+}
+
+func TestMediaStreamingAndDeleteTaskEndpoints(t *testing.T) {
+	repo := newHTTPMockRepo()
+	hasher, err := crypto.NewArgon2HasherWithParams(crypto.Argon2Params{
+		Memory: 4096, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.seedSuperAdmin(t, hasher)
+
+	regEnabled := true
+	iamSvc := iamapp.NewService(repo, hasher, httpTestTokens{}, HashSessionToken, iamapp.Config{
+		RegistrationEnabledOverride: &regEnabled,
+		AllowedEmailDomainsOverride: []string{"corp.test"},
+		SessionTTL:                  SessionCookieTTL,
+	})
+
+	catStore := newMockCatalogStore()
+	catSvc := catalogapp.NewService(catStore, nil, nil, nil, httpTestTokens{})
+	media := &memMediaStore{
+		objects: map[string][]byte{
+			"outputs/ws_demo/tsk_media_1.png": []byte("\x89PNG\r\n\x1a\npng-data"),
+		},
+	}
+
+	router := NewRouter(RouterConfig{
+		HealthService:  healthapp.NewService("v2-test", nil),
+		IAMService:     iamSvc,
+		CatalogService: catSvc,
+		MediaStore:     media,
+		TrustedOrigins: testTrustedOrigins(t),
+		SecureCookie:   false,
+	})
+
+	doReq := func(method, path, body string, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Unauthenticated media access must be 401
+	unauthRec := doReq(http.MethodGet, "/api/v1/media/outputs/ws_demo/tsk_media_1.png", "", nil, "")
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated media access, got %d", unauthRec.Code)
+	}
+
+	loginRec := doReq(http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin@corp.test","password":"super-admin-password-2026"}`, nil, "")
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == SessionCookieName {
+			sessionCookie = c
+		}
+	}
+	var sess iamapp.SessionPayload
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &sess)
+
+	catStore.tasks["tsk_media_1"] = catalog.Task{
+		ID:          "tsk_media_1",
+		UserID:      sess.User.ID,
+		WorkspaceID: "ws_demo",
+		SlotCode:    "canvas.image_fast",
+		Status:      catalog.TaskSucceeded,
+		Result: map[string]any{
+			"media_url":       "/api/v1/media/outputs/ws_demo/tsk_media_1.png",
+			"storage_backend": "s3",
+			"storage_key":     "outputs/ws_demo/tsk_media_1.png",
+		},
+	}
+
+	// Authenticated media access streams the image
+	mediaRec := doReq(http.MethodGet, "/api/v1/media/outputs/ws_demo/tsk_media_1.png", "", sessionCookie, "")
+	if mediaRec.Code != http.StatusOK || !strings.HasPrefix(mediaRec.Header().Get("Content-Type"), "image/png") {
+		t.Fatalf("expected 200 image/png, got %d ct=%q", mediaRec.Code, mediaRec.Header().Get("Content-Type"))
+	}
+
+	// Delete task deletes DB record and removes S3/blob key
+	delRec := doReq(http.MethodDelete, "/api/v1/tasks/tsk_media_1", "", sessionCookie, sess.CSRFToken)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/tasks/tsk_media_1 failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+	if _, exists := catStore.tasks["tsk_media_1"]; exists {
+		t.Fatal("expected task to be deleted from store")
+	}
+	afterDelMedia := doReq(http.MethodGet, "/api/v1/media/outputs/ws_demo/tsk_media_1.png", "", sessionCookie, "")
+	if afterDelMedia.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after deleting task media, got %d", afterDelMedia.Code)
 	}
 }

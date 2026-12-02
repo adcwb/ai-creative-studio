@@ -974,6 +974,21 @@ paths:
         "400":
           description: capability_constraint_violation or invalid_input
 
+  /api/v1/media/{key}:
+    get:
+      tags: [Assets]
+      operationId: getMediaObject
+      summary: Stream persisted image/media object from S3 or local blob store
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Binary media stream
+
   /api/v1/tasks/{id}:
     get:
       tags: [Tasks]
@@ -983,6 +998,15 @@ paths:
       responses:
         "200":
           description: Task status
+    delete:
+      tags: [Tasks]
+      operationId: deleteTask
+      summary: Delete an owned task record and clean up persisted output media
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Task deleted
 
   /api/v1/tasks/{id}/cancel:
     post:

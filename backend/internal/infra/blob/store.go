@@ -12,11 +12,15 @@ type ObjectInfo struct {
 }
 
 type S3Config struct {
-	Endpoint  string
-	Bucket    string
-	AccessKey string
-	SecretKey string
-	UseSSL    bool
+	Endpoint          string
+	Bucket            string
+	Region            string
+	AccessKey         string
+	SecretKey         string
+	SessionToken      string
+	UseSSL            bool
+	UsePathStyle      bool
+	AllowLoopbackHTTP bool
 }
 
 // Store defines streaming object storage operations backed by S3/MinIO or local dev storage.
