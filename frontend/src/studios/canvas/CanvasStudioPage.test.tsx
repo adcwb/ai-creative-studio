@@ -265,4 +265,52 @@ describe('CanvasStudioPage', () => {
       ),
     )
   }, 15000)
+
+  it('shows board placeholder when empty and creates a default board via empty-state action', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/canvas/boards?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/api/v1/canvas/boards') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'board_default',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'u1',
+            dept_id: 'd1',
+            title: '默认创作画板',
+            viewport_json: { x: 0, y: 0, zoom: 1 },
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/canvas/boards/board_default') && method === 'GET') {
+        return Response.json({
+          board: {
+            id: 'board_default',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'u1',
+            dept_id: 'd1',
+            title: '默认创作画板',
+            viewport_json: { x: 0, y: 0, zoom: 1 },
+            created_at: '',
+            updated_at: '',
+          },
+          nodes: [],
+          edges: [],
+        })
+      }
+      return Response.json({})
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    renderCanvasPage()
+
+    await waitFor(() => expect(screen.getByText('暂无画板，请先新建')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '新建默认画板' }))
+    await waitFor(() => expect(screen.getByTestId('canvas-wire-bar')).toBeTruthy())
+  })
 })

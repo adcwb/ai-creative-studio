@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -65,4 +67,96 @@ func TestWorkerClaimsRenewsAndCompletesTask(t *testing.T) {
 	if !store.renewed || len(store.completed) != 1 || !store.completed[0].Succeeded {
 		t.Fatalf("expected lease renewal and completion ledger entry, got %+v", store)
 	}
+}
+
+type fakeExecutionResolver struct {
+	slot *catalogapp.ResolvedSlotExecution
+	err  error
+}
+
+func (f *fakeExecutionResolver) ResolveTaskExecution(context.Context, string, *string) (*catalogapp.ResolvedSlotExecution, error) {
+	return f.slot, f.err
+}
+
+func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
+	t.Run("success records media_url and output_url", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"data":[{"url":"https://cdn.example.com/generated-1.png"}]}`))
+		}))
+		defer srv.Close()
+
+		store := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_img_live",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "canvas.image_fast",
+					Payload: map[string]any{
+						"prompt":       "极简钛金属音响",
+						"aspect_ratio": "16:9",
+						"resolution":   "1k",
+					},
+				},
+			},
+		}
+		resolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "canvas.image_fast",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: srv.URL + "/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-image-3.0-pro"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityImageGeneration},
+			},
+		}
+		executor := buildLiveTaskExecutor(resolver, srv.Client())
+		worked, err := processNextTaskWithExecutor(context.Background(), store, executor, time.Now().UTC())
+		if err != nil || !worked {
+			t.Fatalf("processNextTaskWithExecutor failed: worked=%v err=%v", worked, err)
+		}
+		if len(store.completed) != 1 || !store.completed[0].Succeeded {
+			t.Fatalf("expected succeeded completion, got %+v", store.completed)
+		}
+		res := store.completed[0].Result
+		if res["media_url"] != "https://cdn.example.com/generated-1.png" || res["output_url"] != "https://cdn.example.com/generated-1.png" {
+			t.Fatalf("unexpected task result: %+v", res)
+		}
+	})
+
+	t.Run("upstream error marks task failed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		store := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_img_fail",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "canvas.image_fast",
+					Payload:     map[string]any{"prompt": "test failure"},
+				},
+			},
+		}
+		resolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "canvas.image_fast",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: srv.URL + "/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-image-3.0-pro"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityImageGeneration},
+			},
+		}
+		executor := buildLiveTaskExecutor(resolver, srv.Client())
+		worked, err := processNextTaskWithExecutor(context.Background(), store, executor, time.Now().UTC())
+		if err != nil || !worked {
+			t.Fatalf("expected clean failure handling, got worked=%v err=%v", worked, err)
+		}
+		if len(store.completed) != 1 || store.completed[0].Succeeded {
+			t.Fatalf("expected Succeeded=false on upstream failure, got %+v", store.completed)
+		}
+		if store.completed[0].ErrorCode != "upstream_generation_failed" {
+			t.Fatalf("unexpected ErrorCode: %q", store.completed[0].ErrorCode)
+		}
+	})
 }

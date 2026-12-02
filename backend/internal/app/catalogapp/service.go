@@ -896,7 +896,19 @@ func (s *Service) ResolveSlotExecution(ctx context.Context, slotCode string) (*R
 	if binding.PrimaryCapabilityID == nil || *binding.PrimaryCapabilityID == "" {
 		return nil, catalog.ErrSlotUnbound(slotCode)
 	}
-	capObj, err := s.store.GetCapability(ctx, *binding.PrimaryCapabilityID)
+	return s.resolveCapabilityExecution(ctx, slotCode, *binding.PrimaryCapabilityID)
+}
+
+// ResolveTaskExecution resolves execution details for a queued task, honoring an explicit capabilityID when present.
+func (s *Service) ResolveTaskExecution(ctx context.Context, slotCode string, capabilityID *string) (*ResolvedSlotExecution, error) {
+	if capabilityID != nil && strings.TrimSpace(*capabilityID) != "" {
+		return s.resolveCapabilityExecution(ctx, slotCode, strings.TrimSpace(*capabilityID))
+	}
+	return s.ResolveSlotExecution(ctx, slotCode)
+}
+
+func (s *Service) resolveCapabilityExecution(ctx context.Context, slotCode, capabilityID string) (*ResolvedSlotExecution, error) {
+	capObj, err := s.store.GetCapability(ctx, capabilityID)
 	if err != nil {
 		return nil, err
 	}

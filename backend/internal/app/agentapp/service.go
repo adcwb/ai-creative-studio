@@ -102,7 +102,7 @@ func requireCopilotExecute(actor iam.SubjectContext) error {
 		return iam.NewError(401, "authentication_required", "需要登录")
 	}
 	if !iam.HasPermission(actor.Access, PermissionSkillExecute) && !iam.HasPermission(actor.Access, PermissionSkillPublish) {
-		return iam.NewError(403, "permission_denied", "当前角色未授权使用 AI 副驾或 Skills")
+		return iam.NewError(403, "permission_denied", "当前角色未授权使用 AI 导演或 Skills")
 	}
 	return nil
 }
@@ -586,7 +586,7 @@ func (s *Service) StartCopilotRun(
 		return nil, agentic.NewFieldError(400, "invalid_input", "请输入指令或选择一个 @Skill", "prompt")
 	}
 	if strings.TrimSpace(in.StudioDomain) == "avatar" && !iam.CanAccessAvatar(actor.Access) {
-		return nil, iam.NewError(403, "avatar_admin_required", "数字人演播厅副驾操作仅限超级管理员")
+		return nil, iam.NewError(403, "avatar_admin_required", "数字人演播厅 AI 导演操作仅限超级管理员")
 	}
 
 	var chosenSkill *agentic.Skill
@@ -741,7 +741,7 @@ func (s *Service) ResumeCopilotRun(
 		return nil, err
 	}
 	if run.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
-		return nil, iam.NewError(403, "permission_denied", "无权恢复他人发起的副驾会话")
+		return nil, iam.NewError(403, "permission_denied", "无权恢复他人发起的 AI 导演会话")
 	}
 	prop, err := s.store.GetInterruptByCheckpoint(ctx, runID, strings.TrimSpace(in.CheckpointID))
 	if err != nil {
@@ -822,7 +822,7 @@ func (s *Service) RejectCopilotRun(ctx context.Context, actor iam.SubjectContext
 		return nil, err
 	}
 	if run.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
-		return nil, iam.NewError(403, "permission_denied", "无权操作他人发起的副驾会话")
+		return nil, iam.NewError(403, "permission_denied", "无权操作他人发起的 AI 导演会话")
 	}
 	prop, err := s.store.GetInterruptByCheckpoint(ctx, runID, strings.TrimSpace(in.CheckpointID))
 	if err != nil {

@@ -32,7 +32,7 @@ func safeSSEError(err error) map[string]any {
 	}
 	return map[string]any{
 		"error_code":    diagnostics.SafeCode("provider_error"),
-		"error_message": "副驾执行中断，请稍后重试或联系管理员查看诊断编号",
+		"error_message": "AI 导演执行中断，请稍后重试或联系管理员查看诊断编号",
 	}
 }
 

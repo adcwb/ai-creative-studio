@@ -10,7 +10,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
@@ -74,6 +74,8 @@ const COMPARE_SLOTS = [
 export function CanvasStudioPage() {
   const { t } = useI18n()
   const { appearance } = useStudioTheme()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedBoardId = searchParams.get('boardId') ?? ''
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string; name?: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
@@ -268,7 +270,8 @@ export function CanvasStudioPage() {
       .then((items) => {
         if (!active) return
         setBoards(items)
-        const nextId = items[0]?.id ?? ''
+        const matched = requestedBoardId ? items.find((item) => item.id === requestedBoardId) : undefined
+        const nextId = matched?.id ?? items[0]?.id ?? ''
         setActiveBoardId(nextId)
         if (nextId) {
           void loadSnapshot(nextId)
@@ -283,7 +286,7 @@ export function CanvasStudioPage() {
     return () => {
       active = false
     }
-  }, [loadSnapshot, syncFlowNodes, workspaceId])
+  }, [loadSnapshot, requestedBoardId, syncFlowNodes, workspaceId])
 
   const flowEdges = useMemo<Edge[]>(
     () =>
@@ -327,16 +330,18 @@ export function CanvasStudioPage() {
     }
   }
 
-  const handleCreateBoard = async () => {
-    const title = newBoardTitle.trim()
-    if (!title) return
+  const handleCreateBoard = async (customTitle?: string) => {
+    const title = (customTitle ?? newBoardTitle).trim() || `${t('默认画板')} ${boards.length + 1}`
     setBusy(true)
     setError(null)
     try {
       const created = await createCanvasBoard({ workspace_id: workspaceId, title })
       setBoards((prev) => [created, ...prev])
       setActiveBoardId(created.id)
-      setNewBoardTitle('')
+      if (!customTitle) setNewBoardTitle('')
+      if (requestedBoardId) {
+        setSearchParams({ boardId: created.id }, { replace: true })
+      }
       await loadSnapshot(created.id)
     } catch (err) {
       setError(err)
@@ -574,9 +579,13 @@ export function CanvasStudioPage() {
           <StudioSelect
             value={activeBoardId}
             aria-label={t('选择画板')}
+            placeholder={t('暂无画板，请先新建')}
             options={boards.map((b) => ({ label: b.title, value: b.id }))}
             onChange={(id) => {
               setActiveBoardId(id)
+              if (requestedBoardId) {
+                setSearchParams({ boardId: id }, { replace: true })
+              }
               void loadSnapshot(id)
             }}
           />
@@ -755,7 +764,15 @@ export function CanvasStudioPage() {
       >
         {!activeBoardId ? (
           <div style={{ padding: 48 }}>
-            <StudioEmpty title={t('暂无画板')} description={t('在上方输入名称创建一个无限设计画板，或从右侧资产抽屉直接拖入资产')} />
+            <StudioEmpty
+              title={t('暂无画板')}
+              description={t('在上方输入名称创建一个无限设计画板，或从右侧资产抽屉直接拖入资产')}
+              action={
+                <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateBoard(t('默认创作画板'))}>
+                  {t('新建默认画板')}
+                </StudioButton>
+              }
+            />
           </div>
         ) : (
           <>

@@ -11,6 +11,7 @@ function renderImagePage() {
         <Routes>
           <Route element={<Outlet context={{ activeWorkspace: { id: 'ws_demo', name: 'Demo' } }} />}>
             <Route path="/studio/image" element={<ImageStudioPage />} />
+            <Route path="/studio/canvas" element={<div data-testid="canvas-route-landing">Canvas Route</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -148,5 +149,96 @@ describe('ImageStudioPage', () => {
     expect(generateBtn.disabled).toBe(true)
     const enhanceBtn = screen.getByRole('button', { name: '提示词增强能力未配置' }) as HTMLButtonElement
     expect(enhanceBtn.disabled).toBe(true)
+  })
+
+  it('opens preview lightbox and creates canvas node when clicking 送入无限画布', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/catalog/slots') && method === 'GET') {
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'tsk_img_202',
+              idempotency_key: 'idem_202',
+              user_id: 'u1',
+              dept_id: 'd1',
+              workspace_id: 'ws_demo',
+              slot_code: 'canvas.image_hq',
+              status: 'succeeded',
+              priority: 0,
+              payload_json: { params: { prompt: '极简建筑光影', aspect_ratio: '16:9', resolution: '1k' } },
+              result_json: { media_url: 'https://cdn.example.com/renders/tsk_img_202.png' },
+              attempt: 1,
+              max_attempts: 3,
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.includes('/api/v1/canvas/boards?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/api/v1/canvas/boards') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'brd_auto_1',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'u1',
+            dept_id: 'd1',
+            title: '默认创作画板',
+            viewport_json: { x: 0, y: 0, zoom: 1 },
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/canvas/boards/brd_auto_1/nodes') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'cnd_img_1',
+            board_id: 'brd_auto_1',
+            node_type: 'image_artboard',
+            title: '极简建筑光影',
+            pos_x: 120,
+            pos_y: 100,
+            width: 320,
+            height: 280,
+            locked: false,
+            data_json: {},
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      return Response.json({ items: [] })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    renderImagePage()
+
+    await waitFor(() => expect(screen.getByTestId('image-preview-thumb-tsk_img_202')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('image-preview-thumb-tsk_img_202'))
+    await waitFor(() => expect(screen.getByTestId('image-preview-dialog')).toBeTruthy())
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0])
+    await waitFor(() => expect(screen.queryByTestId('image-preview-dialog')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: '送入无限画布' }))
+    await waitFor(() => expect(screen.getByTestId('canvas-route-landing')).toBeTruthy())
+
+    const nodeCall = fetchMock.mock.calls.find(
+      ([u, opts]) =>
+        String(u).endsWith('/api/v1/canvas/boards/brd_auto_1/nodes') &&
+        (opts?.method ?? 'GET') === 'POST',
+    )
+    expect(nodeCall).toBeTruthy()
+    const nodePayload = JSON.parse(String(nodeCall?.[1]?.body ?? '{}'))
+    expect(nodePayload.node_type).toBe('image_artboard')
+    expect(nodePayload.data_json.asset_url).toBe('https://cdn.example.com/renders/tsk_img_202.png')
   })
 })

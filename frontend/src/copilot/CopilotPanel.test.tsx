@@ -110,7 +110,7 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
       }
       if (url.endsWith('/copilot/runs')) {
         const sse =
-          `event: status\ndata: ${JSON.stringify({ type: 'status', step: 'eino_adk_init', text: '启动副驾' })}\n\n` +
+          `event: status\ndata: ${JSON.stringify({ type: 'status', step: 'eino_adk_init', text: '启动 AI 导演' })}\n\n` +
           `event: interrupt\ndata: ${JSON.stringify({ type: 'interrupt', tool_name: 'batch_update_storyboard', interrupt: interruptSummary.pending_interrupt })}\n\n` +
           `event: run_summary\ndata: ${JSON.stringify(interruptSummary)}\n\n`
         return new Response(
@@ -151,7 +151,7 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
 
     const promptInput = screen.getByPlaceholderText('输入创作要求、分镜拆解指令或批量修改要求…')
     fireEvent.change(promptInput, { target: { value: '拆解第 1 集' } })
-    fireEvent.click(screen.getByText('发送给 AI 副驾'))
+    fireEvent.click(screen.getByText('发送给 AI 导演'))
 
     await waitFor(() => expect(screen.getByTestId('copilot-interrupt-card')).toBeTruthy())
     expect(screen.getByText('确认批量更新分镜卡')).toBeTruthy()

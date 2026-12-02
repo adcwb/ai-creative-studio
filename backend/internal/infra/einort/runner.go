@@ -100,7 +100,7 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}
 
-	instruction := "你是映创 Studio v2 的企业级 AI 导演副驾。遵守组织权限、严禁跳过人工确认直接覆盖重要创作资产。"
+	instruction := "你是映创 Studio v2 的企业级 AI 导演。遵守组织权限、严禁跳过人工确认直接覆盖重要创作资产。"
 	if spec.Skill != nil && spec.SkillMarkdown != "" {
 		instruction += "\n\n当前激活技能规范（" + spec.Skill.Slug + "）：\n" + spec.SkillMarkdown
 	}
@@ -148,7 +148,7 @@ func (r *Runtime) Execute(ctx context.Context, spec agentapp.RunExecutionSpec, e
 	_ = emit(agentic.CopilotEvent{
 		Type: "status",
 		Step: "eino_adk_init",
-		Text: fmt.Sprintf("正在通过 CloudWeGo Eino ADK 启动副驾（工作台：%s）", spec.Run.StudioDomain),
+		Text: fmt.Sprintf("正在通过 CloudWeGo Eino ADK 启动 AI 导演（工作台：%s）", spec.Run.StudioDomain),
 	})
 
 	chkID := "chk_" + spec.Run.ID

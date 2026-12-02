@@ -15,6 +15,7 @@ export function StudioButton({
   ariaLabel,
   title,
   active = false,
+  'data-testid': dataTestId,
 }: {
   children?: ReactNode
   variant?: 'primary' | 'default' | 'danger' | 'text'
@@ -29,10 +30,12 @@ export function StudioButton({
   ariaLabel?: string
   title?: string
   active?: boolean
+  'data-testid'?: string
 }) {
   return (
     <Button
       className={`studio-button${active ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
+      data-testid={dataTestId}
       type={
         variant === 'danger'
           ? 'primary'

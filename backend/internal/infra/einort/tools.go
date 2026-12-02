@@ -98,13 +98,13 @@ func buildBuiltinTools() []einoTool.BaseTool {
 			name:    "batch_update_storyboard",
 			desc:    "批量改写当前剧集的分镜描述与导演十要素字段（写操作，需人工确认）",
 			title:   "确认批量更新分镜卡",
-			summary: "AI 副驾拟批量修改当前工作区分镜卡片内容",
+			summary: "AI 导演拟批量修改当前工作区分镜卡片内容",
 		},
 		&writeGuardTool{
 			name:    "batch_generate_assets",
 			desc:    "向模型或 ComfyUI 算力池批量发起多张资产生成任务（消耗算力，需人工确认）",
 			title:   "确认提交批量生成任务",
-			summary: "AI 副驾拟向后台任务队列批量投递生图/合成作业",
+			summary: "AI 导演拟向后台任务队列批量投递生图/合成作业",
 		},
 	}
 }

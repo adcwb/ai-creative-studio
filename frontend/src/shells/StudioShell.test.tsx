@@ -183,4 +183,18 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
     expect(screen.queryByTestId('asset-card-ast_dept')).toBeNull()
     expect(screen.getByTestId('asset-card-ast_company')).toBeTruthy()
   })
+
+  it('collapses and expands the right AI Director panel via dedicated header and edge controls', () => {
+    renderShell(designerSession)
+    expect(screen.getByTestId('ai-copilot-panel')).toBeTruthy()
+    expect(screen.queryByTestId('inspector-expand-btn')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('inspector-collapse-btn'))
+    expect(screen.queryByTestId('ai-copilot-panel')).toBeNull()
+    expect(screen.getByTestId('inspector-expand-btn')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('inspector-expand-btn'))
+    expect(screen.getByTestId('ai-copilot-panel')).toBeTruthy()
+    expect(screen.queryByTestId('inspector-expand-btn')).toBeNull()
+  })
 })

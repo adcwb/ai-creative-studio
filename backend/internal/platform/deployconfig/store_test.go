@@ -174,3 +174,25 @@ func TestV2ConfigFieldsAndSecrets(t *testing.T) {
 		t.Fatal("saved v2 values mismatch")
 	}
 }
+
+func TestS3RegionOptionalForSilo(t *testing.T) {
+	t.Setenv("BLOB_S3_REGION", "us-east-1")
+	s := configStore(t)
+	r, err := s.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Save(r.Version, map[string]*string{
+		"BLOB_S3_ENDPOINT":       pointer("https://silo.example.internal"),
+		"BLOB_S3_BUCKET":         pointer("studio-media"),
+		"BLOB_S3_REGION":         pointer(""),
+		"BLOB_S3_USE_PATH_STYLE": pointer("true"),
+	})
+	if err != nil {
+		t.Fatalf("expected empty BLOB_S3_REGION for Silo/MinIO to save cleanly, got %v", err)
+	}
+	regionField := findField(t, saved, "BLOB_S3_REGION")
+	if regionField.Value != "" || regionField.Source != "file" {
+		t.Fatalf("expected BLOB_S3_REGION overridden to empty string, got %+v", regionField)
+	}
+}

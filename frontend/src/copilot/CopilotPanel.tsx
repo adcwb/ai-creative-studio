@@ -189,7 +189,7 @@ export function CopilotPanel({
       </StudioField>
 
       <StudioButton variant="primary" disabled={running} onClick={() => void onSend()}>
-        {running ? t('副驾推理中…') : t('发送给 AI 副驾')}
+        {running ? t('AI 导演思考中…') : t('发送给 AI 导演')}
       </StudioButton>
 
       {error !== undefined && <StudioError error={error} />}

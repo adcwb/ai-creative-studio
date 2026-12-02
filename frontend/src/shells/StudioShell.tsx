@@ -222,9 +222,24 @@ export function StudioShell() {
         <AssetDrawer workspaceId={activeWorkspace?.id ?? 'ws_default'} />
 
         {inspectorCollapsed ? (
-          <main className="studio-main-stage" id="studio-main-stage">
-            <Outlet context={{ activeWorkspace }} />
-          </main>
+          <>
+            <main className="studio-main-stage" id="studio-main-stage">
+              <Outlet context={{ activeWorkspace }} />
+            </main>
+            <aside className="studio-inspector-collapsed-rail" aria-label={t('参数检查器')}>
+              <button
+                type="button"
+                className="studio-inspector-expand-btn"
+                data-testid="inspector-expand-btn"
+                aria-label={t('展开 AI 导演与检查器')}
+                title={t('展开 AI 导演与检查器')}
+                onClick={toggleInspector}
+              >
+                <Icon name="sidebar" />
+                <span>{t('AI 导演')}</span>
+              </button>
+            </aside>
+          </>
         ) : (
           <Group
             orientation="horizontal"
@@ -255,9 +270,18 @@ export function StudioShell() {
                     value={inspectorTab}
                     onChange={setInspectorTab}
                     options={[
-                      { label: t('AI 副驾'), value: 'copilot' },
+                      { label: t('AI 导演'), value: 'copilot' },
                       { label: t('参数检查器'), value: 'inspector' },
                     ]}
+                  />
+                  <StudioButton
+                    size="small"
+                    variant="text"
+                    ariaLabel={t('收起右栏')}
+                    title={t('收起右栏')}
+                    data-testid="inspector-collapse-btn"
+                    icon={<Icon name="sidebar" />}
+                    onClick={toggleInspector}
                   />
                 </div>
                 <div className="studio-inspector-body">

@@ -89,7 +89,7 @@ const FIELD_METADATA: Record<string, FieldMeta> = {
     placeholder: 'https://studio.example.com/api/v1/auth/oidc/callback',
   },
   BLOB_S3_ENDPOINT: {
-    label: 'S3 / MinIO 服务端点 (BLOB_S3_ENDPOINT)',
+    label: 'S3 / MinIO / Silo 服务端点 (BLOB_S3_ENDPOINT)',
     hint: '对象存储访问地址，留空则回退本地文件存储；修改后需重启生效。',
     placeholder: 'http://minio:9000',
   },
@@ -98,8 +98,9 @@ const FIELD_METADATA: Record<string, FieldMeta> = {
     placeholder: 'ai-creative-studio',
   },
   BLOB_S3_REGION: {
-    label: 'S3 区域 (BLOB_S3_REGION)',
-    placeholder: 'us-east-1',
+    label: 'S3 区域（可选，BLOB_S3_REGION）',
+    hint: '非必填项：对接 Silo / MinIO 等无区域概念的 S3 兼容存储时可直接留空；使用 AWS S3 / 阿里云 OSS 时再按需填写。',
+    placeholder: '留空即可（Silo / MinIO 无需填写，AWS 可填 us-east-1）',
   },
   BLOB_S3_ACCESS_KEY: {
     label: 'S3 Access Key',
@@ -115,7 +116,7 @@ const FIELD_METADATA: Record<string, FieldMeta> = {
   },
   BLOB_S3_USE_PATH_STYLE: {
     label: 'S3 路径风格寻址 (BLOB_S3_USE_PATH_STYLE)',
-    hint: '对接 MinIO / 自建对象存储通常需开启；修改后需重启生效。',
+    hint: '对接 Silo / MinIO / 自建对象存储通常需开启；修改后需重启生效。',
     kind: 'boolean',
   },
   BLOB_S3_ALLOW_LOOPBACK_HTTP: {
@@ -192,7 +193,7 @@ const SECTION_CONFIG: Array<{ key: string; title: string; eyebrow: string; keys:
   },
   {
     key: 's3',
-    title: '对象存储（S3 / MinIO）',
+    title: '对象存储（S3 / MinIO / Silo）',
     eyebrow: 'Blob Storage',
     keys: [
       'BLOB_S3_ENDPOINT',

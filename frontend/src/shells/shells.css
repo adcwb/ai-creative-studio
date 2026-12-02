@@ -294,6 +294,51 @@
   gap: var(--space-3);
 }
 
+.studio-inspector-collapsed-rail {
+  width: 38px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--studio-hairline);
+  background: var(--studio-surface-1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 4px;
+  gap: 8px;
+}
+
+.studio-inspector-expand-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--studio-hairline);
+  background: var(--studio-surface-2);
+  color: var(--studio-muted);
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.studio-inspector-expand-btn:hover {
+  border-color: var(--studio-accent);
+  color: var(--studio-ink);
+  background: var(--studio-surface-1);
+}
+
+.studio-inspector-expand-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.studio-inspector-expand-btn span {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  letter-spacing: 0.08em;
+}
+
 /* AdminShell */
 .admin-shell-body {
   flex: 1;

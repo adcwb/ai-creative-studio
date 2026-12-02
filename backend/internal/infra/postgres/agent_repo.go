@@ -414,7 +414,7 @@ SELECT id, user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, in
 FROM agent_copilot_runs WHERE id=$1`, id)
 	run, err := scanCopilotRun(row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, agentic.NewError(404, "not_found", "副驾会话记录不存在")
+		return nil, agentic.NewError(404, "not_found", "AI 导演会话记录不存在")
 	}
 	if err != nil {
 		return nil, err

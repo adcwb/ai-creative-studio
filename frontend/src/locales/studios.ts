@@ -374,6 +374,16 @@ const messages: Record<string, string> = {
   '环境音效': 'Sound FX',
   '生成首尾帧': 'Generate Keyframes',
   '生成镜头视频': 'Generate Shot Video',
+  '暂无画板，请先新建': 'No boards yet — create one',
+  '默认画板': 'Default Board',
+  '默认创作画板': 'Default Studio Board',
+  '新建默认画板': 'Create Default Board',
+  '预览大图': 'Preview Image',
+  '查看大图': 'Click to Zoom',
+  '图像预览': 'Image Preview',
+  '正在送入画布…': 'Sending to Canvas…',
+  '当前结果地址无法在浏览器中直接预览，请重新生成图像以获取可预览图片。':
+    'Current output URI cannot be previewed directly in browser; regenerate to obtain a previewable image URL.',
 }
 
 export default messages

@@ -8,17 +8,22 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/compute"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/envelope"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/postgres"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/diagnostics"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/jobqueue"
@@ -50,8 +55,16 @@ func randomLeaseToken() string {
 	return "lease_" + hex.EncodeToString(buf)
 }
 
+// TaskExecutor executes a claimed task against live providers/compute engines when available.
+// A nil result with nil error falls back to the stub output completion record.
+type TaskExecutor func(ctx context.Context, task *catalog.Task) (result map[string]any, latencyMS int, err error)
+
 // processNextTask claims one queued/expired task, renews its lease, and commits result + usage ledger.
 func processNextTask(ctx context.Context, store TaskLeaseStore, now time.Time) (bool, error) {
+	return processNextTaskWithExecutor(ctx, store, nil, now)
+}
+
+func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, executor TaskExecutor, now time.Time) (bool, error) {
 	leaseToken := randomLeaseToken()
 	task, err := store.ClaimNextTask(ctx, leaseToken, 2*time.Minute, now)
 	if err != nil || task == nil {
@@ -66,12 +79,53 @@ func processNextTask(ctx context.Context, store TaskLeaseStore, now time.Time) (
 	if task.CapabilityID != nil {
 		modelID = *task.CapabilityID
 	}
+
+	if executor != nil {
+		res, latencyMS, execErr := executor(ctx, task)
+		if latencyMS <= 0 {
+			latencyMS = 42
+		}
+		if execErr != nil {
+			completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+				TaskID:       task.ID,
+				LeaseToken:   leaseToken,
+				Succeeded:    false,
+				ErrorCode:    "upstream_generation_failed",
+				ErrorMessage: execErr.Error(),
+				Usage: catalog.UsageRecord{
+					ID:        "usg_" + task.ID,
+					ModelID:   modelID,
+					LatencyMS: latencyMS,
+				},
+			}, now.Add(time.Duration(latencyMS)*time.Millisecond))
+			return true, completeErr
+		}
+		if res != nil {
+			completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+				TaskID:     task.ID,
+				LeaseToken: leaseToken,
+				Succeeded:  true,
+				Result:     res,
+				Usage: catalog.UsageRecord{
+					ID:           "usg_" + task.ID,
+					ModelID:      modelID,
+					LatencyMS:    latencyMS,
+					OutputTokens: 1,
+					MediaSeconds: 1.0,
+				},
+			}, now.Add(time.Duration(latencyMS)*time.Millisecond))
+			return true, completeErr
+		}
+	}
+
+	fallbackURL := fmt.Sprintf("s3://studio/outputs/%s/%s.bin", task.WorkspaceID, task.ID)
 	completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
 		TaskID:     task.ID,
 		LeaseToken: leaseToken,
 		Succeeded:  true,
 		Result: map[string]any{
-			"output_url": fmt.Sprintf("s3://studio/outputs/%s/%s.bin", task.WorkspaceID, task.ID),
+			"media_url":  fallbackURL,
+			"output_url": fallbackURL,
 			"slot_code":  task.SlotCode,
 			"mode":       "worker_loop",
 		},
@@ -143,6 +197,27 @@ func run(parent context.Context) (resultErr error) {
 
 	catalogRepo := postgres.NewCatalogRepo(pool)
 
+	var catCipher catalogapp.SecretCipher
+	if kek, kekErr := envelope.LoadKEK(); kekErr == nil {
+		keyID := os.Getenv("STUDIO_KEK_ID")
+		if keyID == "" {
+			keyID = "kek-v1"
+		}
+		if c, cErr := envelope.NewJSONCipher(keyID, kek); cErr == nil {
+			catCipher = c
+		}
+		clear(kek)
+	}
+	catalogService := catalogapp.NewService(
+		catalogRepo,
+		catCipher,
+		providers.NewProber(nil),
+		compute.NewProber(nil),
+		nil,
+	)
+	imageHTTPClient := &http.Client{Timeout: 90 * time.Second}
+	executor := buildLiveTaskExecutor(catalogService, imageHTTPClient)
+
 	component = "serve"
 	slog.Info("durable worker ready with Phase 2 task claim & lease recovery loop", "concurrency", concurrency)
 
@@ -158,8 +233,8 @@ func run(parent context.Context) (resultErr error) {
 				case <-ctx.Done():
 					return
 				case <-pollTicker.C:
-					claimCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-					worked, claimErr := processNextTask(claimCtx, catalogRepo, time.Now().UTC())
+					claimCtx, cancel := context.WithTimeout(ctx, 110*time.Second)
+					worked, claimErr := processNextTaskWithExecutor(claimCtx, catalogRepo, executor, time.Now().UTC())
 					cancel()
 					if claimErr != nil {
 						slog.Warn("worker task execution failed", "worker", idx, "error", claimErr)
@@ -232,4 +307,90 @@ func configureTracingFromEnv(service string) (func() error, error) {
 		tracing.SetDefault(nil)
 		return sink.Close()
 	}, nil
+}
+
+type slotExecutionResolver interface {
+	ResolveTaskExecution(ctx context.Context, slotCode string, capabilityID *string) (*catalogapp.ResolvedSlotExecution, error)
+}
+
+func buildLiveTaskExecutor(resolver slotExecutionResolver, httpClient *http.Client) TaskExecutor {
+	return func(ctx context.Context, task *catalog.Task) (map[string]any, int, error) {
+		if resolver == nil || task == nil {
+			return nil, 0, nil
+		}
+		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
+		if err != nil || execSlot == nil || execSlot.Provider.BaseURL == "" || execSlot.APIKey == "" {
+			return nil, 0, nil
+		}
+		mod := execSlot.Capability.Modality
+		isImageTask := mod == catalog.ModalityImageGeneration ||
+			mod == catalog.ModalityImageInpaint ||
+			mod == catalog.ModalityImageCutout ||
+			strings.Contains(task.SlotCode, "image")
+		if !isImageTask {
+			return nil, 0, nil
+		}
+
+		req := extractImageRequestFromPayload(task.Payload)
+		if strings.TrimSpace(req.Prompt) == "" {
+			return nil, 0, nil
+		}
+
+		started := time.Now()
+		res, genErr := providers.GenerateImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req)
+		latencyMS := int(time.Since(started).Milliseconds())
+		if latencyMS <= 0 {
+			latencyMS = 1
+		}
+		if genErr != nil {
+			return nil, latencyMS, genErr
+		}
+		return map[string]any{
+			"media_url":  res.MediaURL,
+			"output_url": res.MediaURL,
+			"slot_code":  task.SlotCode,
+			"model_code": execSlot.Model.ModelCode,
+			"mode":       res.Mode,
+		}, latencyMS, nil
+	}
+}
+
+func extractImageRequestFromPayload(payload map[string]any) providers.ImageGenRequest {
+	req := providers.ImageGenRequest{}
+	if payload == nil {
+		return req
+	}
+	if p, ok := payload["prompt"].(string); ok {
+		req.Prompt = strings.TrimSpace(p)
+	}
+	if ar, ok := payload["aspect_ratio"].(string); ok {
+		req.AspectRatio = strings.TrimSpace(ar)
+	}
+	if res, ok := payload["resolution"].(string); ok {
+		req.Resolution = strings.TrimSpace(res)
+	}
+	if extra, ok := payload["extra"].(map[string]any); ok && extra != nil {
+		if neg, ok := extra["negative_prompt"].(string); ok {
+			req.NegativePrompt = strings.TrimSpace(neg)
+		}
+		switch s := extra["seed"].(type) {
+		case float64:
+			v := int64(s)
+			req.Seed = &v
+		case int64:
+			v := s
+			req.Seed = &v
+		case int:
+			v := int64(s)
+			req.Seed = &v
+		}
+		if refs, ok := extra["reference_urls"].([]any); ok {
+			for _, item := range refs {
+				if u, ok := item.(string); ok && strings.TrimSpace(u) != "" {
+					req.ReferenceURLs = append(req.ReferenceURLs, strings.TrimSpace(u))
+				}
+			}
+		}
+	}
+	return req
 }
