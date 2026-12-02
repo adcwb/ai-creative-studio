@@ -39,6 +39,32 @@ func TestSplitScriptParagraphsAndContinuity(t *testing.T) {
 		t.Fatalf("expected 3 continuity conflicts (orphan_paragraph, stale_asset_version, missing_character_voice), got %+v", conflicts)
 	}
 
+	// Targeted repair for one shot fixes all 3 issues and leaves 0 conflicts.
+	repaired, fixedCount := RepairContinuity(ep, assets, shots, "shot_1", "")
+	if fixedCount != 3 || len(repaired) != 1 {
+		t.Fatalf("expected 3 fixes on 1 shot, got fixed=%d len=%d", fixedCount, len(repaired))
+	}
+	if got := CheckContinuity(ep, assets, repaired); len(got) != 0 {
+		t.Fatalf("expected 0 conflicts after RepairContinuity, got %+v", got)
+	}
+
+	// Dangling missing_asset pin is also removed by RepairContinuity.
+	dangling := []Shot{
+		{
+			ID:                "shot_2",
+			EpisodeID:         "ep_1",
+			SequenceNo:        2,
+			SourceParagraphID: "para_2",
+			Title:             "道具特写",
+			TenElements:       TenElements{SubjectAction: "扫描仪特写", DurationSec: 4, AspectRatio: "16:9"},
+			PinnedAssets:      []AssetPinRef{{AssetID: "asset_deleted", AssetKind: AssetProp, PinnedVersion: 1}},
+		},
+	}
+	repairedDangling, danglingFixed := RepairContinuity(ep, assets, dangling, "", "asset_deleted")
+	if danglingFixed != 1 || len(repairedDangling) != 1 || len(repairedDangling[0].PinnedAssets) != 0 {
+		t.Fatalf("expected dangling asset pin removed, got fixed=%d shots=%+v", danglingFixed, repairedDangling)
+	}
+
 	assets[0].VoiceID = "voice_corp_narrator"
 	shots[0].PinnedAssets[0].PinnedVersion = 2
 	shots[0].SourceParagraphID = "para_1"

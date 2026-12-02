@@ -14,6 +14,15 @@ import { ADMIN_NAV_GROUPS, visibleAdminNavGroups } from './navigation'
 import './shells.css'
 
 const ADMIN_TREE_STORAGE_KEY = 'studio.admin.nav.expanded'
+const ADMIN_SIDEBAR_COLLAPSED_KEY = 'studio.admin.sidebar.collapsed'
+
+function loadSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(ADMIN_SIDEBAR_COLLAPSED_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function loadInitialExpandedGroups(pathname: string): Record<string, boolean> {
   const defaults: Record<string, boolean> = {}
@@ -48,9 +57,22 @@ export function AdminShell() {
   const session = useSessionStore((state) => state.session)
   const logout = useSessionStore((state) => state.logout)
   const [prevPath, setPrevPath] = useState(location.pathname)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => loadSidebarCollapsed())
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
     loadInitialExpandedGroups(location.pathname),
   )
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(ADMIN_SIDEBAR_COLLAPSED_KEY, String(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
 
   const navGroups = visibleAdminNavGroups(session)
 
@@ -150,65 +172,120 @@ export function AdminShell() {
       </header>
 
       <div className="admin-shell-body">
-        <aside className="admin-sidebar" aria-label={t('管理后台')}>
-          <div className="admin-sidebar-header">
-            <span className="admin-sidebar-heading">{t('功能导航')}</span>
+        {sidebarCollapsed ? (
+          <aside className="admin-sidebar-collapsed-rail" aria-label={t('管理后台')}>
             <button
               type="button"
-              className="admin-tree-collapse-all"
-              data-testid="admin-tree-toggle-all"
-              onClick={handleToggleAll}
+              className="admin-sidebar-expand-btn"
+              data-testid="admin-sidebar-expand-btn"
+              aria-label={t('展开导航栏')}
+              title={t('展开导航栏')}
+              onClick={toggleSidebar}
             >
-              {t(allExpanded ? '全部收起' : '全部展开')}
+              <Icon name="sidebar" />
+              <span>{t('导航')}</span>
             </button>
-          </div>
-          <div role="tree" aria-label={t('管理后台')}>
-            {navGroups.map((group) => {
-              const isExpanded = Boolean(expandedGroups[group.key])
-              const hasActiveChild = group.items.some((item) =>
-                location.pathname.startsWith(item.path),
-              )
-              const panelId = `admin-tree-panel-${group.key}`
-              return (
-                <section key={group.key} className="admin-tree-group" role="treeitem" aria-expanded={isExpanded}>
+            <div className="admin-collapsed-groups">
+              {navGroups.map((group) => {
+                const hasActiveChild = group.items.some((item) =>
+                  location.pathname.startsWith(item.path),
+                )
+                return (
                   <button
+                    key={group.key}
                     type="button"
-                    className={`admin-tree-toggle${hasActiveChild ? ' has-active' : ''}`}
-                    aria-expanded={isExpanded}
-                    aria-controls={panelId}
-                    data-testid={`admin-tree-group-${group.key}`}
-                    onClick={() => toggleGroup(group.key)}
+                    className={`admin-collapsed-group-btn${hasActiveChild ? ' is-active' : ''}`}
+                    title={t(group.label)}
+                    aria-label={t(group.label)}
+                    data-testid={`admin-collapsed-group-${group.key}`}
+                    onClick={() => {
+                      setSidebarCollapsed(false)
+                      try {
+                        localStorage.setItem(ADMIN_SIDEBAR_COLLAPSED_KEY, 'false')
+                      } catch {
+                        // ignore
+                      }
+                      setExpandedGroups((prev) => ({ ...prev, [group.key]: true }))
+                    }}
                   >
-                    <Icon
-                      name="chevron"
-                      className={`admin-tree-chevron${isExpanded ? '' : ' is-collapsed'}`}
-                    />
-                    <Icon name={group.icon} className="admin-tree-icon" />
-                    <span className="admin-tree-label">{t(group.label)}</span>
-                    {!isExpanded && hasActiveChild && (
-                      <span className="admin-tree-active-dot" aria-hidden="true" />
-                    )}
+                    <Icon name={group.icon} />
                   </button>
-                  {isExpanded && (
-                    <nav id={panelId} className="admin-tree-children" role="group">
-                      {group.items.map((item) => (
-                        <NavLink
-                          key={item.path}
-                          to={item.path}
-                          role="treeitem"
-                          className={({ isActive }) => `admin-nav-link${isActive ? ' is-active' : ''}`}
-                        >
-                          <span>{t(item.label)}</span>
-                          {item.phase && <StudioTag>{item.phase}</StudioTag>}
-                        </NavLink>
-                      ))}
-                    </nav>
-                  )}
-                </section>
-              )
-            })}
-          </div>
-        </aside>
+                )
+              })}
+            </div>
+          </aside>
+        ) : (
+          <aside className="admin-sidebar" aria-label={t('管理后台')}>
+            <div className="admin-sidebar-header">
+              <span className="admin-sidebar-heading">{t('功能导航')}</span>
+              <div className="admin-sidebar-header-actions">
+                <button
+                  type="button"
+                  className="admin-tree-collapse-all"
+                  data-testid="admin-tree-toggle-all"
+                  onClick={handleToggleAll}
+                >
+                  {t(allExpanded ? '全部收起' : '全部展开')}
+                </button>
+                <StudioButton
+                  size="small"
+                  variant="text"
+                  ariaLabel={t('收起导航栏')}
+                  title={t('收起导航栏')}
+                  data-testid="admin-sidebar-collapse-btn"
+                  icon={<Icon name="sidebar" />}
+                  onClick={toggleSidebar}
+                />
+              </div>
+            </div>
+            <div role="tree" aria-label={t('管理后台')}>
+              {navGroups.map((group) => {
+                const isExpanded = Boolean(expandedGroups[group.key])
+                const hasActiveChild = group.items.some((item) =>
+                  location.pathname.startsWith(item.path),
+                )
+                const panelId = `admin-tree-panel-${group.key}`
+                return (
+                  <section key={group.key} className="admin-tree-group" role="treeitem" aria-expanded={isExpanded}>
+                    <button
+                      type="button"
+                      className={`admin-tree-toggle${hasActiveChild ? ' has-active' : ''}`}
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      data-testid={`admin-tree-group-${group.key}`}
+                      onClick={() => toggleGroup(group.key)}
+                    >
+                      <Icon
+                        name="chevron"
+                        className={`admin-tree-chevron${isExpanded ? '' : ' is-collapsed'}`}
+                      />
+                      <Icon name={group.icon} className="admin-tree-icon" />
+                      <span className="admin-tree-label">{t(group.label)}</span>
+                      {!isExpanded && hasActiveChild && (
+                        <span className="admin-tree-active-dot" aria-hidden="true" />
+                      )}
+                    </button>
+                    {isExpanded && (
+                      <nav id={panelId} className="admin-tree-children" role="group">
+                        {group.items.map((item) => (
+                          <NavLink
+                            key={item.path}
+                            to={item.path}
+                            role="treeitem"
+                            className={({ isActive }) => `admin-nav-link${isActive ? ' is-active' : ''}`}
+                          >
+                            <span>{t(item.label)}</span>
+                            {item.phase && <StudioTag>{item.phase}</StudioTag>}
+                          </NavLink>
+                        ))}
+                      </nav>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          </aside>
+        )}
 
         <main className="admin-content">
           <Outlet />

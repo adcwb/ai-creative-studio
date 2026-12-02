@@ -43,7 +43,7 @@ func ValidateAsset(asset *BibleAsset) error {
 	}
 	asset.Name = strings.TrimSpace(asset.Name)
 	if asset.Name == "" {
-		return ErrValidation("name", "圣经资产名称不能为空")
+		return ErrValidation("name", "设定资产名称不能为空")
 	}
 	switch asset.Kind {
 	case AssetCharacter, AssetScene, AssetProp:
@@ -125,7 +125,7 @@ func CheckContinuity(ep Episode, assets []BibleAsset, shots []Shot) []Continuity
 					ShotTitle: s.Title,
 					AssetID:   pin.AssetID,
 					Code:      "missing_asset",
-					Message:   fmt.Sprintf("分镜锁定的圣经资产 %s 已不存在", pin.AssetID),
+					Message:   fmt.Sprintf("分镜锁定的设定资产 %s 已不存在", pin.AssetID),
 				})
 				continue
 			}
@@ -150,6 +150,90 @@ func CheckContinuity(ep Episode, assets []BibleAsset, shots []Shot) []Continuity
 		}
 	}
 	return conflicts
+}
+
+// RepairContinuity auto-repairs broken paragraph anchors, stale locked asset versions,
+// dangling asset pins, and missing character voice bindings for the episode or a targeted shot/asset.
+func RepairContinuity(ep Episode, assets []BibleAsset, shots []Shot, shotIDFilter, assetIDFilter string) ([]Shot, int) {
+	paraSet := make(map[string]struct{}, len(ep.Paragraphs))
+	for _, p := range ep.Paragraphs {
+		paraSet[p.ID] = struct{}{}
+	}
+	assetMap := make(map[string]BibleAsset, len(assets))
+	for _, a := range assets {
+		assetMap[a.ID] = a
+	}
+
+	shotFilter := strings.TrimSpace(shotIDFilter)
+	assetFilter := strings.TrimSpace(assetIDFilter)
+	modified := make([]Shot, 0)
+	fixedCount := 0
+
+	for _, s := range shots {
+		if shotFilter != "" && s.ID != shotFilter {
+			continue
+		}
+		changed := false
+
+		if assetFilter == "" {
+			if pid := strings.TrimSpace(s.SourceParagraphID); pid != "" {
+				if _, ok := paraSet[pid]; !ok {
+					if len(ep.Paragraphs) > 0 {
+						idx := s.SequenceNo - 1
+						if idx < 0 {
+							idx = 0
+						}
+						s.SourceParagraphID = ep.Paragraphs[idx%len(ep.Paragraphs)].ID
+					} else {
+						s.SourceParagraphID = ""
+					}
+					changed = true
+					fixedCount++
+				}
+			}
+		}
+
+		hasDialogue := strings.TrimSpace(s.TenElements.Dialogue) != ""
+		nextPins := make([]AssetPinRef, 0, len(s.PinnedAssets))
+		for _, pin := range s.PinnedAssets {
+			asset, ok := assetMap[pin.AssetID]
+			matchesAsset := assetFilter == "" || pin.AssetID == assetFilter
+			if !ok {
+				if matchesAsset {
+					changed = true
+					fixedCount++
+					continue
+				}
+				nextPins = append(nextPins, pin)
+				continue
+			}
+
+			if matchesAsset {
+				if pin.PinnedVersion != asset.LockedVer {
+					pin.PinnedVersion = asset.LockedVer
+					pin.AssetKind = asset.Kind
+					if strings.TrimSpace(asset.VoiceID) != "" {
+						pin.VoiceID = strings.TrimSpace(asset.VoiceID)
+					}
+					changed = true
+					fixedCount++
+				}
+				if hasDialogue && asset.Kind == AssetCharacter && strings.TrimSpace(asset.VoiceID) == "" && strings.TrimSpace(pin.VoiceID) == "" {
+					pin.VoiceID = "voice_corp_narrator"
+					changed = true
+					fixedCount++
+				}
+			}
+			nextPins = append(nextPins, pin)
+		}
+
+		if changed {
+			s.PinnedAssets = nextPins
+			modified = append(modified, s)
+		}
+	}
+
+	return modified, fixedCount
 }
 
 // BuildPushClips transforms ordered shots into timeline-ready video, voice, and subtitle clips.

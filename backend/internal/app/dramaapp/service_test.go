@@ -211,19 +211,16 @@ func TestContinuityBlocksStaleAssetAndPushesCleanEpisode(t *testing.T) {
 		}
 	}
 
-	// Update shot pin to v2 -> push succeeds
-	_, err = svc.UpsertShot(ctx, actor, ep.ID, UpsertShotInput{
-		ID:                shot.ID,
-		SequenceNo:        1,
-		SourceParagraphID: "para_1",
-		Title:             "启动镜头",
-		TenElements:       shot.TenElements,
-		PinnedAssets: []drama.AssetPinRef{
-			{AssetID: charAsset.ID, AssetKind: drama.AssetCharacter, PinnedVersion: 2, VoiceID: "voice_corp_narrator"},
-		},
+	// Update shot pin to v2 via one-click continuity repair -> push succeeds
+	repairRes, err := svc.RepairEpisodeContinuity(ctx, actor, ep.ID, RepairContinuityInput{
+		ShotID:  shot.ID,
+		AssetID: charAsset.ID,
 	})
 	if err != nil {
-		t.Fatalf("update shot failed: %v", err)
+		t.Fatalf("RepairEpisodeContinuity failed: %v", err)
+	}
+	if repairRes.FixedCount != 1 || len(repairRes.RemainingConflicts) != 0 {
+		t.Fatalf("expected 1 repair and 0 remaining conflicts, got %+v", repairRes)
 	}
 	projID, count, err := svc.PushEpisodeToEditor(ctx, actor, ep.ID)
 	if err != nil || projID != "ed_proj_1" || count != 1 || editor.pushed != 1 {

@@ -231,6 +231,29 @@ func handleCheckDramaContinuity(svc *dramaapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleRepairDramaContinuity(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.RepairContinuityInput
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		res, err := svc.RepairEpisodeContinuity(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
 func handleGenerateDramaShotCandidate(svc *dramaapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireDramaService(w, svc) {

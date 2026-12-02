@@ -61,6 +61,8 @@ services:
     environment:
       DATABASE_URL: postgres://studio:${POSTGRES_PASSWORD:-studio}@postgres:5432/studio?sslmode=disable
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      STUDIO_KEK_BASE64: ${STUDIO_KEK_BASE64:-}
+      STUDIO_KEK_ID: ${STUDIO_KEK_ID:-kek-v1}
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]

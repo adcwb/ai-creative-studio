@@ -76,12 +76,22 @@ const IMAGE_PRESETS: StylePreset[] = [
   {
     id: 'character',
     title: '角色三视图设定',
-    subtitle: '故事圣经 · 统一服饰与比例',
+    subtitle: '角色设定 · 统一服饰与比例',
     prompt: '企业科普虚拟主讲人正面、侧面、背面三视图设定图，统一中性灰白底图，干练深蓝科技风工装外套，面部五官清晰稳定',
     negativePrompt: '多头多手，比例失调，背景杂物',
     aspectRatio: '1:1',
   },
 ]
+
+function extractTaskMeta(task: TaskItem) {
+  const payload = (task.payload_json ?? {}) as Record<string, unknown>
+  const params = (payload.params as Record<string, unknown> | undefined) ?? payload
+  return {
+    prompt: String(params.prompt ?? task.slot_code),
+    ratio: String(params.aspect_ratio ?? '16:9'),
+    resolution: String(params.resolution ?? '1k'),
+  }
+}
 
 /**
  * Dedicated Image Creation Studio with capability-aware parameters, presets, reference drop, and history reuse.
@@ -109,7 +119,12 @@ export function ImageStudioPage() {
   const [dropActive, setDropActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [previewTask, setPreviewTask] = useState<TaskItem | null>(null)
+  const [historyQuery, setHistoryQuery] = useState('')
+  const [historyStatus, setHistoryStatus] = useState<'all' | 'succeeded' | 'active' | 'failed'>('all')
+  const [historyPage, setHistoryPage] = useState(1)
+  const [historyPageSize, setHistoryPageSize] = useState(4)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState<unknown>(null)
 
@@ -320,6 +335,10 @@ export function ImageStudioPage() {
         created.push(task)
       }
       setTasks((prev) => [...created, ...prev])
+      if (created[0]) {
+        setSelectedTaskId(created[0].id)
+      }
+      setHistoryPage(1)
       setNotice(`${t('已提交图像生成任务')}: ${created.length}`)
     } catch (err) {
       setError(err)
@@ -411,6 +430,63 @@ export function ImageStudioPage() {
       setSendingTaskId(null)
     }
   }
+
+  const activePreviewTask = useMemo(() => {
+    if (selectedTaskId) {
+      const explicit = tasks.find((tk) => tk.id === selectedTaskId)
+      if (explicit) return explicit
+    }
+    const firstRenderable = tasks.find((tk) => isRenderableMediaUrl(extractTaskMediaUrl(tk)))
+    return firstRenderable ?? tasks[0] ?? null
+  }, [selectedTaskId, tasks])
+
+  const filteredTasks = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase()
+    return tasks.filter((tk) => {
+      if (historyStatus === 'succeeded' && tk.status !== 'succeeded') return false
+      if (
+        historyStatus === 'active' &&
+        tk.status !== 'queued' &&
+        tk.status !== 'leased' &&
+        tk.status !== 'running'
+      ) {
+        return false
+      }
+      if (historyStatus === 'failed' && tk.status !== 'failed' && tk.status !== 'cancelled') {
+        return false
+      }
+      if (!q) return true
+      const { prompt: tkPrompt } = extractTaskMeta(tk)
+      const mediaUrl = extractTaskMediaUrl(tk)
+      return (
+        tk.id.toLowerCase().includes(q) ||
+        tk.slot_code.toLowerCase().includes(q) ||
+        tkPrompt.toLowerCase().includes(q) ||
+        mediaUrl.toLowerCase().includes(q)
+      )
+    })
+  }, [historyQuery, historyStatus, tasks])
+
+  const totalPages = Math.max(1, Math.ceil(filteredTasks.length / historyPageSize))
+  const safePage = Math.min(historyPage, totalPages)
+
+  const paginatedTasks = useMemo(() => {
+    const start = (safePage - 1) * historyPageSize
+    return filteredTasks.slice(start, start + historyPageSize)
+  }, [filteredTasks, historyPageSize, safePage])
+
+  const renderableTasks = useMemo(
+    () => tasks.filter((tk) => isRenderableMediaUrl(extractTaskMediaUrl(tk))),
+    [tasks],
+  )
+
+  const activePreviewMeta = activePreviewTask ? extractTaskMeta(activePreviewTask) : null
+  const activePreviewUrl = activePreviewTask ? extractTaskMediaUrl(activePreviewTask) : ''
+  const activePreviewRenderable = isRenderableMediaUrl(activePreviewUrl)
+
+  const lightboxIndex = previewTask
+    ? renderableTasks.findIndex((tk) => tk.id === previewTask.id)
+    : -1
 
   return (
     <div className="studio-image-page">
@@ -607,103 +683,345 @@ export function ImageStudioPage() {
           </div>
         </StudioCard>
 
-        <StudioCard
-          title={t('图像探索历史与任务队列')}
-          eyebrow={`${tasks.length} ${t('条记录')}`}
-          extra={
-            <StudioButton size="small" onClick={() => void refreshAll()}>
-              {t('刷新')}
-            </StudioButton>
-          }
-        >
-          {tasks.length === 0 ? (
-            <StudioEmpty
-              title={t('暂无图像探索记录')}
-              description={t('在左侧选择预设或输入画面描述词，点击“生成图像”提交任务。')}
-            />
-          ) : (
-            <div className="studio-image-task-list">
-              {tasks.map((task) => {
-                const payload = (task.payload_json ?? {}) as Record<string, unknown>
-                const params = (payload.params as Record<string, unknown> | undefined) ?? payload
-                const taskPrompt = String(params.prompt ?? task.slot_code)
-                const ratio = String(params.aspect_ratio ?? '16:9')
-                const res = String(params.resolution ?? '1k')
-                const resultUrl = extractTaskMediaUrl(task)
-                const isRenderable = isRenderableMediaUrl(resultUrl)
-                return (
-                  <div key={task.id} className="studio-image-task-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span className="studio-mono" style={{ fontSize: 12 }}>
-                        {task.id}
-                      </span>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <StudioTag>{task.slot_code}</StudioTag>
-                        <StudioTag>{`${ratio} · ${res}`}</StudioTag>
-                        <StudioTag tone={task.status === 'succeeded' ? 'success' : task.status === 'failed' ? 'error' : 'warning'}>
-                          {task.status}
-                        </StudioTag>
-                      </div>
-                    </div>
-                    {isRenderable ? (
+        <div className="studio-image-right-col">
+          <StudioCard
+            title={t('图像实时预览')}
+            eyebrow={activePreviewTask ? activePreviewTask.id : t('等待生成')}
+            extra={
+              activePreviewTask && activePreviewRenderable ? (
+                <StudioButton size="small" onClick={() => setPreviewTask(activePreviewTask)}>
+                  {t('查看大图')}
+                </StudioButton>
+              ) : undefined
+            }
+          >
+            <div className="studio-image-preview-panel" data-testid="image-active-preview">
+              {!activePreviewTask ? (
+                <StudioEmpty
+                  title={t('暂无可预览图像')}
+                  description={t('生成后的图像将在此实时预览')}
+                />
+              ) : (
+                <>
+                  <div className="studio-image-preview-stage">
+                    {activePreviewRenderable ? (
                       <button
                         type="button"
-                        className="studio-image-thumb-btn"
-                        data-testid={`image-preview-thumb-${task.id}`}
-                        aria-label={`${t('预览大图')} ${task.id}`}
-                        onClick={() => setPreviewTask(task)}
+                        className="studio-image-stage-btn"
+                        aria-label={`${t('查看大图')} ${activePreviewTask.id}`}
+                        onClick={() => setPreviewTask(activePreviewTask)}
                       >
-                        <img src={resultUrl} alt={taskPrompt} className="studio-image-thumb-img" />
+                        <img
+                          src={activePreviewUrl}
+                          alt={activePreviewMeta?.prompt ?? activePreviewTask.id}
+                          className="studio-image-stage-img"
+                        />
                         <span className="studio-image-thumb-badge">{t('查看大图')}</span>
                       </button>
+                    ) : activePreviewTask.status === 'queued' ||
+                      activePreviewTask.status === 'leased' ||
+                      activePreviewTask.status === 'running' ? (
+                      <div className="studio-image-stage-placeholder">
+                        <StudioTag tone="warning">{activePreviewTask.status}</StudioTag>
+                        <div>{t('图像正在生成中，完成后将自动在此展示实时预览…')}</div>
+                      </div>
+                    ) : activePreviewTask.status === 'failed' ? (
+                      <div className="studio-image-stage-placeholder">
+                        <StudioTag tone="error">{activePreviewTask.status}</StudioTag>
+                        <div>{activePreviewTask.error_message || t('图像生成失败')}</div>
+                      </div>
                     ) : (
-                      task.status === 'succeeded' && (
-                        <div className="studio-image-unrenderable">
-                          {resultUrl && <div className="studio-mono">{resultUrl}</div>}
-                          <div>{t('当前结果地址无法在浏览器中直接预览，请重新生成图像以获取可预览图片。')}</div>
+                      <div className="studio-image-unrenderable">
+                        {activePreviewUrl && <div className="studio-mono">{activePreviewUrl}</div>}
+                        <div>
+                          {t(
+                            '当前结果地址无法在浏览器中直接预览，请重新生成图像以获取可预览图片。',
+                          )}
                         </div>
-                      )
+                        <div>
+                          <StudioButton
+                            size="small"
+                            variant="primary"
+                            onClick={() => handleReuseTask(activePreviewTask)}
+                          >
+                            {t('复用参数重新生成')}
+                          </StudioButton>
+                        </div>
+                      </div>
                     )}
-                    {task.status === 'failed' && task.error_message && (
-                      <div style={{ fontSize: 12, color: 'var(--studio-danger)' }}>{task.error_message}</div>
-                    )}
-                    <div style={{ fontSize: 13 }}>{taskPrompt}</div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      <StudioButton size="small" onClick={() => handleReuseTask(task)}>
-                        {t('复用参数')}
-                      </StudioButton>
-                      {isRenderable && (
-                        <StudioButton size="small" onClick={() => setPreviewTask(task)}>
-                          {t('预览大图')}
-                        </StudioButton>
-                      )}
-                      <StudioButton
-                        size="small"
-                        disabled={!resultUrl}
-                        onClick={() => void handleSaveToAssets(task)}
-                      >
-                        {t('保存至素材库')}
-                      </StudioButton>
-                      {resultUrl && (
-                        <a href={resultUrl} download={`${task.id}.png`}>
-                          <StudioButton size="small">{t('下载结果')}</StudioButton>
-                        </a>
-                      )}
-                      <StudioButton
-                        size="small"
-                        loading={sendingTaskId === task.id}
-                        disabled={sendingTaskId !== null && sendingTaskId !== task.id}
-                        onClick={() => void handleSendToCanvas(task)}
-                      >
-                        {sendingTaskId === task.id ? t('正在送入画布…') : t('送入无限画布')}
-                      </StudioButton>
-                    </div>
                   </div>
-                )
-              })}
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <StudioTag>{activePreviewTask.slot_code}</StudioTag>
+                    <StudioTag>{`${activePreviewMeta?.ratio ?? '16:9'} · ${activePreviewMeta?.resolution ?? '1k'}`}</StudioTag>
+                    <StudioTag
+                      tone={
+                        activePreviewTask.status === 'succeeded'
+                          ? 'success'
+                          : activePreviewTask.status === 'failed'
+                            ? 'error'
+                            : 'warning'
+                      }
+                    >
+                      {activePreviewTask.status}
+                    </StudioTag>
+                  </div>
+                  <div style={{ fontSize: 13 }}>{activePreviewMeta?.prompt}</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <StudioButton size="small" onClick={() => handleReuseTask(activePreviewTask)}>
+                      {t('复用参数')}
+                    </StudioButton>
+                    <StudioButton
+                      size="small"
+                      disabled={!activePreviewUrl}
+                      onClick={() => void handleSaveToAssets(activePreviewTask)}
+                    >
+                      {t('保存至素材库')}
+                    </StudioButton>
+                    {activePreviewUrl && (
+                      <a href={activePreviewUrl} download={`${activePreviewTask.id}.png`}>
+                        <StudioButton size="small">{t('下载结果')}</StudioButton>
+                      </a>
+                    )}
+                    <StudioButton
+                      size="small"
+                      variant="primary"
+                      loading={sendingTaskId === activePreviewTask.id}
+                      disabled={sendingTaskId !== null && sendingTaskId !== activePreviewTask.id}
+                      onClick={() => void handleSendToCanvas(activePreviewTask)}
+                    >
+                      {sendingTaskId === activePreviewTask.id
+                        ? t('正在送入画布…')
+                        : t('送入无限画布')}
+                    </StudioButton>
+                  </div>
+                </>
+              )}
             </div>
-          )}
-        </StudioCard>
+          </StudioCard>
+
+          <StudioCard
+            title={t('图像探索历史与任务队列')}
+            eyebrow={`${filteredTasks.length} / ${tasks.length} ${t('条记录')}`}
+            extra={
+              <StudioButton size="small" onClick={() => void refreshAll()}>
+                {t('刷新')}
+              </StudioButton>
+            }
+          >
+            <div className="studio-image-history-toolbar">
+              <div className="studio-image-search-wrap">
+                <StudioInput
+                  value={historyQuery}
+                  aria-label={t('搜索历史记录')}
+                  data-testid="image-history-search"
+                  placeholder={t('搜索提示词、任务 ID 或模型槽位…')}
+                  onChange={(val) => {
+                    setHistoryQuery(val)
+                    setHistoryPage(1)
+                  }}
+                />
+              </div>
+              <div className="studio-image-status-wrap">
+                <StudioSelect
+                  size="small"
+                  aria-label={t('按状态筛选')}
+                  data-testid="image-history-status-filter"
+                  value={historyStatus}
+                  options={[
+                    { label: t('全部状态'), value: 'all' },
+                    { label: t('已完成'), value: 'succeeded' },
+                    { label: t('进行中'), value: 'active' },
+                    { label: t('已失败'), value: 'failed' },
+                  ]}
+                  onChange={(val) => {
+                    setHistoryStatus(val as 'all' | 'succeeded' | 'active' | 'failed')
+                    setHistoryPage(1)
+                  }}
+                />
+              </div>
+              {(historyQuery.trim() !== '' || historyStatus !== 'all') && (
+                <StudioButton
+                  size="small"
+                  onClick={() => {
+                    setHistoryQuery('')
+                    setHistoryStatus('all')
+                    setHistoryPage(1)
+                  }}
+                >
+                  {t('清空筛选')}
+                </StudioButton>
+              )}
+            </div>
+
+            {tasks.length === 0 ? (
+              <StudioEmpty
+                title={t('暂无图像探索记录')}
+                description={t('在左侧选择预设或输入画面描述词，点击“生成图像”提交任务。')}
+              />
+            ) : filteredTasks.length === 0 ? (
+              <StudioEmpty
+                title={t('未找到匹配的历史记录')}
+                description={t('请调整搜索关键词或状态筛选条件。')}
+              />
+            ) : (
+              <>
+                <div className="studio-image-task-list">
+                  {paginatedTasks.map((task) => {
+                    const { prompt: taskPrompt, ratio, resolution: res } = extractTaskMeta(task)
+                    const resultUrl = extractTaskMediaUrl(task)
+                    const isRenderable = isRenderableMediaUrl(resultUrl)
+                    const isSelected = activePreviewTask?.id === task.id
+                    return (
+                      <div
+                        key={task.id}
+                        className={`studio-image-task-card${isSelected ? ' is-selected' : ''}`}
+                        data-testid={`image-history-card-${task.id}`}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <span className="studio-mono" style={{ fontSize: 12 }}>
+                            {task.id}
+                          </span>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <StudioTag>{task.slot_code}</StudioTag>
+                            <StudioTag>{`${ratio} · ${res}`}</StudioTag>
+                            <StudioTag
+                              tone={
+                                task.status === 'succeeded'
+                                  ? 'success'
+                                  : task.status === 'failed'
+                                    ? 'error'
+                                    : 'warning'
+                              }
+                            >
+                              {task.status}
+                            </StudioTag>
+                          </div>
+                        </div>
+                        {isRenderable ? (
+                          <button
+                            type="button"
+                            className="studio-image-thumb-btn"
+                            data-testid={`image-preview-thumb-${task.id}`}
+                            aria-label={`${t('预览大图')} ${task.id}`}
+                            onClick={() => {
+                              setSelectedTaskId(task.id)
+                              setPreviewTask(task)
+                            }}
+                          >
+                            <img src={resultUrl} alt={taskPrompt} className="studio-image-thumb-img" />
+                            <span className="studio-image-thumb-badge">{t('查看大图')}</span>
+                          </button>
+                        ) : (
+                          task.status === 'succeeded' && (
+                            <div className="studio-image-unrenderable">
+                              {resultUrl && <div className="studio-mono">{resultUrl}</div>}
+                              <div>
+                                {t(
+                                  '当前结果地址无法在浏览器中直接预览，请重新生成图像以获取可预览图片。',
+                                )}
+                              </div>
+                            </div>
+                          )
+                        )}
+                        {task.status === 'failed' && task.error_message && (
+                          <div style={{ fontSize: 12, color: 'var(--studio-danger)' }}>
+                            {task.error_message}
+                          </div>
+                        )}
+                        <div style={{ fontSize: 13 }}>{taskPrompt}</div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                          <StudioButton
+                            size="small"
+                            data-testid={`image-select-preview-${task.id}`}
+                            onClick={() => setSelectedTaskId(task.id)}
+                          >
+                            {isSelected ? t('正在预览') : t('在预览区查看')}
+                          </StudioButton>
+                          <StudioButton size="small" onClick={() => handleReuseTask(task)}>
+                            {t('复用参数')}
+                          </StudioButton>
+                          {isRenderable && (
+                            <StudioButton size="small" onClick={() => setPreviewTask(task)}>
+                              {t('预览大图')}
+                            </StudioButton>
+                          )}
+                          <StudioButton
+                            size="small"
+                            disabled={!resultUrl}
+                            onClick={() => void handleSaveToAssets(task)}
+                          >
+                            {t('保存至素材库')}
+                          </StudioButton>
+                          {resultUrl && (
+                            <a href={resultUrl} download={`${task.id}.png`}>
+                              <StudioButton size="small">{t('下载结果')}</StudioButton>
+                            </a>
+                          )}
+                          <StudioButton
+                            size="small"
+                            loading={sendingTaskId === task.id}
+                            disabled={sendingTaskId !== null && sendingTaskId !== task.id}
+                            onClick={() => void handleSendToCanvas(task)}
+                          >
+                            {sendingTaskId === task.id ? t('正在送入画布…') : t('送入无限画布')}
+                          </StudioButton>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="studio-image-pagination" data-testid="image-history-pagination">
+                  <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                    {`${t('共')} ${filteredTasks.length} ${t('条记录')} · ${t('页码')} ${safePage} / ${totalPages}`}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ width: 108 }}>
+                      <StudioSelect
+                        size="small"
+                        aria-label={t('每页条数')}
+                        value={String(historyPageSize)}
+                        options={[
+                          { label: `4 ${t('条/页')}`, value: '4' },
+                          { label: `8 ${t('条/页')}`, value: '8' },
+                          { label: `12 ${t('条/页')}`, value: '12' },
+                        ]}
+                        onChange={(val) => {
+                          setHistoryPageSize(Number(val) || 4)
+                          setHistoryPage(1)
+                        }}
+                      />
+                    </div>
+                    <StudioButton
+                      size="small"
+                      data-testid="image-history-prev"
+                      disabled={safePage <= 1}
+                      onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                    >
+                      {t('上一页')}
+                    </StudioButton>
+                    <StudioButton
+                      size="small"
+                      data-testid="image-history-next"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setHistoryPage((p) => Math.min(totalPages, p + 1))}
+                    >
+                      {t('下一页')}
+                    </StudioButton>
+                  </div>
+                </div>
+              </>
+            )}
+          </StudioCard>
+        </div>
       </div>
 
       {previewTask && (
@@ -713,11 +1031,7 @@ export function ImageStudioPage() {
           width={880}
         >
           {(() => {
-            const payload = (previewTask.payload_json ?? {}) as Record<string, unknown>
-            const params = (payload.params as Record<string, unknown> | undefined) ?? payload
-            const taskPrompt = String(params.prompt ?? previewTask.slot_code)
-            const ratio = String(params.aspect_ratio ?? '16:9')
-            const res = String(params.resolution ?? '1k')
+            const { prompt: taskPrompt, ratio, resolution: res } = extractTaskMeta(previewTask)
             const previewUrl = extractTaskMediaUrl(previewTask)
             return (
               <div className="studio-dialog-body studio-image-lightbox" data-testid="image-preview-dialog">
@@ -732,33 +1046,55 @@ export function ImageStudioPage() {
                   </StudioTag>
                 </div>
                 <div style={{ fontSize: 13 }}>{taskPrompt}</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
-                  <StudioButton size="small" onClick={() => handleReuseTask(previewTask)}>
-                    {t('复用参数')}
-                  </StudioButton>
-                  <StudioButton
-                    size="small"
-                    disabled={!previewUrl}
-                    onClick={() => void handleSaveToAssets(previewTask)}
-                  >
-                    {t('保存至素材库')}
-                  </StudioButton>
-                  {previewUrl && (
-                    <a href={previewUrl} download={`${previewTask.id}.png`}>
-                      <StudioButton size="small">{t('下载结果')}</StudioButton>
-                    </a>
-                  )}
-                  <StudioButton
-                    size="small"
-                    variant="primary"
-                    loading={sendingTaskId === previewTask.id}
-                    onClick={() => void handleSendToCanvas(previewTask)}
-                  >
-                    {sendingTaskId === previewTask.id ? t('正在送入画布…') : t('送入无限画布')}
-                  </StudioButton>
-                  <StudioButton size="small" onClick={() => setPreviewTask(null)}>
-                    {t('关闭')}
-                  </StudioButton>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {renderableTasks.length > 1 && lightboxIndex >= 0 && (
+                      <>
+                        <StudioButton
+                          size="small"
+                          disabled={lightboxIndex <= 0}
+                          onClick={() => setPreviewTask(renderableTasks[lightboxIndex - 1])}
+                        >
+                          {t('上一张')}
+                        </StudioButton>
+                        <StudioButton
+                          size="small"
+                          disabled={lightboxIndex >= renderableTasks.length - 1}
+                          onClick={() => setPreviewTask(renderableTasks[lightboxIndex + 1])}
+                        >
+                          {t('下一张')}
+                        </StudioButton>
+                      </>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <StudioButton size="small" onClick={() => handleReuseTask(previewTask)}>
+                      {t('复用参数')}
+                    </StudioButton>
+                    <StudioButton
+                      size="small"
+                      disabled={!previewUrl}
+                      onClick={() => void handleSaveToAssets(previewTask)}
+                    >
+                      {t('保存至素材库')}
+                    </StudioButton>
+                    {previewUrl && (
+                      <a href={previewUrl} download={`${previewTask.id}.png`}>
+                        <StudioButton size="small">{t('下载结果')}</StudioButton>
+                      </a>
+                    )}
+                    <StudioButton
+                      size="small"
+                      variant="primary"
+                      loading={sendingTaskId === previewTask.id}
+                      onClick={() => void handleSendToCanvas(previewTask)}
+                    >
+                      {sendingTaskId === previewTask.id ? t('正在送入画布…') : t('送入无限画布')}
+                    </StudioButton>
+                    <StudioButton size="small" onClick={() => setPreviewTask(null)}>
+                      {t('关闭')}
+                    </StudioButton>
+                  </div>
                 </div>
               </div>
             )

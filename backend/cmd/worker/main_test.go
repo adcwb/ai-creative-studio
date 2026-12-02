@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,6 +158,49 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		}
 		if store.completed[0].ErrorCode != "upstream_generation_failed" {
 			t.Fatalf("unexpected ErrorCode: %q", store.completed[0].ErrorCode)
+		}
+	})
+
+	t.Run("encrypted credential without worker KEK fails visibly instead of returning bin stub", func(t *testing.T) {
+		store := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_img_nokek",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "canvas.image_fast",
+					Payload:     map[string]any{"prompt": "test missing kek"},
+				},
+			},
+		}
+		resolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode: "canvas.image_fast",
+				Provider: catalog.Provider{
+					Protocol:      catalog.ProtocolOpenAIChat,
+					BaseURL:       "https://dashscope.aliyuncs.com/compatible-mode/v1",
+					HasCredential: true,
+				},
+				APIKey:     "",
+				Model:      catalog.Model{ModelCode: "qwen-image-3.0-pro"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityImageGeneration},
+			},
+		}
+		executor := buildLiveTaskExecutor(resolver, http.DefaultClient)
+		worked, err := processNextTaskWithExecutor(context.Background(), store, executor, time.Now().UTC())
+		if err != nil || !worked {
+			t.Fatalf("expected clean failure handling, got worked=%v err=%v", worked, err)
+		}
+		if len(store.completed) != 1 || store.completed[0].Succeeded {
+			t.Fatalf("expected Succeeded=false when KEK missing, got %+v", store.completed)
+		}
+		if store.completed[0].ErrorCode != "upstream_generation_failed" {
+			t.Fatalf("unexpected ErrorCode: %q", store.completed[0].ErrorCode)
+		}
+		if !strings.Contains(store.completed[0].ErrorMessage, "STUDIO_KEK_BASE64") {
+			t.Fatalf("expected ErrorMessage to mention STUDIO_KEK_BASE64, got %q", store.completed[0].ErrorMessage)
+		}
+		if store.completed[0].Result != nil {
+			t.Fatalf("expected no stub result on KEK failure, got %+v", store.completed[0].Result)
 		}
 	})
 }

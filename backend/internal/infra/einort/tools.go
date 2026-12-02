@@ -84,7 +84,7 @@ func buildBuiltinTools() []einoTool.BaseTool {
 	return []einoTool.BaseTool{
 		&readOnlyDomainTool{
 			name: "read_story_bible",
-			desc: "只读读取故事圣经中的角色设定、三视图版本与连续性规则",
+			desc: "只读读取剧集设定库中的角色设定、三视图版本与连续性规则",
 		},
 		&readOnlyDomainTool{
 			name: "inspect_canvas_layers",

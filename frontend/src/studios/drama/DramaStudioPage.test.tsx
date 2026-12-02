@@ -311,4 +311,164 @@ describe('DramaStudioPage', () => {
     await waitFor(() => expect(screen.getByText('#1 AI 生成主控室警报镜头')).toBeTruthy())
     expect(screen.getByText(/AI 漫剧生成完成/)).toBeTruthy()
   }, 15000)
+
+  it('shows one-click repair controls for continuity conflicts and avoids jargon', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/drama/series?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'ser_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              dept_id: 'd1',
+              title: '量子黎明',
+              world_setting: '',
+              style_guide: '',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/series/ser_1') && method === 'GET') {
+        return Response.json({
+          series: { id: 'ser_1', workspace_id: 'ws_demo', title: '量子黎明' },
+          assets: [
+            {
+              id: 'asset_char_1',
+              series_id: 'ser_1',
+              kind: 'character',
+              name: '林岚',
+              description: '科研服',
+              locked_version: 2,
+              ref_image_urls: [],
+              voice_id: 'voice_corp_narrator',
+              style_tokens: [],
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+          episodes: [
+            {
+              id: 'ep_1',
+              series_id: 'ser_1',
+              episode_number: 1,
+              title: '第1集',
+              script_text: '林岚：你好。',
+              paragraphs_json: [{ id: 'para_1', index: 1, speaker: '林岚', text: '你好。' }],
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'shot_1',
+              episode_id: 'ep_1',
+              sequence_no: 1,
+              source_paragraph_id: 'para_1',
+              title: '推进镜头',
+              ten_elements_json: {
+                shot_size: '中景',
+                camera_angle: '平视',
+                camera_movement: '缓慢推进',
+                subject_action: '林岚走进房间',
+                dialogue: '你好。',
+                lighting: '冷白光',
+                atmosphere: '科幻',
+                sound_fx: '环境音',
+                duration_sec: 4,
+                aspect_ratio: '16:9',
+              },
+              pinned_assets_json: [
+                { asset_id: 'asset_char_1', asset_kind: 'character', pinned_version: 1 },
+              ],
+              candidates_json: [],
+              selected_candidate_id: '',
+              status: 'draft',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/continuity') && method === 'GET') {
+        return Response.json({
+          conflicts: [
+            {
+              shot_id: 'shot_1',
+              shot_title: '推进镜头',
+              asset_id: 'asset_char_1',
+              code: 'stale_asset_version',
+              message: '资产「林岚」已更新至 v2，当前分镜仍锁定 v1',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/continuity/repair') && method === 'POST') {
+        return Response.json({
+          fixed_count: 1,
+          shots: [
+            {
+              id: 'shot_1',
+              episode_id: 'ep_1',
+              sequence_no: 1,
+              source_paragraph_id: 'para_1',
+              title: '推进镜头',
+              ten_elements_json: {
+                shot_size: '中景',
+                camera_angle: '平视',
+                camera_movement: '缓慢推进',
+                subject_action: '林岚走进房间',
+                dialogue: '你好。',
+                lighting: '冷白光',
+                atmosphere: '科幻',
+                sound_fx: '环境音',
+                duration_sec: 4,
+                aspect_ratio: '16:9',
+              },
+              pinned_assets_json: [
+                {
+                  asset_id: 'asset_char_1',
+                  asset_kind: 'character',
+                  pinned_version: 2,
+                  voice_id: 'voice_corp_narrator',
+                },
+              ],
+              candidates_json: [],
+              selected_candidate_id: '',
+              status: 'draft',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+          remaining_conflicts: [],
+        })
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    const { container } = renderDramaPage()
+
+    await waitFor(() => expect(screen.getByText('#1 推进镜头')).toBeTruthy())
+    expect(container.textContent).not.toContain('圣经')
+    expect(screen.getByText('角色与场景固定设定库')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '锁定并保存设定' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '连续性冲突检查' }))
+    await waitFor(() => expect(screen.getByTestId('drama-conflicts-panel')).toBeTruthy())
+    expect(screen.getByTestId('drama-repair-conflict-0')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('drama-repair-all-conflicts'))
+    await waitFor(() => expect(screen.getByText(/已自动修复连续性冲突: 1/)).toBeTruthy())
+    expect(screen.getByText(/连续性检查通过：所有固定设定版本与音色绑定一致/)).toBeTruthy()
+    expect(screen.getByText('asset_char_1 @ v2')).toBeTruthy()
+  })
 })

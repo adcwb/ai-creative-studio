@@ -120,13 +120,13 @@ describe('ImageStudioPage', () => {
     fireEvent.click(screen.getByText('商业产品主视觉'))
     fireEvent.click(screen.getByRole('button', { name: '生成图像' }))
 
-    await waitFor(() => expect(screen.getByText('tsk_img_101')).toBeTruthy())
+    await waitFor(() => expect(screen.getAllByText('tsk_img_101').length).toBeGreaterThan(0))
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/api/v1/tasks'),
       expect.objectContaining({ method: 'POST' }),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '保存至素材库' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '保存至素材库' })[0])
     await waitFor(() => expect(screen.getByText(/已保存至企业素材库: tsk_img_101/)).toBeTruthy())
     const assetCall = fetchMock.mock.calls.find(
       ([u, opts]) => String(u).endsWith('/api/v1/assets') && (opts?.method ?? 'GET') === 'POST',
@@ -228,7 +228,7 @@ describe('ImageStudioPage', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0])
     await waitFor(() => expect(screen.queryByTestId('image-preview-dialog')).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: '送入无限画布' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '送入无限画布' })[0])
     await waitFor(() => expect(screen.getByTestId('canvas-route-landing')).toBeTruthy())
 
     const nodeCall = fetchMock.mock.calls.find(
@@ -240,5 +240,65 @@ describe('ImageStudioPage', () => {
     const nodePayload = JSON.parse(String(nodeCall?.[1]?.body ?? '{}'))
     expect(nodePayload.node_type).toBe('image_artboard')
     expect(nodePayload.data_json.asset_url).toBe('https://cdn.example.com/renders/tsk_img_202.png')
+  })
+
+  it('supports live preview switching, search filtering, and history pagination', async () => {
+    const sampleTasks = Array.from({ length: 6 }, (_, idx) => ({
+      id: `tsk_page_${idx + 1}`,
+      idempotency_key: `idem_${idx + 1}`,
+      user_id: 'u1',
+      dept_id: 'd1',
+      workspace_id: 'ws_demo',
+      slot_code: idx === 4 ? 'canvas.image_fast' : 'canvas.image_hq',
+      status: idx === 5 ? 'failed' : 'succeeded',
+      priority: 0,
+      payload_json: {
+        params: {
+          prompt: idx === 4 ? '赛博霓虹夜景海报' : `工业产品渲染图_${idx + 1}`,
+          aspect_ratio: '16:9',
+          resolution: '1k',
+        },
+      },
+      result_json:
+        idx === 5 ? undefined : { media_url: `https://cdn.example.com/renders/p_${idx + 1}.png` },
+      error_message: idx === 5 ? 'upstream timeout' : undefined,
+      attempt: 1,
+      max_attempts: 3,
+      created_at: '',
+      updated_at: '',
+    }))
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/tasks')) {
+        return Response.json({ items: sampleTasks })
+      }
+      return Response.json({ items: [] })
+    }) as typeof fetch
+
+    renderImagePage()
+
+    // Default page size is 4 -> tasks 1..4 on page 1, tasks 5..6 on page 2
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_1')).toBeTruthy())
+    expect(screen.queryByTestId('image-history-card-tsk_page_5')).toBeNull()
+    expect(screen.getByTestId('image-history-pagination').textContent).toContain('页码 1 / 2')
+
+    // Preview stage displays tsk_page_1 initially
+    const previewPanel = screen.getByTestId('image-active-preview')
+    expect(previewPanel.textContent).toContain('工业产品渲染图_1')
+
+    // Go to page 2 and switch preview to tsk_page_5
+    fireEvent.click(screen.getByTestId('image-history-next'))
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_5')).toBeTruthy())
+    expect(screen.getByTestId('image-history-pagination').textContent).toContain('页码 2 / 2')
+
+    fireEvent.click(screen.getByTestId('image-select-preview-tsk_page_5'))
+    expect(screen.getByTestId('image-active-preview').textContent).toContain('赛博霓虹夜景海报')
+
+    // Search resets to page 1 and filters matching record
+    fireEvent.change(screen.getByLabelText('搜索历史记录'), { target: { value: '赛博霓虹' } })
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_5')).toBeTruthy())
+    expect(screen.queryByTestId('image-history-card-tsk_page_6')).toBeNull()
+    expect(screen.getByTestId('image-history-pagination').textContent).toContain('共 1 条记录')
   })
 })

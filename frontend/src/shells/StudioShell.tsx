@@ -221,40 +221,23 @@ export function StudioShell() {
 
         <AssetDrawer workspaceId={activeWorkspace?.id ?? 'ws_default'} />
 
-        {inspectorCollapsed ? (
-          <>
+        <Group
+          orientation="horizontal"
+          className="studio-workspace-split"
+          id="studio-workspace-split"
+        >
+          <Panel id="studio-main-panel" defaultSize="74%" minSize="45%">
             <main className="studio-main-stage" id="studio-main-stage">
               <Outlet context={{ activeWorkspace }} />
             </main>
-            <aside className="studio-inspector-collapsed-rail" aria-label={t('参数检查器')}>
-              <button
-                type="button"
-                className="studio-inspector-expand-btn"
-                data-testid="inspector-expand-btn"
-                aria-label={t('展开 AI 导演与检查器')}
-                title={t('展开 AI 导演与检查器')}
-                onClick={toggleInspector}
-              >
-                <Icon name="sidebar" />
-                <span>{t('AI 导演')}</span>
-              </button>
-            </aside>
-          </>
-        ) : (
-          <Group
-            orientation="horizontal"
-            className="studio-workspace-split"
-            id="studio-workspace-split"
-          >
-            <Panel id="studio-main-panel" defaultSize="74%" minSize="45%">
-              <main className="studio-main-stage" id="studio-main-stage">
-                <Outlet context={{ activeWorkspace }} />
-              </main>
-            </Panel>
+          </Panel>
+          {!inspectorCollapsed && (
             <Separator
               className="studio-resize-separator"
               aria-label={t('调整检查器宽度')}
             />
+          )}
+          {!inspectorCollapsed && (
             <Panel
               id="studio-inspector-panel"
               defaultSize="26%"
@@ -296,7 +279,22 @@ export function StudioShell() {
                 </div>
               </aside>
             </Panel>
-          </Group>
+          )}
+        </Group>
+        {inspectorCollapsed && (
+          <aside className="studio-inspector-collapsed-rail" aria-label={t('参数检查器')}>
+            <button
+              type="button"
+              className="studio-inspector-expand-btn"
+              data-testid="inspector-expand-btn"
+              aria-label={t('展开 AI 导演与检查器')}
+              title={t('展开 AI 导演与检查器')}
+              onClick={toggleInspector}
+            >
+              <Icon name="sidebar" />
+              <span>{t('AI 导演')}</span>
+            </button>
+          </aside>
         )}
       </div>
 

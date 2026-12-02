@@ -1819,6 +1819,26 @@ paths:
         "200":
           description: Continuity conflict list
 
+  /api/v1/drama/episodes/{id}/continuity/repair:
+    post:
+      tags: [Drama]
+      operationId: repairDramaContinuity
+      summary: Auto-repair stale asset lock versions, missing voices, and broken paragraph links
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shot_id: { type: string }
+                asset_id: { type: string }
+      responses:
+        "200":
+          description: Repaired shots and remaining continuity conflicts
+
   /api/v1/drama/episodes/{id}/shots/{shotId}/generate:
     post:
       tags: [Drama]

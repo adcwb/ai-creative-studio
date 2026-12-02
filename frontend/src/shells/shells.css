@@ -363,9 +363,97 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   padding: 2px 6px 8px;
   border-bottom: 1px solid var(--studio-hairline);
   margin-bottom: 4px;
+}
+
+.admin-sidebar-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.admin-sidebar-collapsed-rail {
+  width: 48px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--studio-hairline);
+  background: var(--studio-surface-1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 4px;
+  gap: 10px;
+}
+
+.admin-sidebar-expand-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--studio-hairline);
+  background: var(--studio-surface-2);
+  color: var(--studio-muted);
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.admin-sidebar-expand-btn:hover {
+  border-color: var(--studio-accent);
+  color: var(--studio-ink);
+  background: var(--studio-surface-1);
+}
+
+.admin-sidebar-expand-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.admin-sidebar-expand-btn span {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  letter-spacing: 0.08em;
+}
+
+.admin-collapsed-groups {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-collapsed-group-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.admin-collapsed-group-btn:hover {
+  background: var(--studio-surface-2);
+  color: var(--studio-ink);
+}
+
+.admin-collapsed-group-btn.is-active {
+  background: var(--studio-surface-2);
+  border-color: var(--studio-accent);
+  color: var(--studio-ink);
+}
+
+.admin-collapsed-group-btn .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .admin-sidebar-heading {

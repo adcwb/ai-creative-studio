@@ -379,6 +379,57 @@ func (s *Service) CheckEpisodeContinuity(ctx context.Context, actor iam.SubjectC
 	return drama.CheckContinuity(*ep, assets, shots), nil
 }
 
+// RepairEpisodeContinuity auto-repairs continuity conflicts for an episode (or a specific shot/asset)
+// and returns the updated shots and remaining conflicts.
+func (s *Service) RepairEpisodeContinuity(ctx context.Context, actor iam.SubjectContext, episodeID string, in RepairContinuityInput) (*RepairContinuityResult, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	assets, err := s.store.ListAssets(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	shots, err := s.store.ListShots(ctx, ep.ID)
+	if err != nil {
+		return nil, err
+	}
+	modified, fixedCount := drama.RepairContinuity(*ep, assets, shots, strings.TrimSpace(in.ShotID), strings.TrimSpace(in.AssetID))
+	now := time.Now().UTC()
+	for _, sh := range modified {
+		sh.UpdatedAt = now
+		if _, err := s.store.UpsertShot(ctx, sh); err != nil {
+			return nil, err
+		}
+	}
+	updatedShots, err := s.store.ListShots(ctx, ep.ID)
+	if err != nil {
+		return nil, err
+	}
+	if updatedShots == nil {
+		updatedShots = []drama.Shot{}
+	}
+	remaining := drama.CheckContinuity(*ep, assets, updatedShots)
+	if remaining == nil {
+		remaining = []drama.ContinuityConflict{}
+	}
+	return &RepairContinuityResult{
+		FixedCount:         fixedCount,
+		Shots:              updatedShots,
+		RemainingConflicts: remaining,
+	}, nil
+}
+
 func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectContext, episodeID, shotID, slotCode, kind string) (string, *drama.Shot, error) {
 	if err := requireWrite(actor); err != nil {
 		return "", nil, err

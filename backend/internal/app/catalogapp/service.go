@@ -1101,7 +1101,7 @@ func (s *Service) ListTasks(ctx context.Context, actor iam.SubjectContext, admin
 		userFilter = ""
 	}
 	if limit <= 0 || limit > 200 {
-		limit = 50
+		limit = 200
 	}
 	return s.store.ListTasks(ctx, userFilter, strings.TrimSpace(statusFilter), limit)
 }

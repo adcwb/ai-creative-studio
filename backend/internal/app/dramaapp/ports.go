@@ -164,3 +164,14 @@ type GenerateStoryboardResultPayload struct {
 	Shots        []drama.Shot `json:"shots"`
 	EngineSource string       `json:"engine_source"`
 }
+
+type RepairContinuityInput struct {
+	ShotID  string `json:"shot_id,omitempty"`
+	AssetID string `json:"asset_id,omitempty"`
+}
+
+type RepairContinuityResult struct {
+	FixedCount         int                        `json:"fixed_count"`
+	Shots              []drama.Shot               `json:"shots"`
+	RemainingConflicts []drama.ContinuityConflict `json:"remaining_conflicts"`
+}

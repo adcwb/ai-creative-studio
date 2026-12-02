@@ -207,6 +207,8 @@ func run(parent context.Context) (resultErr error) {
 			catCipher = c
 		}
 		clear(kek)
+	} else {
+		slog.Warn("worker KEK unavailable; encrypted provider credentials cannot be decrypted", "error", kekErr)
 	}
 	catalogService := catalogapp.NewService(
 		catalogRepo,
@@ -318,17 +320,30 @@ func buildLiveTaskExecutor(resolver slotExecutionResolver, httpClient *http.Clie
 		if resolver == nil || task == nil {
 			return nil, 0, nil
 		}
+		slotLooksLikeImage := strings.Contains(strings.ToLower(task.SlotCode), "image")
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
-		if err != nil || execSlot == nil || execSlot.Provider.BaseURL == "" || execSlot.APIKey == "" {
+		if err != nil {
+			if slotLooksLikeImage {
+				return nil, 1, fmt.Errorf("图像任务无法解析模型配置: %w", err)
+			}
+			return nil, 0, nil
+		}
+		if execSlot == nil {
 			return nil, 0, nil
 		}
 		mod := execSlot.Capability.Modality
 		isImageTask := mod == catalog.ModalityImageGeneration ||
 			mod == catalog.ModalityImageInpaint ||
 			mod == catalog.ModalityImageCutout ||
-			strings.Contains(task.SlotCode, "image")
+			slotLooksLikeImage
 		if !isImageTask {
 			return nil, 0, nil
+		}
+		if execSlot.Provider.HasCredential && strings.TrimSpace(execSlot.APIKey) == "" {
+			return nil, 1, errors.New("供应商已配置加密密钥，但 Worker 未加载 STUDIO_KEK_BASE64，无法解密 API Key")
+		}
+		if strings.TrimSpace(execSlot.Provider.BaseURL) == "" {
+			return nil, 1, errors.New("图像模型供应商缺少有效的 Base URL")
 		}
 
 		req := extractImageRequestFromPayload(task.Payload)
@@ -360,16 +375,22 @@ func extractImageRequestFromPayload(payload map[string]any) providers.ImageGenRe
 	if payload == nil {
 		return req
 	}
-	if p, ok := payload["prompt"].(string); ok {
+	src := payload
+	if p, ok := payload["prompt"].(string); !ok || strings.TrimSpace(p) == "" {
+		if nested, ok := payload["params"].(map[string]any); ok && nested != nil {
+			src = nested
+		}
+	}
+	if p, ok := src["prompt"].(string); ok {
 		req.Prompt = strings.TrimSpace(p)
 	}
-	if ar, ok := payload["aspect_ratio"].(string); ok {
+	if ar, ok := src["aspect_ratio"].(string); ok {
 		req.AspectRatio = strings.TrimSpace(ar)
 	}
-	if res, ok := payload["resolution"].(string); ok {
+	if res, ok := src["resolution"].(string); ok {
 		req.Resolution = strings.TrimSpace(res)
 	}
-	if extra, ok := payload["extra"].(map[string]any); ok && extra != nil {
+	if extra, ok := src["extra"].(map[string]any); ok && extra != nil {
 		if neg, ok := extra["negative_prompt"].(string); ok {
 			req.NegativePrompt = strings.TrimSpace(neg)
 		}

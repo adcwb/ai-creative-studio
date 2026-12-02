@@ -208,6 +208,26 @@ export async function checkDramaContinuity(episodeId: string): Promise<Continuit
   return res.conflicts ?? []
 }
 
+export interface RepairContinuityResult {
+  fixed_count: number
+  shots: DramaShot[]
+  remaining_conflicts: ContinuityConflict[]
+}
+
+export async function repairDramaContinuity(
+  episodeId: string,
+  input?: { shot_id?: string; asset_id?: string },
+): Promise<RepairContinuityResult> {
+  return request<RepairContinuityResult>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/continuity/repair`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input ?? {}),
+    },
+  )
+}
+
 export async function generateShotCandidate(
   episodeId: string,
   shotId: string,

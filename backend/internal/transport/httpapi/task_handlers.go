@@ -19,7 +19,7 @@ func handleListTasks(svc *catalogapp.Service, adminAll bool) http.HandlerFunc {
 			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
 			return
 		}
-		limit := 50
+		limit := 200
 		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 				limit = n

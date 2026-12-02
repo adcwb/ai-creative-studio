@@ -128,7 +128,7 @@ SELECT id, series_id, kind, name, description, locked_version, ref_image_urls, v
 FROM drama_assets WHERE series_id = $1 AND id = $2`, seriesID, assetID)
 	a, err := scanDramaAsset(row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, drama.ErrNotFound("圣经资产不存在")
+		return nil, drama.ErrNotFound("设定资产不存在")
 	}
 	return a, err
 }

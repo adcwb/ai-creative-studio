@@ -21,6 +21,7 @@ import {
   listDramaSeries,
   listDramaShots,
   pushEpisodeToEditor,
+  repairDramaContinuity,
   updateDramaSeries,
   upsertBibleAsset,
   upsertDramaShot,
@@ -65,6 +66,7 @@ export function DramaStudioPage() {
   const [shots, setShots] = useState<DramaShot[]>([])
   const [activeParagraphId, setActiveParagraphId] = useState('')
   const [conflicts, setConflicts] = useState<ContinuityConflict[] | null>(null)
+  const [repairingConflicts, setRepairingConflicts] = useState(false)
   const [pushedProjectId, setPushedProjectId] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -316,6 +318,22 @@ export function DramaStudioPage() {
     }
   }
 
+  const handleRepairContinuity = async (target?: { shot_id?: string; asset_id?: string }) => {
+    if (!activeEpisodeId) return
+    setRepairingConflicts(true)
+    setError(null)
+    try {
+      const res = await repairDramaContinuity(activeEpisodeId, target)
+      setShots(res.shots ?? [])
+      setConflicts(res.remaining_conflicts ?? [])
+      setEngineNotice(`${t('已自动修复连续性冲突')}: ${res.fixed_count}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setRepairingConflicts(false)
+    }
+  }
+
   const handleGenerateCandidate = async (shotId: string, kind: 'image' | 'video') => {
     if (!activeEpisodeId) return
     setBusy(true)
@@ -439,6 +457,7 @@ export function DramaStudioPage() {
             options={seriesList.map((s) => ({ label: s.title, value: s.id }))}
             onChange={(id) => {
               setActiveSeriesId(id)
+              setConflicts(null)
               void loadSeriesDetail(id)
             }}
           />
@@ -460,6 +479,7 @@ export function DramaStudioPage() {
             options={episodes.map((e) => ({ label: e.title, value: e.id }))}
             onChange={(id) => {
               setActiveEpisodeId(id)
+              setConflicts(null)
               void loadEpisodeShots(id)
             }}
           />
@@ -485,15 +505,49 @@ export function DramaStudioPage() {
       )}
 
       {conflicts !== null && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="studio-drama-conflicts-wrap">
           {conflicts.length === 0 ? (
-            <StudioTag tone="success">{t('连续性检查通过：所有圣经锁定版本与音色绑定一致')}</StudioTag>
+            <StudioTag tone="success">{t('连续性检查通过：所有固定设定版本与音色绑定一致')}</StudioTag>
           ) : (
-            conflicts.map((c, idx) => (
-              <StudioTag key={`${c.shot_id}-${idx}`} tone="warning">
-                {`${c.shot_title}: ${c.message}`}
-              </StudioTag>
-            ))
+            <div className="studio-drama-conflicts-panel" data-testid="drama-conflicts-panel">
+              <div className="studio-drama-conflicts-header">
+                <StudioTag tone="warning">
+                  {`${t('发现')} ${conflicts.length} ${t('处连续性冲突')}`}
+                </StudioTag>
+                <StudioButton
+                  size="small"
+                  variant="primary"
+                  loading={repairingConflicts}
+                  data-testid="drama-repair-all-conflicts"
+                  onClick={() => void handleRepairContinuity()}
+                >
+                  {t('一键修复全部冲突')}
+                </StudioButton>
+              </div>
+              <div className="studio-drama-conflicts-list">
+                {conflicts.map((c, idx) => (
+                  <div key={`${c.shot_id}-${c.asset_id ?? idx}-${idx}`} className="studio-drama-conflict-item">
+                    <div className="studio-drama-conflict-msg">
+                      <strong>{c.shot_title}</strong>
+                      <span>{c.message}</span>
+                    </div>
+                    <StudioButton
+                      size="small"
+                      loading={repairingConflicts}
+                      data-testid={`drama-repair-conflict-${idx}`}
+                      onClick={() =>
+                        void handleRepairContinuity({
+                          shot_id: c.shot_id,
+                          asset_id: c.asset_id,
+                        })
+                      }
+                    >
+                      {t('一键修复')}
+                    </StudioButton>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -512,7 +566,7 @@ export function DramaStudioPage() {
       {!activeSeriesId ? (
         <StudioEmpty
           title={t('暂无漫剧系列')}
-          description={t('在上方创建一个故事圣经漫剧系列，随后录入剧本、固定三视图与十要素分镜')}
+          description={t('在上方创建一个漫剧系列，随后录入剧本、固定角色场景设定与十要素分镜')}
         />
       ) : (
         <>
@@ -523,7 +577,7 @@ export function DramaStudioPage() {
             </div>
             <div className={`studio-drama-step${activeEpisodeId ? ' is-done' : ''}`}>
               <StudioTag>02</StudioTag>
-              <span>{t('AI 剧本与角色圣经')}</span>
+              <span>{t('AI 剧本与角色设定')}</span>
             </div>
             <div className={`studio-drama-step${shots.length > 0 ? ' is-done' : ''}`}>
               <StudioTag>03</StudioTag>
@@ -569,7 +623,7 @@ export function DramaStudioPage() {
               value={sceneIdea}
               aria-label={t('输入简单场景创意')}
               onChange={setSceneIdea}
-              placeholder={t('输入一个简单场景或故事梗概（如：空间站深夜能源警报响起），自动通过 LLM 生成多段剧本、固定角色圣经与十要素分镜')}
+              placeholder={t('输入一个简单场景或故事梗概（如：空间站深夜能源警报响起），自动通过 LLM 生成多段剧本、固定角色场景设定与十要素分镜')}
             />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <StudioButton
@@ -577,7 +631,7 @@ export function DramaStudioPage() {
                 loading={generatingLLM}
                 onClick={() => void handleGenerateFromScene(false)}
               >
-                {t('仅生成剧本与角色圣经')}
+                {t('仅生成剧本与角色设定')}
               </StudioButton>
               <StudioButton
                 variant="primary"
@@ -855,9 +909,9 @@ export function DramaStudioPage() {
                 </StudioButton>
               </div>
             </StudioCard>
-            <StudioCard title={t('故事圣经固定资产锁控')} eyebrow={`${assets.length} ${t('项设定')}`}>
+            <StudioCard title={t('角色与场景固定设定库')} eyebrow={`${assets.length} ${t('项设定')}`}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <StudioField label={t('资产类型')}>
+                <StudioField label={t('设定类型')}>
                   {(props) => (
                     <StudioSelect
                       id={props.id}
@@ -871,7 +925,7 @@ export function DramaStudioPage() {
                     />
                   )}
                 </StudioField>
-                <StudioField label={t('资产名称')}>
+                <StudioField label={t('设定名称')}>
                   {(props) => (
                     <StudioInput {...props} value={assetName} onChange={setAssetName} />
                   )}
@@ -889,7 +943,7 @@ export function DramaStudioPage() {
                   )}
                 </StudioField>
                 <StudioButton variant="primary" loading={busy} onClick={() => void handleUpsertAsset()}>
-                  {t('锁定并保存圣经资产')}
+                  {t('锁定并保存设定')}
                 </StudioButton>
 
                 {assets.map((asset) => (

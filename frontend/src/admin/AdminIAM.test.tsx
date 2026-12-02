@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
@@ -529,5 +530,63 @@ describe('AdminShell and IAM console', () => {
     expect(screen.getByText('已配置密文')).toBeTruthy()
     expect(screen.getByDisplayValue('studio-assets')).toBeTruthy()
     expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/admin/system/config'), expect.anything())
+  })
+
+  it('collapses and expands AdminShell sidebar while preserving main content state', () => {
+    localStorage.clear()
+    function StatefulAdminView() {
+      const [note, setNote] = useState('')
+      return <input aria-label="后台草稿" value={note} onChange={(e) => setNote(e.target.value)} />
+    }
+
+    useSessionStore.setState({
+      status: 'ready',
+      session: {
+        authenticated: true,
+        user: {
+          id: 'usr_admin',
+          username: 'admin',
+          display_name: '超级管理员',
+          email: 'admin@studio.corp',
+          status: 'active',
+          auth_provider: 'local',
+          role_codes: ['super_admin'],
+          group_ids: [],
+          created_at: '2026-11-28T00:00:00Z',
+        },
+        permissions: ['menu:admin:console'],
+        data_scope: 5,
+        is_super_admin: true,
+        csrf_token: 'csrf_admin',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: [],
+      },
+      error: undefined,
+    })
+
+    render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/admin/system/config']}>
+          <Routes>
+            <Route path="/admin" element={<AdminShell />}>
+              <Route path="system/config" element={<StatefulAdminView />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    const input = screen.getByLabelText('后台草稿') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '保持配置草稿' } })
+
+    fireEvent.click(screen.getByTestId('admin-sidebar-collapse-btn'))
+    expect(screen.getByTestId('admin-sidebar-expand-btn')).toBeTruthy()
+    expect(screen.queryByTestId('admin-tree-toggle-all')).toBeNull()
+    expect((screen.getByLabelText('后台草稿') as HTMLInputElement).value).toBe('保持配置草稿')
+
+    fireEvent.click(screen.getByTestId('admin-sidebar-expand-btn'))
+    expect(screen.getByTestId('admin-tree-toggle-all')).toBeTruthy()
+    expect((screen.getByLabelText('后台草稿') as HTMLInputElement).value).toBe('保持配置草稿')
   })
 })

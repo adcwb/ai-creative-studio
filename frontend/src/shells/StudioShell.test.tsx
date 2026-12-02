@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -196,5 +197,63 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
     fireEvent.click(screen.getByTestId('inspector-expand-btn'))
     expect(screen.getByTestId('ai-copilot-panel')).toBeTruthy()
     expect(screen.queryByTestId('inspector-expand-btn')).toBeNull()
+  })
+
+  it('preserves left stage form state and mounted task state when collapsing or expanding AI Director', () => {
+    let mountCount = 0
+    function StatefulWorkbench() {
+      const [draft, setDraft] = useState('')
+      useEffect(() => {
+        mountCount += 1
+      }, [])
+      return (
+        <div>
+          <input
+            aria-label="左侧创作草稿"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <span data-testid="mount-count">{mountCount}</span>
+        </div>
+      )
+    }
+
+    useSessionStore.setState({ status: 'ready', session: designerSession, error: undefined })
+    useShellStore.setState({
+      paletteOpen: false,
+      assetDrawerOpen: false,
+      inspectorCollapsed: false,
+      inspectorTab: 'copilot',
+      workspaceId: null,
+    })
+
+    render(
+      <StudioTheme appearance="dark">
+        <MemoryRouter initialEntries={['/studio/image']}>
+          <Routes>
+            <Route path="/studio" element={<StudioShell />}>
+              <Route path="image" element={<StatefulWorkbench />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    const input = screen.getByLabelText('左侧创作草稿') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '旗舰钛金属耳机海报提示词' } })
+    expect(input.value).toBe('旗舰钛金属耳机海报提示词')
+    expect(mountCount).toBe(1)
+
+    fireEvent.click(screen.getByTestId('inspector-collapse-btn'))
+    expect((screen.getByLabelText('左侧创作草稿') as HTMLInputElement).value).toBe(
+      '旗舰钛金属耳机海报提示词',
+    )
+    expect(mountCount).toBe(1)
+
+    fireEvent.click(screen.getByTestId('inspector-expand-btn'))
+    expect((screen.getByLabelText('左侧创作草稿') as HTMLInputElement).value).toBe(
+      '旗舰钛金属耳机海报提示词',
+    )
+    expect(mountCount).toBe(1)
   })
 })
