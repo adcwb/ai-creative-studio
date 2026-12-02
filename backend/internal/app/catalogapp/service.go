@@ -484,7 +484,8 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 
 	switch {
 	case proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolKlingVideo ||
-		containsAny("video", "sora", "veo", "kling", "minimax-video", "wan2", "i2v", "t2v"):
+		containsAny("video", "sora", "veo", "kling", "minimax-video", "i2v", "t2v") ||
+		(containsAny("wan2") && !containsAny("image")):
 		return catalog.ModalityVideoGeneration, catalog.CapabilitySpec{
 			Modality:       catalog.ModalityVideoGeneration,
 			AspectRatios:   []string{"16:9", "9:16", "1:1"},
@@ -1125,6 +1126,13 @@ func (s *Service) CancelTask(ctx context.Context, actor iam.SubjectContext, task
 		return nil, iam.NewError(401, "authentication_required", "需要登录")
 	}
 	return s.store.CancelTask(ctx, taskID, actor.UserID, iam.HasPermission(actor.Access, PermissionCatalogManage))
+}
+
+func (s *Service) DeleteTask(ctx context.Context, actor iam.SubjectContext, taskID string) (*catalog.Task, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	return s.store.DeleteTask(ctx, taskID, actor.UserID, iam.HasPermission(actor.Access, PermissionCatalogManage))
 }
 
 func (s *Service) ClaimNextTask(ctx context.Context) (*catalog.Task, error) {

@@ -395,6 +395,7 @@ export function ModelsPage() {
                     { value: 'text_chat', label: 'text_chat' },
                     { value: 'image_generation', label: 'image_generation' },
                     { value: 'image_inpaint', label: 'image_inpaint' },
+                    { value: 'image_cutout', label: 'image_cutout' },
                     { value: 'video_generation', label: 'video_generation' },
                     { value: 'audio_tts', label: 'audio_tts' },
                     { value: 'audio_asr', label: 'audio_asr' },

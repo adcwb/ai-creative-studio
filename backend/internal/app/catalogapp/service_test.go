@@ -308,6 +308,19 @@ func (f *fakeStore) CancelTask(_ context.Context, id, _ string, _ bool) (*catalo
 	f.tasks[id] = t
 	return &t, nil
 }
+func (f *fakeStore) DeleteTask(_ context.Context, id, userID string, isAdmin bool) (*catalog.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[id]
+	if !ok {
+		return nil, catalog.ErrNotFound("任务不存在")
+	}
+	if !isAdmin && t.UserID != userID {
+		return nil, iam.NewError(403, "permission_denied", "无权删除其他成员的异步任务")
+	}
+	delete(f.tasks, id)
+	return &t, nil
+}
 func (f *fakeStore) ClaimNextTask(_ context.Context, leaseToken string, ttl time.Duration, now time.Time) (*catalog.Task, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -686,5 +699,17 @@ func TestSyncProviderModels(t *testing.T) {
 	}
 	if second.Total != 3 || second.Created != 0 || second.Skipped != 3 || len(second.Models) != 0 {
 		t.Fatalf("expected second sync to skip all existing models, got %+v", second)
+	}
+}
+
+func TestInferDefaultCapability(t *testing.T) {
+	if mod, _ := inferDefaultCapability(catalog.ProtocolOpenAIChat, "wan2.7-image-pro"); mod != catalog.ModalityImageGeneration {
+		t.Fatalf("expected wan2.7-image-pro to infer image_generation, got %s", mod)
+	}
+	if mod, _ := inferDefaultCapability(catalog.ProtocolOpenAIChat, "wan3.0-video"); mod != catalog.ModalityVideoGeneration {
+		t.Fatalf("expected wan3.0-video to infer video_generation, got %s", mod)
+	}
+	if mod, _ := inferDefaultCapability(catalog.ProtocolOpenAIChat, "wan2.1-t2v"); mod != catalog.ModalityVideoGeneration {
+		t.Fatalf("expected wan2.1-t2v to infer video_generation, got %s", mod)
 	}
 }
