@@ -89,7 +89,6 @@ const messages: Record<string, string> = {
   '场景预览': 'Scene Preview',
   '六大专业创作工作台': 'Six Specialized Creative Workbenches',
   '每一项能力都由后台模型目录与 capability_spec 物理契约严格约束，入队前完成参数校验与路由选择。': 'Every capability enforces strict capability_spec contracts pre-flight before task queueing and routing.',
-  '无限设计画布': 'Infinite Design Canvas',
   '四层算力目录与企业治理底座': 'Four-Layer Catalog & Enterprise Governance',
   '从供应商凭据到业务语义槽位全部解耦，切换底层模型对一线创作端零停机生效。': 'Provider credentials and semantic slots are fully decoupled for zero-downtime model switching.',
   '上游模型自动探测与热切换': 'Auto Upstream Model Discovery & Hot-Swap',
