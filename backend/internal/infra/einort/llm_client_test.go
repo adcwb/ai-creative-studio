@@ -256,3 +256,41 @@ func TestRoutedChatModelAnthropicToolUse(t *testing.T) {
 		t.Fatalf("unexpected parsed message: %+v", msg)
 	}
 }
+
+func TestEnhanceImagePrompt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "```\n极简钛金属旗舰音响特写，三点柔光棚拍，85mm微距构图，高解析细节\n```",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	slot := &catalogapp.ResolvedSlotExecution{
+		SlotCode: "image.prompt_enhance",
+		Provider: catalog.Provider{
+			Protocol: catalog.ProtocolOpenAIChat,
+			BaseURL:  srv.URL + "/v1",
+		},
+		APIKey: "sk-test",
+		Model:  catalog.Model{ModelCode: "qwen-plus"},
+	}
+	got, err := EnhanceImagePrompt(context.Background(), srv.Client(), slot, "极简金属音响")
+	if err != nil {
+		t.Fatalf("EnhanceImagePrompt failed: %v", err)
+	}
+	want := "极简钛金属旗舰音响特写，三点柔光棚拍，85mm微距构图，高解析细节"
+	if got != want {
+		t.Fatalf("EnhanceImagePrompt = %q, want %q", got, want)
+	}
+}

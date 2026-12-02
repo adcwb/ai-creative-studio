@@ -338,6 +338,10 @@ export async function listOwnTasks(status?: string): Promise<TaskItem[]> {
   return res.items
 }
 
+export function getTask(id: string): Promise<TaskItem> {
+  return request<TaskItem>(`/tasks/${encodeURIComponent(id)}`)
+}
+
 export function submitTask(payload: {
   idempotency_key: string
   workspace_id: string

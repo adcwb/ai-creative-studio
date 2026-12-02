@@ -25,6 +25,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/compute"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/einort"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/envelope"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/postgres"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
@@ -331,9 +332,16 @@ type slotExecutionResolver interface {
 	ResolveTaskExecution(ctx context.Context, slotCode string, capabilityID *string) (*catalogapp.ResolvedSlotExecution, error)
 }
 
+func isPromptEnhanceSlotCode(slotCode string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(slotCode)), "prompt_enhance")
+}
+
 func isImageGenerationSlotCode(slotCode string) bool {
+	if isPromptEnhanceSlotCode(slotCode) {
+		return false
+	}
 	lower := strings.ToLower(strings.TrimSpace(slotCode))
-	if strings.Contains(lower, "prompt_enhance") || strings.Contains(lower, "enhance") {
+	if strings.Contains(lower, "enhance") {
 		return false
 	}
 	return strings.Contains(lower, "image")
@@ -353,6 +361,43 @@ func buildLiveTaskExecutorWithStore(
 		if resolver == nil || task == nil {
 			return nil, 0, nil
 		}
+		if isPromptEnhanceSlotCode(task.SlotCode) {
+			execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
+			if err != nil {
+				return nil, 1, fmt.Errorf("提示词增强任务无法解析模型配置: %w", err)
+			}
+			if execSlot == nil {
+				return nil, 0, nil
+			}
+			if execSlot.Provider.HasCredential && strings.TrimSpace(execSlot.APIKey) == "" {
+				return nil, 1, errors.New("供应商已配置加密密钥，但 Worker 未加载 STUDIO_KEK_BASE64，无法解密 API Key")
+			}
+			if strings.TrimSpace(execSlot.Provider.BaseURL) == "" {
+				return nil, 1, errors.New("提示词增强模型供应商缺少有效的 Base URL")
+			}
+			req := extractImageRequestFromPayload(task.Payload)
+			if strings.TrimSpace(req.Prompt) == "" {
+				return nil, 1, errors.New("画面提示词不能为空")
+			}
+			started := time.Now()
+			enhanced, enhErr := einort.EnhanceImagePrompt(ctx, httpClient, execSlot, req.Prompt)
+			latencyMS := int(time.Since(started).Milliseconds())
+			if latencyMS <= 0 {
+				latencyMS = 1
+			}
+			if enhErr != nil {
+				return nil, latencyMS, enhErr
+			}
+			return map[string]any{
+				"enhanced_prompt": enhanced,
+				"prompt":          enhanced,
+				"original_prompt": req.Prompt,
+				"slot_code":       task.SlotCode,
+				"model_code":      execSlot.Model.ModelCode,
+				"mode":            "live_prompt_enhance",
+			}, latencyMS, nil
+		}
+
 		slotLooksLikeImage := isImageGenerationSlotCode(task.SlotCode)
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 		if err != nil {

@@ -346,4 +346,98 @@ describe('ImageStudioPage', () => {
       expect.objectContaining({ method: 'DELETE' }),
     )
   })
+
+  it('enhances prompt via LLM slot, auto-fills prompt textarea, and supports undo', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/catalog/slots') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              binding: {
+                slot_code: 'image.prompt_enhance',
+                display_name: '提示词增强',
+                modality: 'text_chat',
+                candidate_capability_ids: [],
+                updated_at: '',
+              },
+              model_code: 'qwen-plus',
+              primary: {
+                id: 'cap_enh_1',
+                model_id: 'm_enh',
+                modality: 'text_chat',
+                enabled: true,
+                capability_spec: { modality: 'text_chat' },
+                created_at: '',
+                updated_at: '',
+              },
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/api/v1/tasks') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'tsk_enh_1',
+            idempotency_key: 'idem_enh',
+            user_id: 'u1',
+            dept_id: 'd1',
+            workspace_id: 'ws_demo',
+            slot_code: 'image.prompt_enhance',
+            status: 'queued',
+            priority: 0,
+            payload_json: { params: { prompt: '极简钛金属音响' } },
+            attempt: 0,
+            max_attempts: 3,
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/tasks/tsk_enh_1') && method === 'GET') {
+        return Response.json({
+          id: 'tsk_enh_1',
+          idempotency_key: 'idem_enh',
+          user_id: 'u1',
+          dept_id: 'd1',
+          workspace_id: 'ws_demo',
+          slot_code: 'image.prompt_enhance',
+          status: 'succeeded',
+          priority: 0,
+          payload_json: { params: { prompt: '极简钛金属音响' } },
+          result_json: {
+            enhanced_prompt: '拉丝钛金属桌面音响特写，三点柔光棚拍，85mm定焦微距，纯净深灰背景',
+          },
+          attempt: 1,
+          max_attempts: 3,
+          created_at: '',
+          updated_at: '',
+        })
+      }
+      return Response.json({ items: [] })
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    renderImagePage()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '增强描述词' })).toBeTruthy())
+    const promptBox = screen.getByLabelText(/画面提示词/) as HTMLTextAreaElement
+    fireEvent.change(promptBox, { target: { value: '极简钛金属音响' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '增强描述词' }))
+    await waitFor(
+      () => expect(screen.getByText(/已优化画面提示词，可直接微调或点击“生成图像”/)).toBeTruthy(),
+      { timeout: 3000 },
+    )
+    expect(promptBox.value).toBe('拉丝钛金属桌面音响特写，三点柔光棚拍，85mm定焦微距，纯净深灰背景')
+    expect(screen.queryByTestId('image-history-card-tsk_enh_1')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('image-undo-enhance-btn'))
+    expect(promptBox.value).toBe('极简钛金属音响')
+  })
 })

@@ -392,3 +392,66 @@ func sanitizeErrorSnippet(raw []byte) string {
 	}
 	return collapsed
 }
+
+// EnhanceImagePrompt calls the resolved LLM chat model to expand a brief visual idea
+// into a rich, concrete image generation prompt while preserving the input language.
+func EnhanceImagePrompt(
+	ctx context.Context,
+	client *http.Client,
+	slot *catalogapp.ResolvedSlotExecution,
+	rawPrompt string,
+) (string, error) {
+	trimmed := strings.TrimSpace(rawPrompt)
+	if trimmed == "" {
+		return "", fmt.Errorf("prompt cannot be empty")
+	}
+	systemPrompt := strings.Join([]string{
+		"你是一位资深商业摄影与视觉美术指导（Prompt Engineer）。",
+		"请将用户输入的简短画面描述扩写为一条可直接用于文生图模型的高质量画面提示词。",
+		"要求：",
+		"1. 保持与用户输入一致的语言（中文输入则输出中文，英文输入则输出英文）。",
+		"2. 补充主体细节、材质纹理、光影风格、构图景别、镜头焦段与环境氛围。",
+		"3. 只输出最终优化后的单段提示词正文，不要包含标题、序号、解释说明或 Markdown 代码块。",
+	}, "\n")
+	msg, err := invokeChatCompletion(
+		ctx,
+		client,
+		slot,
+		[]*schema.Message{
+			schema.SystemMessage(systemPrompt),
+			schema.UserMessage(trimmed),
+		},
+		nil,
+		defaultCopilotLLMTimeout,
+		1024,
+	)
+	if err != nil {
+		return "", err
+	}
+	cleaned := cleanEnhancedPrompt(msg.Content)
+	if cleaned == "" {
+		return "", fmt.Errorf("LLM returned empty enhanced prompt")
+	}
+	return cleaned, nil
+}
+
+func cleanEnhancedPrompt(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "```") {
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+			s = s[nl+1:]
+		} else {
+			s = strings.TrimPrefix(s, "```")
+		}
+		if end := strings.LastIndex(s, "```"); end >= 0 {
+			s = s[:end]
+		}
+		s = strings.TrimSpace(s)
+	}
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			s = strings.TrimSpace(s[1 : len(s)-1])
+		}
+	}
+	return s
+}

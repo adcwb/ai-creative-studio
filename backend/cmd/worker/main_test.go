@@ -205,7 +205,7 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		}
 	})
 
-	t.Run("persists generated image into blob store and skips image.prompt_enhance", func(t *testing.T) {
+	t.Run("persists generated image into blob store and handles image.prompt_enhance via LLM", func(t *testing.T) {
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -214,6 +214,8 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 			case "/upstream/rendered.png":
 				w.Header().Set("Content-Type", "image/png")
 				_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nmock-image-bytes"))
+			case "/v1/chat/completions":
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"增强后的画面提示词：拉丝钛金属旗舰耳机，柔光棚拍，85mm微距"}}]}`))
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -257,7 +259,7 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 			t.Fatalf("expected s3 storage metadata, got %+v", res)
 		}
 
-		// image.prompt_enhance (ModalityTextChat) must NOT be routed to image generator.
+		// image.prompt_enhance (ModalityTextChat) routes to LLM prompt enhancer, not image generator.
 		enhanceResolver := &fakeExecutionResolver{
 			slot: &catalogapp.ResolvedSlotExecution{
 				SlotCode:   "image.prompt_enhance",
@@ -269,10 +271,16 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		}
 		enhanceOut, _, enhanceErr := buildLiveTaskExecutorWithStore(enhanceResolver, srv.Client(), localStore, "s3")(
 			context.Background(),
-			&catalog.Task{ID: "tsk_enh", SlotCode: "image.prompt_enhance", Payload: map[string]any{"prompt": "x"}},
+			&catalog.Task{ID: "tsk_enh", SlotCode: "image.prompt_enhance", Payload: map[string]any{"prompt": "极简耳机"}},
 		)
-		if enhanceErr != nil || enhanceOut != nil {
-			t.Fatalf("expected image.prompt_enhance to bypass image generator, got out=%+v err=%v", enhanceOut, enhanceErr)
+		if enhanceErr != nil || enhanceOut == nil {
+			t.Fatalf("expected image.prompt_enhance to return enhanced_prompt, got out=%+v err=%v", enhanceOut, enhanceErr)
+		}
+		if enhanceOut["enhanced_prompt"] != "增强后的画面提示词：拉丝钛金属旗舰耳机，柔光棚拍，85mm微距" || enhanceOut["mode"] != "live_prompt_enhance" {
+			t.Fatalf("unexpected prompt enhance result: %+v", enhanceOut)
+		}
+		if _, hasMedia := enhanceOut["media_url"]; hasMedia {
+			t.Fatalf("prompt enhance should not produce media_url, got %+v", enhanceOut)
 		}
 	})
 }

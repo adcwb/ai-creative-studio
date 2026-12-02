@@ -419,6 +419,13 @@ const messages: Record<string, string> = {
   'S3 对象存储': 'S3 Storage',
   '本地存储': 'Local Storage',
   '临时外链': 'Temporary External URL',
+  '增强中…': 'Enhancing…',
+  '撤销增强': 'Undo Enhance',
+  '已优化画面提示词，可直接微调或点击“生成图像”': 'Prompt enhanced and filled in; adjust if needed or click Generate Images',
+  '提示词增强未返回有效内容，请检查模型槽位配置': 'Prompt enhancement returned empty content; check the bound model slot',
+  '提示词增强失败，请稍后重试': 'Prompt enhancement failed; please try again',
+  '提示词增强超时，请检查 Worker 与模型服务状态': 'Prompt enhancement timed out; check Worker and model service status',
+  '调用大模型将简短描述扩写为包含光影、构图与材质细节的画面提示词并自动回填': 'Use the bound LLM to expand a brief idea into a detailed visual prompt and auto-fill the box below',
 }
 
 export default messages

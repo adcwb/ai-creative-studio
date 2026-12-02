@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
@@ -15,6 +15,7 @@ import { createLibraryAsset } from '../../services/assets'
 import { createCanvasBoard, createCanvasNode, listCanvasBoards } from '../../services/canvas'
 import {
   deleteTask,
+  getTask,
   listOwnTasks,
   listPublicSlots,
   submitTask,
@@ -45,6 +46,27 @@ function extractStorageLabel(task: TaskItem, mediaUrl: string): string {
   if (backend === 's3') return 'S3 对象存储'
   if (backend === 'local') return '本地存储'
   if (/^https?:\/\//i.test(mediaUrl)) return '临时外链'
+  return ''
+}
+
+function isImageGalleryTask(task: TaskItem): boolean {
+  if (task.slot_code === 'image.prompt_enhance') return false
+  return (
+    task.slot_code.includes('image') ||
+    task.slot_code.startsWith('canvas.') ||
+    task.slot_code.startsWith('canvas_')
+  )
+}
+
+function extractEnhancedPrompt(task: TaskItem): string {
+  const result = task.result_json
+  if (!result || typeof result !== 'object') return ''
+  for (const key of ['enhanced_prompt', 'prompt', 'text', 'revised_prompt'] as const) {
+    const val = result[key]
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim()
+    }
+  }
   return ''
 }
 
@@ -127,6 +149,8 @@ export function ImageStudioPage() {
   const [refImages, setRefImages] = useState<Array<{ id: string; name: string; url: string; version?: number }>>([])
   const [dropActive, setDropActive] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [enhancing, setEnhancing] = useState(false)
+  const [previousPromptBeforeEnhance, setPreviousPromptBeforeEnhance] = useState<string | null>(null)
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
@@ -137,6 +161,14 @@ export function ImageStudioPage() {
   const [historyPageSize, setHistoryPageSize] = useState(4)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState<unknown>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const refreshAll = useCallback(async () => {
     setError(null)
@@ -161,14 +193,7 @@ export function ImageStudioPage() {
       } else {
         setSlotCode('')
       }
-      setTasks(
-        taskList.filter(
-          (tk) =>
-            tk.slot_code.includes('image') ||
-            tk.slot_code.startsWith('canvas.') ||
-            tk.slot_code.startsWith('canvas_'),
-        ),
-      )
+      setTasks(taskList.filter(isImageGalleryTask))
       setSlotsLoaded(true)
     } catch (err) {
       setError(err)
@@ -190,14 +215,7 @@ export function ImageStudioPage() {
     const timer = window.setInterval(() => {
       void listOwnTasks()
         .then((taskList) => {
-          setTasks(
-            taskList.filter(
-              (tk) =>
-                tk.slot_code.includes('image') ||
-                tk.slot_code.startsWith('canvas.') ||
-                tk.slot_code.startsWith('canvas_'),
-            ),
-          )
+          setTasks(taskList.filter(isImageGalleryTask))
         })
         .catch(() => {
           // keep polling resilient while queued tasks run
@@ -258,22 +276,45 @@ export function ImageStudioPage() {
 
   const handleEnhancePrompt = async () => {
     const base = prompt.trim()
-    if (!base || !enhanceSlotBound) return
-    setBusy(true)
+    if (!base || !enhanceSlotBound || enhancing) return
+    setEnhancing(true)
     setError(null)
+    setNotice('')
     try {
-      const task = await submitTask({
+      let current = await submitTask({
         idempotency_key: `img_enh_${Date.now()}`,
         workspace_id: workspaceId,
         slot_code: 'image.prompt_enhance',
         params: { prompt: base },
       })
-      setTasks((prev) => [task, ...prev])
-      setNotice(t('已提交图像描述增强任务'))
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (!mountedRef.current) return
+        if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'cancelled') {
+          break
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 1000))
+        if (!mountedRef.current) return
+        current = await getTask(current.id)
+      }
+      if (!mountedRef.current) return
+      if (current.status === 'succeeded') {
+        const enhanced = extractEnhancedPrompt(current)
+        if (enhanced) {
+          setPreviousPromptBeforeEnhance(base)
+          setPrompt(enhanced)
+          setNotice(t('已优化画面提示词，可直接微调或点击“生成图像”'))
+        } else {
+          setError(new Error(t('提示词增强未返回有效内容，请检查模型槽位配置')))
+        }
+      } else if (current.status === 'failed' || current.status === 'cancelled') {
+        setError(new Error(current.error_message || t('提示词增强失败，请稍后重试')))
+      } else {
+        setError(new Error(t('提示词增强超时，请检查 Worker 与模型服务状态')))
+      }
     } catch (err) {
-      setError(err)
+      if (mountedRef.current) setError(err)
     } finally {
-      setBusy(false)
+      if (mountedRef.current) setEnhancing(false)
     }
   }
 
@@ -541,14 +582,38 @@ export function ImageStudioPage() {
           title={t('图像生成控制台')}
           eyebrow={activeSlot?.model_code || slotCode || t('未绑定')}
           extra={
-            <StudioButton
-              size="small"
-              disabled={!prompt.trim() || !enhanceSlotBound || busy}
-              title={!enhanceSlotBound ? t('提示词增强能力未配置') : undefined}
-              onClick={() => void handleEnhancePrompt()}
-            >
-              {enhanceSlotBound ? t('增强描述词') : t('提示词增强能力未配置')}
-            </StudioButton>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              {previousPromptBeforeEnhance !== null && (
+                <StudioButton
+                  size="small"
+                  data-testid="image-undo-enhance-btn"
+                  disabled={enhancing || busy}
+                  onClick={() => {
+                    setPrompt(previousPromptBeforeEnhance)
+                    setPreviousPromptBeforeEnhance(null)
+                  }}
+                >
+                  {t('撤销增强')}
+                </StudioButton>
+              )}
+              <StudioButton
+                size="small"
+                loading={enhancing}
+                disabled={!prompt.trim() || !enhanceSlotBound || busy || enhancing}
+                title={
+                  enhanceSlotBound
+                    ? t('调用大模型将简短描述扩写为包含光影、构图与材质细节的画面提示词并自动回填')
+                    : t('提示词增强能力未配置')
+                }
+                onClick={() => void handleEnhancePrompt()}
+              >
+                {enhancing
+                  ? t('增强中…')
+                  : enhanceSlotBound
+                    ? t('增强描述词')
+                    : t('提示词增强能力未配置')}
+              </StudioButton>
+            </div>
           }
         >
           <div className="studio-form-stack">
