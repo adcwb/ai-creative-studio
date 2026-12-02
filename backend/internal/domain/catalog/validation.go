@@ -145,6 +145,21 @@ func ValidateCapabilitySpec(modality Modality, spec CapabilitySpec) (CapabilityS
 	return spec, nil
 }
 
+// CanonicalizeResolution matches raw resolution case-insensitively against spec.Resolutions,
+// returning the canonical configured value (e.g. "1k" -> "1K") when supported.
+func CanonicalizeResolution(spec CapabilitySpec, raw string) (string, bool) {
+	res := strings.TrimSpace(raw)
+	if res == "" || len(spec.Resolutions) == 0 {
+		return res, true
+	}
+	for _, candidate := range spec.Resolutions {
+		if strings.EqualFold(strings.TrimSpace(candidate), res) {
+			return candidate, true
+		}
+	}
+	return res, false
+}
+
 // ValidateRequestAgainstSpec enforces strict pre-flight capability checks without silent truncation or coercion.
 func ValidateRequestAgainstSpec(spec CapabilitySpec, req TaskRequestParams) error {
 	if spec.MaxPromptChars > 0 && utf8.RuneCountInString(req.Prompt) > spec.MaxPromptChars {
@@ -159,11 +174,13 @@ func ValidateRequestAgainstSpec(spec CapabilitySpec, req TaskRequestParams) erro
 			fmt.Sprintf("画幅比例 %s 不在当前模型支持范围 %v 内", ar, spec.AspectRatios),
 		)
 	}
-	if res := strings.TrimSpace(req.Resolution); res != "" && len(spec.Resolutions) > 0 && !slices.Contains(spec.Resolutions, res) {
-		return ErrCapabilityViolation(
-			"resolution",
-			fmt.Sprintf("分辨率档位 %s 不在当前模型支持范围 %v 内", res, spec.Resolutions),
-		)
+	if res := strings.TrimSpace(req.Resolution); res != "" && len(spec.Resolutions) > 0 {
+		if _, ok := CanonicalizeResolution(spec, res); !ok {
+			return ErrCapabilityViolation(
+				"resolution",
+				fmt.Sprintf("分辨率档位 %s 不在当前模型支持范围 %v 内", res, spec.Resolutions),
+			)
+		}
 	}
 	if req.DurationSeconds > 0 && len(spec.Durations) > 0 && !slices.Contains(spec.Durations, req.DurationSeconds) {
 		return ErrCapabilityViolation(

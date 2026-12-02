@@ -471,4 +471,162 @@ describe('DramaStudioPage', () => {
     expect(screen.getByText(/连续性检查通过：所有固定设定版本与音色绑定一致/)).toBeTruthy()
     expect(screen.getByText('asset_char_1 @ v2')).toBeTruthy()
   })
+
+  it('supports candidate preview/selection, entity deletion, 240s run status recovery, and empty workspace reset', async () => {
+    let seriesDeleted = false
+    let ws2Pending = false
+    const shotData = {
+      id: 'shot_1',
+      episode_id: 'ep_1',
+      sequence_no: 1,
+      source_paragraph_id: 'para_1',
+      title: '可预览分镜',
+      ten_elements_json: {
+        shot_size: '中景',
+        camera_angle: '平视',
+        camera_movement: '缓慢推进',
+        subject_action: '主角转身',
+        dialogue: '准备起航。',
+        lighting: '柔光',
+        atmosphere: '科幻',
+        sound_fx: '风声',
+        duration_sec: 4,
+        aspect_ratio: '16:9',
+      },
+      pinned_assets_json: [],
+      candidates_json: [
+        {
+          id: 'cand_ready',
+          task_id: 'tsk_ready',
+          slot_code: 'drama.shot_image',
+          kind: 'image',
+          status: 'succeeded',
+          media_url: '/api/v1/media/outputs/ws_demo/cand_ready.png',
+          selected: false,
+        },
+        {
+          id: 'cand_fail',
+          task_id: 'tsk_fail',
+          slot_code: 'drama.shot_video',
+          kind: 'video',
+          status: 'failed',
+          error_message: '视频适配器未就绪',
+          media_url: '',
+          selected: false,
+        },
+      ],
+      selected_candidate_id: '',
+      status: 'ready',
+      created_at: '',
+      updated_at: '',
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/drama/series?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({
+          items: seriesDeleted
+            ? []
+            : [{ id: 'ser_1', workspace_id: 'ws_demo', owner_user_id: 'u1', dept_id: 'd1', title: '空间站剧集', world_setting: '', style_guide: '', created_at: '', updated_at: '' }],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/series?workspace_id=ws_empty') && method === 'GET') {
+        ws2Pending = false
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/api/v1/drama/series/ser_1') && method === 'GET') {
+        return Response.json({
+          series: { id: 'ser_1', workspace_id: 'ws_demo', title: '空间站剧集' },
+          assets: [],
+          episodes: [{ id: 'ep_1', series_id: 'ser_1', episode_number: 1, title: '第1集', script_text: '林岚：你好', paragraphs_json: [] }],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/series/ser_1/generation-runs') && method === 'GET') {
+        return Response.json({
+          items: [
+            {
+              id: 'dgr_1',
+              workspace_id: 'ws_demo',
+              series_id: 'ser_1',
+              kind: 'script',
+              status: 'failed',
+              prompt_summary: '星港危机',
+              error_message: 'LLM 超时 (240s)',
+              created_at: '',
+              updated_at: '',
+            },
+          ],
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots') && method === 'GET') {
+        return Response.json({ items: [shotData] })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots/shot_1/select-candidate') && method === 'POST') {
+        return Response.json({
+          ...shotData,
+          selected_candidate_id: 'cand_ready',
+          candidates_json: shotData.candidates_json.map((c) => ({
+            ...c,
+            selected: c.id === 'cand_ready',
+          })),
+        })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/shots/shot_1') && method === 'DELETE') {
+        return Response.json({ deleted: true })
+      }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1') && method === 'DELETE') {
+        return Response.json({ deleted: true })
+      }
+      if (url.endsWith('/api/v1/drama/series/ser_1') && method === 'DELETE') {
+        seriesDeleted = true
+        return Response.json({ deleted: true })
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    function DynamicWsDrama() {
+      return (
+        <Routes>
+          <Route element={<Outlet context={{ activeWorkspace: { id: ws2Pending ? 'ws_empty' : 'ws_demo', name: 'Demo' } }} />}>
+            <Route path="/studio/drama" element={<DramaStudioPage />} />
+          </Route>
+        </Routes>
+      )
+    }
+
+    const { rerender } = render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/studio/drama']}>
+          <DynamicWsDrama />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(screen.getByText('#1 可预览分镜')).toBeTruthy())
+    // Real preview img and failure message displayed; 240s persisted failed run displayed
+    expect((screen.getByAltText('可预览分镜') as HTMLImageElement).src).toContain('/api/v1/media/outputs/ws_demo/cand_ready.png')
+    expect(screen.getByText('视频适配器未就绪')).toBeTruthy()
+    expect(screen.getByText('LLM 超时 (240s)')).toBeTruthy()
+
+    // Select candidate
+    fireEvent.click(screen.getByRole('button', { name: '选用此候选' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '已选用' })).toBeTruthy())
+
+    // Delete shot
+    fireEvent.click(screen.getByRole('button', { name: '删除分镜' }))
+    await waitFor(() => expect(screen.queryByText('#1 可预览分镜')).toBeNull())
+
+    // Switch to empty workspace -> immediately clears series and shows empty state
+    ws2Pending = true
+    rerender(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/studio/drama']}>
+          <DynamicWsDrama />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+    await waitFor(() => expect(screen.getByText('暂无漫剧系列')).toBeTruthy())
+  })
 })

@@ -33,6 +33,21 @@ func TestLocalBlobStoreStreamingAndTraversalGuard(t *testing.T) {
 	if !bytes.Equal(got, payload) {
 		t.Fatalf("blob mismatch: got %q", got)
 	}
+
+	st, err := store.Stat(ctx, "assets/demo/logo.png")
+	if err != nil || st.SizeBytes != int64(len(payload)) {
+		t.Fatalf("Stat failed: %v %+v", err, st)
+	}
+	rrc, rinfo, err := store.GetRange(ctx, "assets/demo/logo.png", 7, 12)
+	if err != nil {
+		t.Fatalf("GetRange failed: %v", err)
+	}
+	part, _ := io.ReadAll(rrc)
+	_ = rrc.Close()
+	if string(part) != "binary" || rinfo.SizeBytes != int64(len(payload)) {
+		t.Fatalf("GetRange mismatch: got %q info=%+v", string(part), rinfo)
+	}
+
 	if err := store.Delete(ctx, "assets/demo/logo.png"); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}

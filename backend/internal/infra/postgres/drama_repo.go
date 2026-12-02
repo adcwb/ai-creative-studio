@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
 	"github.com/jackc/pgx/v5"
@@ -288,4 +289,114 @@ ON CONFLICT (id) DO UPDATE SET
 		return nil, err
 	}
 	return &sh, nil
+}
+
+func (r *DramaRepo) DeleteSeries(ctx context.Context, seriesID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM drama_series WHERE id = $1`, seriesID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return drama.ErrNotFound("漫剧系列不存在")
+	}
+	return nil
+}
+
+func (r *DramaRepo) DeleteAsset(ctx context.Context, seriesID, assetID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM drama_assets WHERE series_id = $1 AND id = $2`, seriesID, assetID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return drama.ErrNotFound("设定资产不存在")
+	}
+	return nil
+}
+
+func (r *DramaRepo) DeleteEpisode(ctx context.Context, episodeID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM drama_episodes WHERE id = $1`, episodeID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return drama.ErrNotFound("漫剧分集不存在")
+	}
+	return nil
+}
+
+func (r *DramaRepo) DeleteShot(ctx context.Context, episodeID, shotID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM drama_shots WHERE episode_id = $1 AND id = $2`, episodeID, shotID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return drama.ErrNotFound("分镜镜头不存在")
+	}
+	return nil
+}
+
+func (r *DramaRepo) CreateGenerationRun(ctx context.Context, run drama.GenerationRun) (*drama.GenerationRun, error) {
+	_, err := r.pool.Exec(ctx, `
+INSERT INTO drama_generation_runs (
+    id, workspace_id, series_id, episode_id, kind, status, prompt_summary,
+    model_code, result_episode_id, shot_count, error_message, created_by,
+    created_at, updated_at, completed_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		run.ID, run.WorkspaceID, run.SeriesID, run.EpisodeID, run.Kind, run.Status, run.PromptSummary,
+		run.ModelCode, run.ResultEpisodeID, run.ShotCount, run.ErrorMessage, run.CreatedBy,
+		run.CreatedAt, run.UpdatedAt, run.CompletedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (r *DramaRepo) UpdateGenerationRun(ctx context.Context, run drama.GenerationRun) error {
+	_, err := r.pool.Exec(ctx, `
+UPDATE drama_generation_runs
+SET status = $2,
+    model_code = $3,
+    result_episode_id = $4,
+    shot_count = $5,
+    error_message = $6,
+    updated_at = $7,
+    completed_at = $8
+WHERE id = $1`,
+		run.ID, run.Status, run.ModelCode, run.ResultEpisodeID, run.ShotCount, run.ErrorMessage, run.UpdatedAt, run.CompletedAt,
+	)
+	return err
+}
+
+func (r *DramaRepo) ListGenerationRuns(ctx context.Context, seriesID string, limit int) ([]drama.GenerationRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := r.pool.Query(ctx, `
+SELECT id, workspace_id, series_id, episode_id, kind, status, prompt_summary,
+       model_code, result_episode_id, shot_count, error_message, created_by,
+       created_at, updated_at, completed_at
+FROM drama_generation_runs
+WHERE series_id = $1
+ORDER BY created_at DESC
+LIMIT $2`, seriesID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []drama.GenerationRun
+	for rows.Next() {
+		var item drama.GenerationRun
+		var completedAt *time.Time
+		if err := rows.Scan(
+			&item.ID, &item.WorkspaceID, &item.SeriesID, &item.EpisodeID, &item.Kind, &item.Status,
+			&item.PromptSummary, &item.ModelCode, &item.ResultEpisodeID, &item.ShotCount,
+			&item.ErrorMessage, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt, &completedAt,
+		); err != nil {
+			return nil, err
+		}
+		item.CompletedAt = completedAt
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

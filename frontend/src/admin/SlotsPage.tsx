@@ -102,72 +102,88 @@ export function SlotsPage() {
 
       {data && (
         <StudioCard title={t('语义业务槽位清单')} eyebrow={`${data.slots.length}`}>
-          <Table<ResolvedSlotView>
-            rowKey={(r) => r.binding.slot_code}
-            size="small"
-            pagination={false}
-            dataSource={data.slots}
-            columns={[
-              {
-                title: t('槽位编码'),
-                key: 'code',
-                render: (_, r) => <code className="studio-tabular">{r.binding.slot_code}</code>,
-              },
-              {
-                title: t('业务用途'),
-                key: 'name',
-                render: (_, r) => r.binding.display_name,
-              },
-              {
-                title: t('模态'),
-                key: 'modality',
-                render: (_, r) => <StudioTag>{r.binding.modality}</StudioTag>,
-              },
-              {
-                title: t('主模型能力绑定'),
-                key: 'primary',
-                width: 240,
-                render: (_, r) => (
-                  <StudioSelect
-                    aria-label={r.binding.slot_code}
-                    value={r.binding.primary_capability_id ?? ''}
-                    disabled={busySlot === r.binding.slot_code}
-                    options={capabilityOptionsFor(r, t('未绑定（留空）'))}
-                    onChange={(next) => void saveSlot(r, { primary: next })}
-                  />
-                ),
-              },
-              {
-                title: t('候选切换能力（多选）'),
-                key: 'candidates',
-                width: 240,
-                render: (_, r) => (
-                  <Select<string[]>
-                    mode="multiple"
-                    style={{ width: '100%' }}
-                    value={r.binding.candidate_capability_ids ?? []}
-                    disabled={busySlot === r.binding.slot_code}
-                    options={capabilityOptionsFor(r)}
-                    onChange={(next) => void saveSlot(r, { candidates: next })}
-                  />
-                ),
-              },
-              {
-                title: t('降级备选能力'),
-                key: 'fallback',
-                width: 220,
-                render: (_, r) => (
-                  <StudioSelect
-                    aria-label={`${r.binding.slot_code}-fallback`}
-                    value={r.binding.fallback_capability_id ?? ''}
-                    disabled={busySlot === r.binding.slot_code}
-                    options={capabilityOptionsFor(r, t('无降级备选'))}
-                    onChange={(next) => void saveSlot(r, { fallback: next })}
-                  />
-                ),
-              },
-            ]}
-          />
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label={t('语义业务槽位清单')}
+            className="studio-table-scroll"
+          >
+            <Table<ResolvedSlotView>
+              rowKey={(r) => r.binding.slot_code}
+              size="small"
+              pagination={false}
+              scroll={{ x: 1220 }}
+              dataSource={data.slots}
+              columns={[
+                {
+                  title: t('槽位编码'),
+                  key: 'code',
+                  width: 240,
+                  fixed: 'left',
+                  render: (_, r) => <code className="studio-tabular studio-slot-code">{r.binding.slot_code}</code>,
+                },
+                {
+                  title: t('业务用途'),
+                  key: 'name',
+                  width: 200,
+                  render: (_, r) => r.binding.display_name,
+                },
+                {
+                  title: t('模态'),
+                  key: 'modality',
+                  width: 140,
+                  render: (_, r) => <StudioTag>{r.binding.modality}</StudioTag>,
+                },
+                {
+                  title: t('主模型能力绑定'),
+                  key: 'primary',
+                  width: 240,
+                  render: (_, r) => (
+                    <StudioSelect
+                      aria-label={r.binding.slot_code}
+                      popupMatchSelectWidth={false}
+                      value={r.binding.primary_capability_id ?? ''}
+                      disabled={busySlot === r.binding.slot_code}
+                      options={capabilityOptionsFor(r, t('未绑定（留空）'))}
+                      onChange={(next) => void saveSlot(r, { primary: next })}
+                    />
+                  ),
+                },
+                {
+                  title: t('候选切换能力（多选）'),
+                  key: 'candidates',
+                  width: 240,
+                  render: (_, r) => (
+                    <Select<string[]>
+                      mode="multiple"
+                      popupMatchSelectWidth={false}
+                      maxTagCount="responsive"
+                      style={{ width: '100%' }}
+                      value={r.binding.candidate_capability_ids ?? []}
+                      disabled={busySlot === r.binding.slot_code}
+                      options={capabilityOptionsFor(r)}
+                      onChange={(next) => void saveSlot(r, { candidates: next })}
+                    />
+                  ),
+                },
+                {
+                  title: t('降级备选能力'),
+                  key: 'fallback',
+                  width: 220,
+                  render: (_, r) => (
+                    <StudioSelect
+                      aria-label={`${r.binding.slot_code}-fallback`}
+                      popupMatchSelectWidth={false}
+                      value={r.binding.fallback_capability_id ?? ''}
+                      disabled={busySlot === r.binding.slot_code}
+                      options={capabilityOptionsFor(r, t('无降级备选'))}
+                      onChange={(next) => void saveSlot(r, { fallback: next })}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </div>
         </StudioCard>
       )}
     </div>

@@ -347,6 +347,11 @@ func isImageGenerationSlotCode(slotCode string) bool {
 	return strings.Contains(lower, "image")
 }
 
+func isVideoGenerationSlotCode(slotCode string) bool {
+	lower := strings.ToLower(strings.TrimSpace(slotCode))
+	return lower == "drama.shot_video" || strings.Contains(lower, "video")
+}
+
 func buildLiveTaskExecutor(resolver slotExecutionResolver, httpClient *http.Client) TaskExecutor {
 	return buildLiveTaskExecutorWithStore(resolver, httpClient, nil, "")
 }
@@ -367,7 +372,7 @@ func buildLiveTaskExecutorWithStore(
 				return nil, 1, fmt.Errorf("提示词增强任务无法解析模型配置: %w", err)
 			}
 			if execSlot == nil {
-				return nil, 0, nil
+				return nil, 1, errors.New("提示词增强槽位未绑定可用模型")
 			}
 			if execSlot.Provider.HasCredential && strings.TrimSpace(execSlot.APIKey) == "" {
 				return nil, 1, errors.New("供应商已配置加密密钥，但 Worker 未加载 STUDIO_KEK_BASE64，无法解密 API Key")
@@ -399,17 +404,27 @@ func buildLiveTaskExecutorWithStore(
 		}
 
 		slotLooksLikeImage := isImageGenerationSlotCode(task.SlotCode)
+		slotLooksLikeVideo := isVideoGenerationSlotCode(task.SlotCode)
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 		if err != nil {
 			if slotLooksLikeImage {
 				return nil, 1, fmt.Errorf("图像任务无法解析模型配置: %w", err)
 			}
+			if slotLooksLikeVideo {
+				return nil, 1, fmt.Errorf("视频任务无法解析模型配置: %w", err)
+			}
 			return nil, 0, nil
 		}
 		if execSlot == nil {
+			if slotLooksLikeVideo {
+				return nil, 1, errors.New("视频生成槽位未绑定可用模型，无法生成视频产物")
+			}
 			return nil, 0, nil
 		}
 		mod := execSlot.Capability.Modality
+		if mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo {
+			return nil, 1, errors.New("当前 Worker 尚未接入视频模型直连执行，请改用图像分镜生成槽位或配置外部视频适配器")
+		}
 		var isImageTask bool
 		switch mod {
 		case catalog.ModalityImageGeneration, catalog.ModalityImageInpaint, catalog.ModalityImageCutout:
@@ -430,8 +445,11 @@ func buildLiveTaskExecutorWithStore(
 		}
 
 		req := extractImageRequestFromPayload(task.Payload)
+		if mod == catalog.ModalityImageCutout && strings.TrimSpace(req.Prompt) == "" {
+			req.Prompt = "remove background, isolate main subject cleanly"
+		}
 		if strings.TrimSpace(req.Prompt) == "" {
-			return nil, 0, nil
+			return nil, 1, errors.New("图像生成提示词不能为空")
 		}
 
 		started := time.Now()
@@ -617,6 +635,11 @@ func extractImageRequestFromPayload(payload map[string]any) providers.ImageGenRe
 				if u, ok := item.(string); ok && strings.TrimSpace(u) != "" {
 					req.ReferenceURLs = append(req.ReferenceURLs, strings.TrimSpace(u))
 				}
+			}
+		}
+		if len(req.ReferenceURLs) == 0 {
+			if srcURL, ok := extra["source_image_url"].(string); ok && strings.TrimSpace(srcURL) != "" {
+				req.ReferenceURLs = append(req.ReferenceURLs, strings.TrimSpace(srcURL))
 			}
 		}
 	}

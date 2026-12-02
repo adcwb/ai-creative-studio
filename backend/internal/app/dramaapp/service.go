@@ -16,20 +16,57 @@ const (
 )
 
 type Service struct {
-	store     Store
-	tasks     TaskDispatcher
-	editor    EditorPusher
-	ids       IDGenerator
-	scriptGen ScriptGenerator
+	store      Store
+	deletes    DeleteStore
+	runs       GenerationRunStore
+	tasks      TaskDispatcher
+	taskReader TaskStatusReader
+	editor     EditorPusher
+	ids        IDGenerator
+	scriptGen  ScriptGenerator
+	wsChecker  WorkspaceAccessChecker
 }
 
 func NewService(store Store, tasks TaskDispatcher, editor EditorPusher, ids IDGenerator) *Service {
-	return &Service{store: store, tasks: tasks, editor: editor, ids: ids}
+	svc := &Service{store: store, tasks: tasks, editor: editor, ids: ids}
+	if ds, ok := store.(DeleteStore); ok {
+		svc.deletes = ds
+	}
+	if rs, ok := store.(GenerationRunStore); ok {
+		svc.runs = rs
+	}
+	return svc
 }
 
 // SetScriptGenerator injects an optional LLM screenplay & storyboard generator.
 func (s *Service) SetScriptGenerator(gen ScriptGenerator) {
 	s.scriptGen = gen
+}
+
+func (s *Service) SetWorkspaceChecker(checker WorkspaceAccessChecker) {
+	s.wsChecker = checker
+}
+
+func (s *Service) SetTaskStatusReader(reader TaskStatusReader) {
+	s.taskReader = reader
+}
+
+func (s *Service) checkWorkspaceAccess(ctx context.Context, actor iam.SubjectContext, workspaceID string) error {
+	if s.wsChecker == nil || actor.Access.IsSuperAdmin {
+		return nil
+	}
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return nil
+	}
+	ok, err := s.wsChecker.CanAccessWorkspace(ctx, actor, ws)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return iam.NewError(403, "permission_denied", "当前账号无权访问目标工作空间")
+	}
+	return nil
 }
 
 func requireRead(actor iam.SubjectContext) error {
@@ -87,6 +124,9 @@ func (s *Service) ListSeries(ctx context.Context, actor iam.SubjectContext, work
 	if strings.TrimSpace(workspaceID) == "" {
 		workspaceID = "ws_default"
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, workspaceID); err != nil {
+		return nil, err
+	}
 	items, err := s.store.ListSeries(ctx, workspaceID)
 	if err != nil {
 		return nil, err
@@ -110,6 +150,9 @@ func (s *Service) CreateSeries(ctx context.Context, actor iam.SubjectContext, in
 	wsID := strings.TrimSpace(in.WorkspaceID)
 	if wsID == "" {
 		wsID = "ws_default"
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, wsID); err != nil {
+		return nil, err
 	}
 	id, err := s.newID("ser")
 	if err != nil {
@@ -271,6 +314,87 @@ func (s *Service) CreateEpisode(ctx context.Context, actor iam.SubjectContext, s
 	})
 }
 
+func deriveShotStatus(sh *drama.Shot) string {
+	for _, c := range sh.Candidates {
+		if c.ID == sh.SelectedCandidateID && c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+			return "ready"
+		}
+	}
+	for _, c := range sh.Candidates {
+		if c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+			return "ready"
+		}
+	}
+	for _, c := range sh.Candidates {
+		if c.Status == "running" {
+			return "running"
+		}
+	}
+	for _, c := range sh.Candidates {
+		if c.Status == "queued" || c.Status == "" {
+			return "queued"
+		}
+	}
+	if len(sh.Candidates) > 0 {
+		return "failed"
+	}
+	return "draft"
+}
+
+func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.SubjectContext, workspaceID string, sh *drama.Shot) bool {
+	if s.taskReader == nil || sh == nil || len(sh.Candidates) == 0 {
+		return false
+	}
+	changed := false
+	for i := range sh.Candidates {
+		c := &sh.Candidates[i]
+		if c.TaskID == "" {
+			continue
+		}
+		if c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+			continue
+		}
+		if c.Status == "failed" {
+			continue
+		}
+		snap, err := s.taskReader.GetTaskStatus(ctx, actor, workspaceID, c.TaskID)
+		if err != nil || snap == nil {
+			continue
+		}
+		switch snap.Status {
+		case "queued", "running":
+			if c.Status != snap.Status {
+				c.Status = snap.Status
+				changed = true
+			}
+		case "succeeded":
+			if c.Status != "succeeded" || c.MediaURL != snap.MediaURL {
+				c.Status = "succeeded"
+				c.MediaURL = snap.MediaURL
+				c.ModelCode = snap.ModelCode
+				c.ErrorMessage = ""
+				changed = true
+			}
+		case "failed", "cancelled":
+			msg := strings.TrimSpace(snap.ErrorMessage)
+			if msg == "" {
+				msg = "任务执行失败"
+			}
+			if c.Status != "failed" || c.ErrorMessage != msg {
+				c.Status = "failed"
+				c.ErrorMessage = msg
+				changed = true
+			}
+		}
+	}
+	nextStatus := deriveShotStatus(sh)
+	if sh.Status != nextStatus {
+		sh.Status = nextStatus
+		changed = true
+	}
+	return changed
+}
+
 func (s *Service) ListShots(ctx context.Context, actor iam.SubjectContext, episodeID string) ([]drama.Shot, error) {
 	if err := requireRead(actor); err != nil {
 		return nil, err
@@ -283,6 +407,9 @@ func (s *Service) ListShots(ctx context.Context, actor iam.SubjectContext, episo
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
 	if err := checkSeriesScope(actor, ser); err != nil {
 		return nil, err
 	}
@@ -292,6 +419,14 @@ func (s *Service) ListShots(ctx context.Context, actor iam.SubjectContext, episo
 	}
 	if shots == nil {
 		return []drama.Shot{}, nil
+	}
+	for i := range shots {
+		if s.reconcileShotCandidates(ctx, actor, ser.WorkspaceID, &shots[i]) {
+			shots[i].UpdatedAt = time.Now().UTC()
+			if updated, upErr := s.store.UpsertShot(ctx, shots[i]); upErr == nil && updated != nil {
+				shots[i] = *updated
+			}
+		}
 	}
 	return shots, nil
 }
@@ -330,7 +465,13 @@ func (s *Service) UpsertShot(ctx context.Context, actor iam.SubjectContext, epis
 	}
 	if seq <= 0 {
 		existing, _ := s.store.ListShots(ctx, ep.ID)
-		seq = len(existing) + 1
+		maxSeq := 0
+		for _, ex := range existing {
+			if ex.SequenceNo > maxSeq {
+				maxSeq = ex.SequenceNo
+			}
+		}
+		seq = maxSeq + 1
 	}
 
 	shot := drama.Shot{
@@ -445,6 +586,9 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 	if err := checkSeriesScope(actor, ser); err != nil {
 		return "", nil, err
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return "", nil, err
+	}
 	sh, err := s.store.GetShot(ctx, episodeID, shotID)
 	if err != nil {
 		return "", nil, err
@@ -464,44 +608,235 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 	if err != nil {
 		return "", nil, err
 	}
+
+	assets, _ := s.store.ListAssets(ctx, ep.SeriesID)
+	assetByID := make(map[string]drama.BibleAsset, len(assets))
+	for _, a := range assets {
+		assetByID[a.ID] = a
+	}
+	refURLs := make([]string, 0)
+	for _, pin := range sh.PinnedAssets {
+		if a, ok := assetByID[pin.AssetID]; ok {
+			for _, u := range a.RefImageURLs {
+				if trimmed := strings.TrimSpace(u); trimmed != "" {
+					refURLs = append(refURLs, trimmed)
+				}
+			}
+		}
+	}
+
 	taskID := "task_" + candID
 	if s.tasks != nil {
 		prompt := fmt.Sprintf("[%s] %s | %s | %s", sh.TenElements.ShotSize, sh.TenElements.SubjectAction, sh.TenElements.Lighting, sh.TenElements.Atmosphere)
+		extra := map[string]any{
+			"episode_id":   episodeID,
+			"shot_id":      shotID,
+			"candidate_id": candID,
+			"kind":         normalizedKind,
+		}
+		if len(refURLs) > 0 {
+			extra["reference_urls"] = refURLs
+		}
 		taskID, err = s.tasks.DispatchTask(ctx, actor, TaskDispatchRequest{
 			IdempotencyKey:      "drama-shot-" + candID,
 			WorkspaceID:         ser.WorkspaceID,
 			SlotCode:            slotCode,
 			Prompt:              prompt,
 			AspectRatio:         sh.TenElements.AspectRatio,
-			ReferenceImageCount: len(sh.PinnedAssets),
-			Extra: map[string]any{
-				"episode_id": episodeID,
-				"shot_id":    shotID,
-				"kind":       normalizedKind,
-			},
+			ReferenceImageCount: len(refURLs),
+			Extra:               extra,
 		})
 		if err != nil {
 			return "", nil, err
 		}
 	}
+	now := time.Now().UTC()
 	cand := drama.ShotCandidate{
-		ID:       candID,
-		TaskID:   taskID,
-		SlotCode: slotCode,
-		MediaURL: fmt.Sprintf("s3://studio/drama/%s/%s.mp4", shotID, candID),
-		Selected: len(sh.Candidates) == 0,
+		ID:        candID,
+		TaskID:    taskID,
+		SlotCode:  slotCode,
+		Kind:      normalizedKind,
+		Status:    "queued",
+		MediaURL:  "",
+		Selected:  false,
+		CreatedAt: now,
 	}
 	sh.Candidates = append(sh.Candidates, cand)
-	if sh.SelectedCandidateID == "" {
-		sh.SelectedCandidateID = candID
-	}
-	sh.Status = "queued"
-	sh.UpdatedAt = time.Now().UTC()
+	sh.Status = deriveShotStatus(sh)
+	sh.UpdatedAt = now
 	updated, err := s.store.UpsertShot(ctx, *sh)
 	if err != nil {
 		return "", nil, err
 	}
 	return taskID, updated, nil
+}
+
+func (s *Service) SelectShotCandidate(ctx context.Context, actor iam.SubjectContext, episodeID, shotID, candidateID string) (*drama.Shot, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	sh, err := s.store.GetShot(ctx, episodeID, shotID)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.reconcileShotCandidates(ctx, actor, ser.WorkspaceID, sh)
+
+	targetID := strings.TrimSpace(candidateID)
+	foundIdx := -1
+	for i, c := range sh.Candidates {
+		if c.ID == targetID {
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx < 0 {
+		return nil, drama.ErrNotFound("分镜候选不存在")
+	}
+	cand := sh.Candidates[foundIdx]
+	if (cand.Status != "" && cand.Status != "succeeded") || strings.TrimSpace(cand.MediaURL) == "" {
+		return nil, drama.ErrValidation("candidate_id", "该候选尚未生成真实产物，无法选用")
+	}
+	for i := range sh.Candidates {
+		sh.Candidates[i].Selected = (i == foundIdx)
+	}
+	sh.SelectedCandidateID = cand.ID
+	sh.Status = "ready"
+	sh.UpdatedAt = time.Now().UTC()
+	return s.store.UpsertShot(ctx, *sh)
+}
+
+func (s *Service) DeleteSeries(ctx context.Context, actor iam.SubjectContext, seriesID string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	if s.deletes == nil {
+		return iam.NewError(503, "storage_unavailable", "漫剧删除服务尚未配置")
+	}
+	ser, err := s.store.GetSeries(ctx, seriesID)
+	if err != nil {
+		return err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return err
+	}
+	return s.deletes.DeleteSeries(ctx, seriesID)
+}
+
+func (s *Service) DeleteAsset(ctx context.Context, actor iam.SubjectContext, seriesID, assetID string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	if s.deletes == nil {
+		return iam.NewError(503, "storage_unavailable", "漫剧删除服务尚未配置")
+	}
+	ser, err := s.store.GetSeries(ctx, seriesID)
+	if err != nil {
+		return err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return err
+	}
+	if _, err := s.store.GetAsset(ctx, seriesID, assetID); err != nil {
+		return err
+	}
+	// Clean dangling asset pins across all episodes in the series before deleting the asset.
+	if eps, err := s.store.ListEpisodes(ctx, seriesID); err == nil {
+		now := time.Now().UTC()
+		for _, ep := range eps {
+			shots, err := s.store.ListShots(ctx, ep.ID)
+			if err != nil {
+				continue
+			}
+			for _, sh := range shots {
+				nextPins := make([]drama.AssetPinRef, 0, len(sh.PinnedAssets))
+				removed := false
+				for _, pin := range sh.PinnedAssets {
+					if pin.AssetID == assetID {
+						removed = true
+						continue
+					}
+					nextPins = append(nextPins, pin)
+				}
+				if removed {
+					sh.PinnedAssets = nextPins
+					sh.UpdatedAt = now
+					_, _ = s.store.UpsertShot(ctx, sh)
+				}
+			}
+		}
+	}
+	return s.deletes.DeleteAsset(ctx, seriesID, assetID)
+}
+
+func (s *Service) DeleteEpisode(ctx context.Context, actor iam.SubjectContext, episodeID string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	if s.deletes == nil {
+		return iam.NewError(503, "storage_unavailable", "漫剧删除服务尚未配置")
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return err
+	}
+	return s.deletes.DeleteEpisode(ctx, episodeID)
+}
+
+func (s *Service) DeleteShot(ctx context.Context, actor iam.SubjectContext, episodeID, shotID string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	if s.deletes == nil {
+		return iam.NewError(503, "storage_unavailable", "漫剧删除服务尚未配置")
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return err
+	}
+	if _, err := s.store.GetShot(ctx, episodeID, shotID); err != nil {
+		return err
+	}
+	return s.deletes.DeleteShot(ctx, episodeID, shotID)
 }
 
 func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectContext, episodeID string) (string, int, error) {
@@ -544,6 +879,84 @@ func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectCont
 	return projID, len(clips), nil
 }
 
+func (s *Service) startGenerationRun(ctx context.Context, actor iam.SubjectContext, ser *drama.Series, episodeID, kind, summary string) *drama.GenerationRun {
+	if s.runs == nil {
+		return nil
+	}
+	id, err := s.newID("dgr")
+	if err != nil {
+		return nil
+	}
+	if len(summary) > 200 {
+		summary = summary[:200]
+	}
+	now := time.Now().UTC()
+	run := drama.GenerationRun{
+		ID:            id,
+		WorkspaceID:   ser.WorkspaceID,
+		SeriesID:      ser.ID,
+		EpisodeID:     episodeID,
+		Kind:          kind,
+		Status:        "running",
+		PromptSummary: summary,
+		CreatedBy:     actor.UserID,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	created, err := s.runs.CreateGenerationRun(ctx, run)
+	if err != nil {
+		return nil
+	}
+	return created
+}
+
+func (s *Service) finishGenerationRun(ctx context.Context, run *drama.GenerationRun, resultEpID string, shotCount int, modelCode string, runErr error) {
+	if s.runs == nil || run == nil {
+		return
+	}
+	now := time.Now().UTC()
+	run.UpdatedAt = now
+	run.CompletedAt = &now
+	run.ResultEpisodeID = resultEpID
+	run.ShotCount = shotCount
+	run.ModelCode = modelCode
+	if runErr != nil {
+		run.Status = "failed"
+		run.ErrorMessage = runErr.Error()
+	} else {
+		run.Status = "succeeded"
+		run.ErrorMessage = ""
+	}
+	_ = s.runs.UpdateGenerationRun(ctx, *run)
+}
+
+func (s *Service) ListGenerationRuns(ctx context.Context, actor iam.SubjectContext, seriesID string) ([]drama.GenerationRun, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	if s.runs == nil {
+		return []drama.GenerationRun{}, nil
+	}
+	ser, err := s.store.GetSeries(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	items, err := s.runs.ListGenerationRuns(ctx, seriesID, 20)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []drama.GenerationRun{}, nil
+	}
+	return items, nil
+}
+
 // GenerateEpisodeFromScene turns a short creative scene prompt into a structured episode script,
 // Story Bible fixed assets, and optional linked 10-element storyboard shots.
 func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.SubjectContext, seriesID string, in GenerateFromSceneInput) (*GenerateFromSceneResult, error) {
@@ -556,6 +969,9 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 	}
 	ser, err := s.store.GetSeries(ctx, seriesID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
 		return nil, err
 	}
 	if err := checkSeriesScope(actor, ser); err != nil {
@@ -571,6 +987,12 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		genre = "现代科技漫剧"
 	}
 
+	run := s.startGenerationRun(ctx, actor, ser, "", "script", idea)
+	failRun := func(e error) error {
+		s.finishGenerationRun(context.Background(), run, "", 0, "", e)
+		return e
+	}
+
 	var generated *GeneratedScriptResult
 	if s.scriptGen != nil {
 		generated, err = s.scriptGen.GenerateScript(ctx, GenerateScriptRequest{
@@ -582,7 +1004,7 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 			TargetShots:  targetShots,
 		})
 		if err != nil {
-			return nil, err
+			return nil, failRun(err)
 		}
 	} else {
 		generated = fallbackGenerateScript(ser.Title, idea, genre, targetShots)
@@ -590,11 +1012,17 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 
 	existingEps, err := s.store.ListEpisodes(ctx, seriesID)
 	if err != nil {
-		return nil, err
+		return nil, failRun(err)
 	}
 	epNumber := in.EpisodeNumber
 	if epNumber <= 0 {
-		epNumber = len(existingEps) + 1
+		maxEp := 0
+		for _, ex := range existingEps {
+			if ex.EpisodeNumber > maxEp {
+				maxEp = ex.EpisodeNumber
+			}
+		}
+		epNumber = maxEp + 1
 	}
 	epTitle := strings.TrimSpace(in.EpisodeTitle)
 	if epTitle == "" {
@@ -606,7 +1034,7 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 
 	existingAssets, err := s.store.ListAssets(ctx, seriesID)
 	if err != nil {
-		return nil, err
+		return nil, failRun(err)
 	}
 	persistedAssets := make([]drama.BibleAsset, 0, len(generated.Assets))
 	for _, spec := range generated.Assets {
@@ -625,7 +1053,7 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 			VoiceID:     spec.VoiceID,
 		})
 		if upsertErr != nil {
-			return nil, upsertErr
+			return nil, failRun(upsertErr)
 		}
 		persistedAssets = append(persistedAssets, *saved)
 	}
@@ -636,20 +1064,21 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		ScriptText:    generated.ScriptText,
 	})
 	if err != nil {
-		return nil, err
+		return nil, failRun(err)
 	}
 
 	var persistedShots []drama.Shot
 	if in.AutoStoryboard {
 		persistedShots, err = s.persistGeneratedShots(ctx, actor, ep, persistedAssets, generated.Shots)
 		if err != nil {
-			return nil, err
+			return nil, failRun(err)
 		}
 	}
 	if persistedShots == nil {
 		persistedShots = []drama.Shot{}
 	}
 
+	s.finishGenerationRun(context.Background(), run, ep.ID, len(persistedShots), generated.EngineSource, nil)
 	return &GenerateFromSceneResult{
 		Episode:      *ep,
 		Assets:       persistedAssets,
@@ -671,12 +1100,21 @@ func (s *Service) GenerateStoryboardFromEpisode(ctx context.Context, actor iam.S
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
 	if err := checkSeriesScope(actor, ser); err != nil {
 		return nil, err
 	}
 	assets, err := s.store.ListAssets(ctx, ep.SeriesID)
 	if err != nil {
 		return nil, err
+	}
+
+	run := s.startGenerationRun(ctx, actor, ser, ep.ID, "storyboard", ep.Title)
+	failRun := func(e error) error {
+		s.finishGenerationRun(context.Background(), run, ep.ID, 0, "", e)
+		return e
 	}
 
 	var genRes *GenerateStoryboardResult
@@ -689,7 +1127,7 @@ func (s *Service) GenerateStoryboardFromEpisode(ctx context.Context, actor iam.S
 			TargetShots: len(ep.Paragraphs),
 		})
 		if err != nil {
-			return nil, err
+			return nil, failRun(err)
 		}
 	} else {
 		genRes = fallbackGenerateStoryboard(ep.Paragraphs)
@@ -697,8 +1135,9 @@ func (s *Service) GenerateStoryboardFromEpisode(ctx context.Context, actor iam.S
 
 	savedShots, err := s.persistGeneratedShots(ctx, actor, ep, assets, genRes.Shots)
 	if err != nil {
-		return nil, err
+		return nil, failRun(err)
 	}
+	s.finishGenerationRun(context.Background(), run, ep.ID, len(savedShots), genRes.EngineSource, nil)
 	return &GenerateStoryboardResultPayload{
 		EpisodeID:    ep.ID,
 		Shots:        savedShots,

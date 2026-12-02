@@ -95,7 +95,7 @@ export function StudioShell() {
           <span className="studio-divider-slash" aria-hidden="true">
             /
           </span>
-          <div className="studio-workspace-select">
+          <div className="studio-workspace-select" title={activeWorkspace?.name ?? ''}>
             <StudioSelect
               size="small"
               popupMatchSelectWidth={false}

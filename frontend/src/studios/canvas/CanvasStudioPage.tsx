@@ -3,14 +3,18 @@ import {
   Controls,
   MiniMap,
   ReactFlow,
+  applyEdgeChanges,
+  applyNodeChanges,
   type Connection,
   type Edge,
+  type EdgeChange,
   type NodeChange,
-  applyNodeChanges,
+  type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
+import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
@@ -43,6 +47,7 @@ import {
   type LayeredExportPackage,
   type PosterLayer,
 } from '../../services/canvas'
+import { listPublicSlots, type ResolvedSlotView } from '../../services/catalog'
 import { useShellStore } from '../../stores/shell'
 import { downloadBlob, downloadDataUrl } from '../download'
 import { MaskInpaintModal } from './MaskInpaintModal'
@@ -64,12 +69,74 @@ const canvasNodeTypes = {
   sticky_note: StickyNoteNode,
 }
 
-const COMPARE_SLOTS = [
-  { slot_code: 'canvas.image_fast', label: 'Flux / SDXL' },
-  { slot_code: 'canvas.image_hq', label: 'Seedream 3.0' },
-  { slot_code: 'canvas.image_inpaint', label: 'Inpaint / Edit' },
-  { slot_code: 'canvas.image_cutout', label: 'Cutout' },
-]
+const DEFAULT_ASPECT_RATIOS = ['1:1', '16:9', '9:16']
+const DEFAULT_RESOLUTIONS = ['1K', '2K']
+
+const REF_EDGE_KINDS = new Set<string>([
+  'character_ref',
+  'style_ref',
+  'composition_ref',
+  'reference',
+  'comfy_input',
+])
+
+function isSlotBound(slot: ResolvedSlotView): boolean {
+  return Boolean(slot.primary?.id) && slot.primary?.enabled !== false
+}
+
+function intersectOrdered(lists: string[][]): string[] {
+  if (lists.length === 0) return []
+  return lists[0].filter((item) => lists.slice(1).every((other) => other.includes(item)))
+}
+
+function intersectResolutions(lists: string[][]): string[] {
+  if (lists.length === 0) return []
+  const out: string[] = []
+  for (const cand of lists[0]) {
+    if (
+      lists.slice(1).every((other) => other.some((o) => o.toLowerCase() === cand.toLowerCase())) &&
+      !out.some((x) => x.toLowerCase() === cand.toLowerCase())
+    ) {
+      out.push(cand)
+    }
+  }
+  return out
+}
+
+async function loadPosterDrawable(rawUrl: string): Promise<CanvasImageSource> {
+  const trimmed = rawUrl.trim()
+  if (!trimmed || isLegacyS3Url(trimmed)) {
+    throw new Error(`海报素材地址不可在浏览器读取: ${trimmed || '(空)'}`)
+  }
+  const resolved = resolveMediaUrl(trimmed)
+  if (!resolved.startsWith('data:')) {
+    const resp = await fetch(resolved, { credentials: 'include' })
+    if (!resp.ok) {
+      throw new Error(`读取海报素材失败 (HTTP ${resp.status}): ${trimmed}`)
+    }
+    const blob = await resp.blob()
+    if (typeof createImageBitmap === 'function') {
+      return createImageBitmap(blob)
+    }
+    const objUrl = URL.createObjectURL(blob)
+    try {
+      return await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image()
+        img.onload = () => resolve(img)
+        img.onerror = () => reject(new Error(`解码海报素材失败: ${trimmed}`))
+        img.src = objUrl
+      })
+    } finally {
+      URL.revokeObjectURL(objUrl)
+    }
+  }
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error(`解码海报素材失败: ${trimmed}`))
+    img.src = resolved
+  })
+}
 
 export function CanvasStudioPage() {
   const { t } = useI18n()
@@ -89,28 +156,210 @@ export function CanvasStudioPage() {
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState<string>('')
   const [busy, setBusy] = useState(false)
+  const [exportingPng, setExportingPng] = useState(false)
   const [dropActive, setDropActive] = useState(false)
+  const [composerOpen, setComposerOpen] = useState(true)
+  const [wirebarOpen, setWirebarOpen] = useState(true)
+
+  // Dynamic image generation slots from /api/v1/catalog/slots
+  const [imageSlots, setImageSlots] = useState<ResolvedSlotView[]>([])
+  const [slotsLoaded, setSlotsLoaded] = useState(false)
 
   // Multi-model compare state (1-4 concurrent models)
   const [prompt, setPrompt] = useState('')
   const [aspectRatio, setAspectRatio] = useState('16:9')
-  const [resolution, setResolution] = useState('1k')
-  const [selectedSlots, setSelectedSlots] = useState<string[]>([
-    'canvas.image_fast',
-    'canvas.image_hq',
-  ])
+  const [resolution, setResolution] = useState('1K')
+  const [selectedSlots, setSelectedSlots] = useState<string[]>([])
   const [edgeKind, setEdgeKind] = useState<CanvasEdgeKind>('character_ref')
   const [sourceNodeId, setSourceNodeId] = useState('')
   const [targetNodeId, setTargetNodeId] = useState('')
 
   // Poster non-destructive layer editor state
   const [editingPosterNode, setEditingPosterNode] = useState<CanvasNode | null>(null)
+  const [draftPosterBaseUrl, setDraftPosterBaseUrl] = useState('')
   const [draftLayers, setDraftLayers] = useState<PosterLayer[]>([])
   const [exportPkg, setExportPkg] = useState<LayeredExportPackage | null>(null)
   const [inpaintingNode, setInpaintingNode] = useState<CanvasNode | null>(null)
+
+  const mountedRef = useRef(true)
   const nodesRef = useRef<CanvasNode[]>([])
+  const edgesRef = useRef<CanvasEdge[]>([])
   const activeBoardIdRef = useRef<string>('')
+  const workspaceSeqRef = useRef(0)
+  const boardSeqRef = useRef(0)
+  const rfInstanceRef = useRef<ReactFlowInstance<CanvasFlowNode, Edge> | null>(null)
+  const batchKeyRef = useRef<{ signature: string; key: string } | null>(null)
+
   activeBoardIdRef.current = activeBoardId
+  edgesRef.current = backendEdges
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Load public catalog slots once on mount
+  useEffect(() => {
+    let active = true
+    listPublicSlots()
+      .then((all) => {
+        if (!active) return
+        const genSlots = all.filter((s) => s.binding.modality === 'image_generation')
+        setImageSlots(genSlots)
+        const boundDefaults = genSlots.filter(isSlotBound).slice(0, 2).map((s) => s.binding.slot_code)
+        setSelectedSlots((prev) => {
+          const kept = prev.filter((code) => genSlots.some((s) => s.binding.slot_code === code && isSlotBound(s)))
+          return kept.length > 0 ? kept : boundDefaults
+        })
+        setSlotsLoaded(true)
+      })
+      .catch(() => {
+        if (active) setSlotsLoaded(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const activeCompareSlots = useMemo(
+    () =>
+      selectedSlots
+        .map((code) => imageSlots.find((s) => s.binding.slot_code === code))
+        .filter((s): s is ResolvedSlotView => Boolean(s) && isSlotBound(s!)),
+    [imageSlots, selectedSlots],
+  )
+
+  const commonAspectRatios = useMemo(() => {
+    if (activeCompareSlots.length === 0) return DEFAULT_ASPECT_RATIOS
+    const lists = activeCompareSlots.map((s) =>
+      s.primary?.capability_spec.aspectRatios && s.primary.capability_spec.aspectRatios.length > 0
+        ? s.primary.capability_spec.aspectRatios
+        : DEFAULT_ASPECT_RATIOS,
+    )
+    return intersectOrdered(lists)
+  }, [activeCompareSlots])
+
+  const commonResolutions = useMemo(() => {
+    if (activeCompareSlots.length === 0) return DEFAULT_RESOLUTIONS
+    const lists = activeCompareSlots.map((s) =>
+      s.primary?.capability_spec.resolutions && s.primary.capability_spec.resolutions.length > 0
+        ? s.primary.capability_spec.resolutions
+        : DEFAULT_RESOLUTIONS,
+    )
+    return intersectResolutions(lists)
+  }, [activeCompareSlots])
+
+  const commonMaxRefImages = useMemo(() => {
+    if (activeCompareSlots.length === 0) return 0
+    return Math.min(
+      ...activeCompareSlots.map((s) => s.primary?.capability_spec.maxReferenceImages ?? 0),
+    )
+  }, [activeCompareSlots])
+
+  useEffect(() => {
+    if (commonAspectRatios.length > 0 && !commonAspectRatios.includes(aspectRatio)) {
+      setAspectRatio(commonAspectRatios[0])
+    }
+  }, [aspectRatio, commonAspectRatios])
+
+  useEffect(() => {
+    if (commonResolutions.length > 0) {
+      const matched = commonResolutions.find((r) => r.toLowerCase() === resolution.toLowerCase())
+      if (!matched) {
+        setResolution(commonResolutions[0])
+      } else if (matched !== resolution) {
+        setResolution(matched)
+      }
+    }
+  }, [commonResolutions, resolution])
+
+  const connectedRefUrls = useMemo(() => {
+    const promptNode = backendNodes.find((n) => n.node_type === 'prompt_generator')
+    if (!promptNode) return [] as string[]
+    const urls: string[] = []
+    for (const edge of backendEdges) {
+      if (edge.target_node_id === promptNode.id && REF_EDGE_KINDS.has(edge.edge_kind)) {
+        const src = backendNodes.find((n) => n.id === edge.source_node_id)
+        const u = String(
+          src?.data_json?.asset_url ??
+            src?.data_json?.image_url ??
+            src?.data_json?.original_asset_url ??
+            '',
+        ).trim()
+        if (u && !urls.includes(u)) urls.push(u)
+      }
+    }
+    return urls
+  }, [backendEdges, backendNodes])
+
+  const capabilityConflict = useMemo(() => {
+    if (slotsLoaded && activeCompareSlots.length === 0) {
+      return t('当前暂无可用生图模型槽位，请先在管理后台绑定或启用模型')
+    }
+    if (activeCompareSlots.length > 0 && commonAspectRatios.length === 0) {
+      return t('所选多个模型没有共同支持的画幅比例，请调整模型组合')
+    }
+    if (activeCompareSlots.length > 0 && commonResolutions.length === 0) {
+      return t('所选多个模型没有共同支持的分辨率档位，请调整模型组合')
+    }
+    if (activeCompareSlots.length > 0 && connectedRefUrls.length > commonMaxRefImages) {
+      return `${t('连线参考图数量超出共同模型上限')}: ${connectedRefUrls.length} / ${commonMaxRefImages}`
+    }
+    return ''
+  }, [
+    activeCompareSlots.length,
+    commonAspectRatios.length,
+    commonMaxRefImages,
+    commonResolutions.length,
+    connectedRefUrls.length,
+    slotsLoaded,
+    t,
+  ])
+
+  const persistDeleteNodes = useCallback(async (nodeIds: string[]) => {
+    const boardId = activeBoardIdRef.current
+    if (!boardId || nodeIds.length === 0) return
+    const uniqueIds = Array.from(new Set(nodeIds))
+    setError(null)
+    try {
+      await Promise.all(uniqueIds.map((id) => deleteCanvasNode(boardId, id)))
+      const deletedSet = new Set(uniqueIds)
+      setBackendNodes((prev) => {
+        const next = prev.filter((n) => !deletedSet.has(n.id))
+        nodesRef.current = next
+        return next
+      })
+      setFlowNodes((prev) => prev.filter((n) => !deletedSet.has(n.id)))
+      setBackendEdges((prev) =>
+        prev.filter((e) => !deletedSet.has(e.source_node_id) && !deletedSet.has(e.target_node_id)),
+      )
+      setSourceNodeId((prev) => (deletedSet.has(prev) ? '' : prev))
+      setTargetNodeId((prev) => (deletedSet.has(prev) ? '' : prev))
+      setEditingPosterNode((prev) => (prev && deletedSet.has(prev.id) ? null : prev))
+      setInpaintingNode((prev) => (prev && deletedSet.has(prev.id) ? null : prev))
+    } catch (err) {
+      setError(err)
+      // Re-sync snapshot on failure so UI doesn't diverge from persisted state
+      void getCanvasBoardSnapshot(boardId)
+        .then((snap) => {
+          if (activeBoardIdRef.current === boardId) {
+            nodesRef.current = snap.nodes ?? []
+            setBackendNodes(snap.nodes ?? [])
+            setBackendEdges(snap.edges ?? [])
+          }
+        })
+        .catch(() => {})
+    }
+  }, [])
+
+  const handleDeleteNode = useCallback(
+    async (nodeId: string) => {
+      await persistDeleteNodes([nodeId])
+    },
+    [persistDeleteNodes],
+  )
 
   const handleTriggerInpaint = useCallback(
     async (nodeId: string, mode: 'inpaint' | 'cutout') => {
@@ -127,6 +376,16 @@ export function CanvasStudioPage() {
           mode,
           prompt: '',
         })
+        if (res.node && activeBoardIdRef.current === boardId) {
+          setBackendNodes((prev) => {
+            const next = [...prev, res.node!]
+            nodesRef.current = next
+            return next
+          })
+        }
+        if (res.edge && activeBoardIdRef.current === boardId) {
+          setBackendEdges((prev) => [...prev, res.edge!])
+        }
         setNotice(`${t('已提交局部处理任务')}: ${res.task_id}`)
       } catch (err) {
         setError(err)
@@ -135,88 +394,41 @@ export function CanvasStudioPage() {
     [t],
   )
 
-  const handleSubmitMaskInpaint = async (input: { prompt: string; maskData: string }) => {
-    if (!activeBoardId || !inpaintingNode) return
-    setBusy(true)
+  const handleOpenLayerEditor = useCallback((nodeId: string) => {
+    const target = nodesRef.current.find((n) => n.id === nodeId)
+    if (!target) return
+    const rawLayers = Array.isArray(target.data_json?.layers)
+      ? (target.data_json.layers as PosterLayer[])
+      : []
+    setEditingPosterNode(target)
+    setDraftPosterBaseUrl(String(target.data_json?.original_asset_url ?? ''))
+    setDraftLayers(rawLayers.map((l) => ({ ...l })))
+  }, [])
+
+  const handleUpdateNodeData = useCallback(async (nodeId: string, patch: Record<string, unknown>) => {
+    const boardId = activeBoardIdRef.current
+    const target = nodesRef.current.find((n) => n.id === nodeId)
+    if (!boardId || !target) return
     setError(null)
     try {
-      const res = await triggerCanvasInpaintOrCutout(activeBoardId, inpaintingNode.id, {
-        mode: 'inpaint',
-        prompt: input.prompt,
-        mask_data: input.maskData,
+      const nextData = { ...(target.data_json ?? {}), ...patch }
+      const updated = await updateCanvasNode(boardId, nodeId, { data_json: nextData })
+      setBackendNodes((prev) => {
+        const next = prev.map((n) => (n.id === nodeId ? updated : n))
+        nodesRef.current = next
+        return next
       })
-      setNotice(`${t('已提交局部处理任务')}: ${res.task_id}`)
-      setInpaintingNode(null)
+      setFlowNodes((prev) =>
+        prev.map((n) =>
+          n.id === nodeId
+            ? { ...n, data: { ...n.data, rawData: updated.data_json ?? nextData } }
+            : n,
+        ),
+      )
     } catch (err) {
       setError(err)
-    } finally {
-      setBusy(false)
     }
-  }
-
-  const handleOpenLayerEditor = useCallback(
-    (nodeId: string) => {
-      const target = nodesRef.current.find((n) => n.id === nodeId)
-      if (!target) return
-      const rawLayers = Array.isArray(target.data_json?.layers)
-        ? (target.data_json.layers as PosterLayer[])
-        : []
-      setEditingPosterNode(target)
-      setDraftLayers(rawLayers.map((l) => ({ ...l })))
-    },
-    [],
-  )
-
-  const handleDeleteNode = useCallback(
-    async (nodeId: string) => {
-      const boardId = activeBoardIdRef.current
-      if (!boardId) return
-      setError(null)
-      try {
-        await deleteCanvasNode(boardId, nodeId)
-        setBackendNodes((prev) => {
-          const next = prev.filter((n) => n.id !== nodeId)
-          nodesRef.current = next
-          return next
-        })
-        setFlowNodes((prev) => prev.filter((n) => n.id !== nodeId))
-        setBackendEdges((prev) =>
-          prev.filter((e) => e.source_node_id !== nodeId && e.target_node_id !== nodeId),
-        )
-      } catch (err) {
-        setError(err)
-      }
-    },
-    [],
-  )
-
-  const handleUpdateNodeData = useCallback(
-    async (nodeId: string, patch: Record<string, unknown>) => {
-      const boardId = activeBoardIdRef.current
-      const target = nodesRef.current.find((n) => n.id === nodeId)
-      if (!boardId || !target) return
-      setError(null)
-      try {
-        const nextData = { ...(target.data_json ?? {}), ...patch }
-        const updated = await updateCanvasNode(boardId, nodeId, { data_json: nextData })
-        setBackendNodes((prev) => {
-          const next = prev.map((n) => (n.id === nodeId ? updated : n))
-          nodesRef.current = next
-          return next
-        })
-        setFlowNodes((prev) =>
-          prev.map((n) =>
-            n.id === nodeId
-              ? { ...n, data: { ...n.data, rawData: updated.data_json ?? nextData } }
-              : n,
-          ),
-        )
-      } catch (err) {
-        setError(err)
-      }
-    },
-    [],
-  )
+  }, [])
 
   const syncFlowNodes = useCallback(
     (items: CanvasNode[]) => {
@@ -244,8 +456,39 @@ export function CanvasStudioPage() {
     [handleDeleteNode, handleOpenLayerEditor, handleTriggerInpaint, handleUpdateNodeData],
   )
 
+  // Keep flowNodes synced whenever backendNodes updates from inpaint/cutout responses
+  useEffect(() => {
+    setFlowNodes(
+      backendNodes.map((node) => ({
+        id: node.id,
+        type: node.node_type,
+        position: { x: node.pos_x, y: node.pos_y },
+        initialWidth: node.width || 280,
+        initialHeight: node.height || 200,
+        data: {
+          title: node.title || node.node_type,
+          nodeType: node.node_type,
+          rawData: node.data_json ?? {},
+          onTriggerInpaint: handleTriggerInpaint,
+          onOpenLayerEditor: handleOpenLayerEditor,
+          onDeleteNode: handleDeleteNode,
+          onUpdateNodeData: handleUpdateNodeData,
+        },
+      })),
+    )
+  }, [
+    backendNodes,
+    handleDeleteNode,
+    handleOpenLayerEditor,
+    handleTriggerInpaint,
+    handleUpdateNodeData,
+  ])
+
   const loadSnapshot = useCallback(
-    async (boardId: string) => {
+    async (boardId: string, expectedWsSeq?: number) => {
+      const wsSeq = expectedWsSeq ?? workspaceSeqRef.current
+      boardSeqRef.current += 1
+      const brdSeq = boardSeqRef.current
       if (!boardId) {
         syncFlowNodes([])
         setBackendEdges([])
@@ -254,9 +497,15 @@ export function CanvasStudioPage() {
       setError(null)
       try {
         const snap = await getCanvasBoardSnapshot(boardId)
+        if (!mountedRef.current || wsSeq !== workspaceSeqRef.current || brdSeq !== boardSeqRef.current) {
+          return
+        }
         syncFlowNodes(snap.nodes ?? [])
         setBackendEdges(snap.edges ?? [])
       } catch (err) {
+        if (!mountedRef.current || wsSeq !== workspaceSeqRef.current || brdSeq !== boardSeqRef.current) {
+          return
+        }
         setError(err)
       }
     },
@@ -264,29 +513,93 @@ export function CanvasStudioPage() {
   )
 
   useEffect(() => {
-    let active = true
+    workspaceSeqRef.current += 1
+    const seq = workspaceSeqRef.current
+    boardSeqRef.current += 1
+
+    setBoards([])
+    setActiveBoardId('')
+    syncFlowNodes([])
+    setBackendEdges([])
+    setSourceNodeId('')
+    setTargetNodeId('')
+    setEditingPosterNode(null)
+    setInpaintingNode(null)
+    setExportPkg(null)
+    setNotice('')
     setError(null)
+
     listCanvasBoards(workspaceId)
       .then((items) => {
-        if (!active) return
+        if (!mountedRef.current || seq !== workspaceSeqRef.current) return
         setBoards(items)
         const matched = requestedBoardId ? items.find((item) => item.id === requestedBoardId) : undefined
         const nextId = matched?.id ?? items[0]?.id ?? ''
         setActiveBoardId(nextId)
         if (nextId) {
-          void loadSnapshot(nextId)
-        } else {
-          syncFlowNodes([])
-          setBackendEdges([])
+          void loadSnapshot(nextId, seq)
         }
       })
       .catch((err) => {
-        if (active) setError(err)
+        if (mountedRef.current && seq === workspaceSeqRef.current) setError(err)
       })
-    return () => {
-      active = false
-    }
   }, [loadSnapshot, requestedBoardId, syncFlowNodes, workspaceId])
+
+  const hasActiveBoardTasks = useMemo(
+    () =>
+      backendNodes.some((n) => {
+        if (n.node_type !== 'image_artboard' || !n.data_json?.task_id) return false
+        const st = String(n.data_json?.status ?? '')
+        return st === 'queued' || st === 'leased' || st === 'running'
+      }),
+    [backendNodes],
+  )
+
+  useEffect(() => {
+    if (!activeBoardId || !hasActiveBoardTasks) return undefined
+    const wsSeq = workspaceSeqRef.current
+    const brdId = activeBoardId
+    const timer = window.setInterval(() => {
+      void getCanvasBoardSnapshot(brdId)
+        .then((snap) => {
+          if (!mountedRef.current || wsSeq !== workspaceSeqRef.current || activeBoardIdRef.current !== brdId) {
+            return
+          }
+          syncFlowNodes(snap.nodes ?? [])
+          setBackendEdges(snap.edges ?? [])
+        })
+        .catch(() => {
+          // keep polling resilient while tasks run
+        })
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [activeBoardId, hasActiveBoardTasks, syncFlowNodes])
+
+  const handleSubmitMaskInpaint = async (input: { prompt: string; maskData: string }) => {
+    if (!activeBoardId || !inpaintingNode) return
+    const boardId = activeBoardId
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await triggerCanvasInpaintOrCutout(boardId, inpaintingNode.id, {
+        mode: 'inpaint',
+        prompt: input.prompt,
+        mask_data: input.maskData,
+      })
+      if (res.node && activeBoardIdRef.current === boardId) {
+        syncFlowNodes([...nodesRef.current, res.node])
+      }
+      if (res.edge && activeBoardIdRef.current === boardId) {
+        setBackendEdges((prev) => [...prev, res.edge!])
+      }
+      setNotice(`${t('已提交局部处理任务')}: ${res.task_id}`)
+      setInpaintingNode(null)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const flowEdges = useMemo<Edge[]>(
     () =>
@@ -319,34 +632,37 @@ export function CanvasStudioPage() {
     }
   }
 
-  const handleDeleteEdge = async (edgeId: string) => {
-    if (!activeBoardId) return
+  const handleDeleteEdge = useCallback(async (edgeId: string) => {
+    const boardId = activeBoardIdRef.current
+    if (!boardId) return
     setError(null)
     try {
-      await deleteCanvasEdge(activeBoardId, edgeId)
+      await deleteCanvasEdge(boardId, edgeId)
       setBackendEdges((prev) => prev.filter((e) => e.id !== edgeId))
     } catch (err) {
       setError(err)
     }
-  }
+  }, [])
 
   const handleCreateBoard = async (customTitle?: string) => {
     const title = (customTitle ?? newBoardTitle).trim() || `${t('默认画板')} ${boards.length + 1}`
+    const startWsSeq = workspaceSeqRef.current
     setBusy(true)
     setError(null)
     try {
       const created = await createCanvasBoard({ workspace_id: workspaceId, title })
+      if (!mountedRef.current || startWsSeq !== workspaceSeqRef.current) return
       setBoards((prev) => [created, ...prev])
       setActiveBoardId(created.id)
       if (!customTitle) setNewBoardTitle('')
       if (requestedBoardId) {
         setSearchParams({ boardId: created.id }, { replace: true })
       }
-      await loadSnapshot(created.id)
+      await loadSnapshot(created.id, startWsSeq)
     } catch (err) {
-      setError(err)
+      if (mountedRef.current && startWsSeq === workspaceSeqRef.current) setError(err)
     } finally {
-      setBusy(false)
+      if (mountedRef.current && startWsSeq === workspaceSeqRef.current) setBusy(false)
     }
   }
 
@@ -354,10 +670,15 @@ export function CanvasStudioPage() {
     if (!activeBoardId) return
     setError(null)
     const offset = backendNodes.length * 40
+    const firstArtboardUrl =
+      backendNodes
+        .filter((n) => n.node_type === 'image_artboard')
+        .map((n) => String(n.data_json?.asset_url ?? n.data_json?.image_url ?? '').trim())
+        .find((u) => isRenderableMediaUrl(u)) ?? ''
     const defaultData: Record<string, unknown> =
       nodeType === 'poster_composer'
         ? {
-            original_asset_url: 's3://studio/assets/poster-base-default.png',
+            original_asset_url: firstArtboardUrl,
             layers: [
               {
                 id: `layer_${Date.now()}`,
@@ -391,6 +712,8 @@ export function CanvasStudioPage() {
   }
 
   const handleToggleSlot = (slotCode: string) => {
+    const slot = imageSlots.find((s) => s.binding.slot_code === slotCode)
+    if (slot && !isSlotBound(slot)) return
     setSelectedSlots((prev) => {
       if (prev.includes(slotCode)) {
         return prev.length > 1 ? prev.filter((item) => item !== slotCode) : prev
@@ -401,24 +724,53 @@ export function CanvasStudioPage() {
   }
 
   const handleGenerateMultiModel = async () => {
-    if (!activeBoardId || !prompt.trim()) return
+    if (!activeBoardId || !prompt.trim() || capabilityConflict) return
+    if (activeCompareSlots.length === 0) return
+    const signature = JSON.stringify({
+      boardId: activeBoardId,
+      prompt: prompt.trim(),
+      aspectRatio,
+      resolution,
+      slots: activeCompareSlots.map((s) => s.binding.slot_code),
+      refs: connectedRefUrls,
+    })
+    if (!batchKeyRef.current || batchKeyRef.current.signature !== signature) {
+      batchKeyRef.current = {
+        signature,
+        key: `cmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      }
+    }
+
     setBusy(true)
     setError(null)
     try {
       const promptNode = backendNodes.find((n) => n.node_type === 'prompt_generator')
-      const targets = selectedSlots.map((slotCode) => {
-        const meta = COMPARE_SLOTS.find((s) => s.slot_code === slotCode)
-        return { slot_code: slotCode, label: meta?.label ?? slotCode }
-      })
+      const targets = activeCompareSlots.map((slot) => ({
+        slot_code: slot.binding.slot_code,
+        capability_id: slot.primary?.id ?? undefined,
+        label: slot.model_code || slot.binding.display_name || slot.binding.slot_code,
+      }))
       const result = await generateCanvasMultiModel(activeBoardId, {
+        idempotency_key: batchKeyRef.current.key,
         source_node_id: promptNode?.id,
         prompt: prompt.trim(),
         aspect_ratio: aspectRatio,
         resolution,
+        reference_image_count: connectedRefUrls.length,
+        reference_urls: connectedRefUrls,
         targets,
       })
-      syncFlowNodes([...backendNodes, ...(result.nodes ?? [])])
-      setBackendEdges((prev) => [...prev, ...(result.edges ?? [])])
+      batchKeyRef.current = null
+      const existingIds = new Set(backendNodes.map((n) => n.id))
+      const newNodes = (result.nodes ?? []).filter((n) => !existingIds.has(n.id))
+      if (newNodes.length > 0) {
+        syncFlowNodes([...backendNodes, ...newNodes])
+      }
+      const existingEdgeIds = new Set(backendEdges.map((e) => e.id))
+      const newEdges = (result.edges ?? []).filter((e) => !existingEdgeIds.has(e.id))
+      if (newEdges.length > 0) {
+        setBackendEdges((prev) => [...prev, ...newEdges])
+      }
       setNotice(`${t('已并发下发模型对比任务')}: ${(result.task_ids ?? []).length}`)
     } catch (err) {
       setError(err)
@@ -427,9 +779,36 @@ export function CanvasStudioPage() {
     }
   }
 
-  const handleNodesChange = useCallback((changes: NodeChange<CanvasFlowNode>[]) => {
-    setFlowNodes((nds) => applyNodeChanges(changes, nds))
-  }, [])
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<CanvasFlowNode>[]) => {
+      const removedIds = changes
+        .filter((c): c is { id: string; type: 'remove' } => c.type === 'remove')
+        .map((c) => c.id)
+      setFlowNodes((nds) => applyNodeChanges(changes, nds))
+      if (removedIds.length > 0) {
+        void persistDeleteNodes(removedIds)
+      }
+    },
+    [persistDeleteNodes],
+  )
+
+  const handleEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      const removedIds = changes
+        .filter((c): c is { id: string; type: 'remove' } => c.type === 'remove')
+        .map((c) => c.id)
+      if (removedIds.length > 0) {
+        const set = new Set(removedIds)
+        setBackendEdges((prev) => prev.filter((e) => !set.has(e.id)))
+        for (const eid of removedIds) {
+          void handleDeleteEdge(eid)
+        }
+      } else {
+        applyEdgeChanges(changes, flowEdges)
+      }
+    },
+    [flowEdges, handleDeleteEdge],
+  )
 
   const handleNodeDragStop = useCallback(
     async (_event: unknown, node: CanvasFlowNode) => {
@@ -483,9 +862,20 @@ export function CanvasStudioPage() {
         setNotice(t('该资产缺少有效媒体地址，无法引用'))
         return
       }
-      const rect = event.currentTarget.getBoundingClientRect()
-      const posX = Math.max(40, Math.round(event.clientX - rect.left))
-      const posY = Math.max(40, Math.round(event.clientY - rect.top))
+      let posX = 80
+      let posY = 80
+      if (rfInstanceRef.current) {
+        const flowPos = rfInstanceRef.current.screenToFlowPosition({
+          x: event.clientX,
+          y: event.clientY,
+        })
+        posX = Math.round(flowPos.x)
+        posY = Math.round(flowPos.y)
+      } else {
+        const rect = event.currentTarget.getBoundingClientRect()
+        posX = Math.max(40, Math.round(event.clientX - rect.left))
+        posY = Math.max(40, Math.round(event.clientY - rect.top))
+      }
       const created = await createCanvasNode(activeBoardId, {
         node_type:
           (asset.meta as Record<string, unknown> | undefined)?.node_type === 'comfy_app'
@@ -503,7 +893,7 @@ export function CanvasStudioPage() {
         },
       })
       syncFlowNodes([...backendNodes, created])
-      setNotice(`${t('已从右侧资产抽屉拖入画布')}: ${asset.name}`)
+      setNotice(`${t('已从左侧资产抽屉拖入画布')}: ${asset.name}`)
     } catch (err) {
       setError(err)
     }
@@ -514,6 +904,16 @@ export function CanvasStudioPage() {
     setBusy(true)
     setError(null)
     try {
+      const trimmedBase = draftPosterBaseUrl.trim()
+      if (trimmedBase !== String(editingPosterNode.data_json?.original_asset_url ?? '')) {
+        await updateCanvasNode(activeBoardId, editingPosterNode.id, {
+          data_json: {
+            ...(editingPosterNode.data_json ?? {}),
+            original_asset_url: trimmedBase,
+            layers: draftLayers,
+          },
+        })
+      }
       const updated = await replacePosterLayers(activeBoardId, editingPosterNode.id, draftLayers)
       syncFlowNodes(backendNodes.map((n) => (n.id === updated.id ? updated : n)))
       setEditingPosterNode(null)
@@ -535,34 +935,67 @@ export function CanvasStudioPage() {
     }
   }
 
-  const handleDownloadPosterPng = () => {
+  const handleDownloadPosterPng = async () => {
     if (!editingPosterNode) return
-    const offscreen = document.createElement('canvas')
-    offscreen.width = 1280
-    offscreen.height = 720
-    const ctx = offscreen.getContext('2d')
-    if (ctx) {
-      ctx.fillStyle = '#0f172a'
-      ctx.fillRect(0, 0, offscreen.width, offscreen.height)
-      ctx.fillStyle = '#1e293b'
-      ctx.fillRect(32, 32, offscreen.width - 64, offscreen.height - 64)
-      for (const layer of [...draftLayers].sort((a, b) => a.z_index - b.z_index)) {
-        if (layer.text) {
-          ctx.fillStyle = layer.color || '#ffffff'
-          ctx.font = `600 ${layer.font_size || 28}px sans-serif`
-          ctx.fillText(layer.text, layer.x || 48, (layer.y || 48) + (layer.font_size || 28))
+    setError(null)
+    setExportingPng(true)
+    try {
+      const sortedLayers = [...draftLayers].sort((a, b) => a.z_index - b.z_index)
+      const baseDrawable = draftPosterBaseUrl.trim()
+        ? await loadPosterDrawable(draftPosterBaseUrl.trim())
+        : null
+      const logoDrawables = new Map<string, CanvasImageSource>()
+      for (const layer of sortedLayers) {
+        if (layer.kind === 'logo') {
+          if (!layer.asset_url || !layer.asset_url.trim()) {
+            throw new Error(t('存在未填写图片地址的 Logo 图层，请补充有效素材或移除该图层'))
+          }
+          logoDrawables.set(layer.id, await loadPosterDrawable(layer.asset_url))
         }
       }
-      try {
+
+      const offscreen = document.createElement('canvas')
+      offscreen.width = 1280
+      offscreen.height = 720
+      const ctx = offscreen.getContext('2d')
+      if (ctx) {
+        ctx.fillStyle = '#0f172a'
+        ctx.fillRect(0, 0, offscreen.width, offscreen.height)
+        if (baseDrawable) {
+          ctx.drawImage(baseDrawable, 0, 0, offscreen.width, offscreen.height)
+        }
+        for (const layer of sortedLayers) {
+          if (layer.kind === 'logo') {
+            const img = logoDrawables.get(layer.id)
+            if (img) {
+              ctx.drawImage(
+                img,
+                layer.x || 48,
+                layer.y || 48,
+                layer.width > 0 ? layer.width : 160,
+                layer.height > 0 ? layer.height : 64,
+              )
+            }
+          } else if (layer.kind === 'shape') {
+            ctx.fillStyle = layer.color || 'rgba(15, 23, 42, 0.72)'
+            ctx.fillRect(layer.x || 40, layer.y || 40, layer.width || 240, layer.height || 80)
+          } else if (layer.text) {
+            ctx.fillStyle = layer.color || '#ffffff'
+            ctx.font = `600 ${layer.font_size || 28}px sans-serif`
+            ctx.fillText(layer.text, layer.x || 48, (layer.y || 48) + (layer.font_size || 28))
+          }
+        }
         const dataUrl = offscreen.toDataURL('image/png')
         if (dataUrl) {
           downloadDataUrl(dataUrl, `poster-${editingPosterNode.id}.png`)
         }
-      } catch {
-        // jsdom without canvas backend ignores PNG encode error
       }
+      setNotice(`${t('已导出合成海报 PNG')}: poster-${editingPosterNode.id}.png`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setExportingPng(false)
     }
-    setNotice(`${t('已导出合成海报 PNG')}: poster-${editingPosterNode.id}.png`)
   }
 
   const handleDownloadExportJson = () => {
@@ -571,6 +1004,18 @@ export function CanvasStudioPage() {
     downloadBlob(payload, `canvas-${exportPkg.board.id}-layers.json`)
     setNotice(`${t('已下载分层设计包 JSON')}: canvas-${exportPkg.board.id}-layers.json`)
   }
+
+  const boardImageCandidates = useMemo(
+    () =>
+      backendNodes
+        .filter((n) => n.node_type === 'image_artboard')
+        .map((n) => ({
+          label: `${n.title} (${String(n.data_json?.asset_url ?? n.data_json?.image_url ?? '')})`,
+          value: String(n.data_json?.asset_url ?? n.data_json?.image_url ?? '').trim(),
+        }))
+        .filter((item) => isRenderableMediaUrl(item.value)),
+    [backendNodes],
+  )
 
   return (
     <div className="studio-canvas-page">
@@ -601,21 +1046,14 @@ export function CanvasStudioPage() {
         </div>
 
         <div className="studio-canvas-topbar-group">
-          <StudioButton size="small" disabled={!activeBoardId} onClick={() => void handleAddNode('prompt_generator')}>
-            {t('添加提示词节点')}
+          <StudioButton size="small" onClick={() => setComposerOpen((v) => !v)}>
+            {composerOpen ? t('收起生成栏') : t('展开生成栏')}
           </StudioButton>
-          <StudioButton size="small" disabled={!activeBoardId} onClick={() => void handleAddNode('image_artboard')}>
-            {t('添加图像画板')}
-          </StudioButton>
-          <StudioButton size="small" disabled={!activeBoardId} onClick={() => void handleAddNode('poster_composer')}>
-            {t('添加海报合成节点')}
-          </StudioButton>
-          <StudioButton size="small" disabled={!activeBoardId} onClick={() => void handleAddNode('comfy_app')}>
-            {t('添加 ComfyUI 节点')}
-          </StudioButton>
-          <StudioButton size="small" disabled={!activeBoardId} onClick={() => void handleAddNode('sticky_note')}>
-            {t('添加便签')}
-          </StudioButton>
+          {activeBoardId && (
+            <StudioButton size="small" onClick={() => setWirebarOpen((v) => !v)}>
+              {wirebarOpen ? t('收起连线栏') : t('展开连线栏')}
+            </StudioButton>
+          )}
           <StudioButton size="small" variant="primary" disabled={!activeBoardId} onClick={() => void handleExportPackage()}>
             {t('导出分层设计包')}
           </StudioButton>
@@ -629,112 +1067,127 @@ export function CanvasStudioPage() {
         </div>
       )}
 
-      <div className="studio-canvas-composer">
-        <StudioField label={t('多模型并发生成提示词')}>
-          {(props) => (
-            <StudioTextArea
-              {...props}
-              rows={2}
-              value={prompt}
-              onChange={setPrompt}
-              placeholder={t('描述画面主体、光影与品牌构图，将在下方画布同时输出 1 至 4 组模型结果')}
-            />
-          )}
-        </StudioField>
+      {composerOpen && (
+        <div className="studio-canvas-composer">
+          <StudioField label={t('多模型并发生成提示词')}>
+            {(props) => (
+              <StudioTextArea
+                {...props}
+                rows={2}
+                value={prompt}
+                onChange={setPrompt}
+                placeholder={t('描述画面主体、光影与品牌构图，将在下方画布同时输出 1 至 4 组模型结果')}
+              />
+            )}
+          </StudioField>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="studio-canvas-slot-pills">
-            {COMPARE_SLOTS.map((slot) => {
-              const active = selectedSlots.includes(slot.slot_code)
-              return (
-                <StudioButton
-                  key={slot.slot_code}
-                  size="small"
-                  variant={active ? 'primary' : 'default'}
-                  active={active}
-                  onClick={() => handleToggleSlot(slot.slot_code)}
-                >
-                  {slot.label}
-                </StudioButton>
-              )
-            })}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="studio-canvas-slot-pills">
+              {imageSlots.length === 0 && slotsLoaded ? (
+                <StudioTag tone="warning">{t('未绑定生图模型槽位')}</StudioTag>
+              ) : (
+                imageSlots.map((slot) => {
+                  const code = slot.binding.slot_code
+                  const bound = isSlotBound(slot)
+                  const active = selectedSlots.includes(code)
+                  const label = slot.model_code
+                    ? `${slot.binding.display_name || code} · ${slot.model_code}`
+                    : slot.binding.display_name || code
+                  return (
+                    <StudioButton
+                      key={code}
+                      size="small"
+                      disabled={!bound}
+                      variant={active ? 'primary' : 'default'}
+                      active={active}
+                      onClick={() => handleToggleSlot(code)}
+                    >
+                      {bound ? label : `${label} (${t('未绑定')})`}
+                    </StudioButton>
+                  )
+                })
+              )}
+            </div>
+            <div className="studio-canvas-topbar-group">
+              <StudioSelect
+                value={aspectRatio}
+                aria-label={t('画幅比例')}
+                options={commonAspectRatios.map((r) => ({ label: r, value: r }))}
+                onChange={setAspectRatio}
+              />
+              <StudioSelect
+                value={resolution}
+                aria-label={t('输出分辨率')}
+                options={commonResolutions.map((r) => ({ label: r.toUpperCase(), value: r }))}
+                onChange={setResolution}
+              />
+              <StudioSelect
+                value={edgeKind}
+                aria-label={t('参考连线类型')}
+                options={[
+                  { label: t('角色参考连线'), value: 'character_ref' },
+                  { label: t('风格参考连线'), value: 'style_ref' },
+                  { label: t('构图参考连线'), value: 'composition_ref' },
+                  { label: t('Comfy 输入连线'), value: 'comfy_input' },
+                ]}
+                onChange={(val) => setEdgeKind(val as CanvasEdgeKind)}
+              />
+              {activeCompareSlots.length > 0 && (
+                <StudioTag>{`${t('参考图上限')}: ${connectedRefUrls.length}/${commonMaxRefImages}`}</StudioTag>
+              )}
+            </div>
+            {capabilityConflict && <StudioTag tone="error">{capabilityConflict}</StudioTag>}
           </div>
-          <div className="studio-canvas-topbar-group">
-            <StudioSelect
-              value={aspectRatio}
-              aria-label={t('画幅比例')}
-              options={[
-                { label: '16:9', value: '16:9' },
-                { label: '1:1', value: '1:1' },
-                { label: '9:16', value: '9:16' },
-                { label: '4:3', value: '4:3' },
-              ]}
-              onChange={setAspectRatio}
-            />
-            <StudioSelect
-              value={resolution}
-              aria-label={t('输出分辨率')}
-              options={[
-                { label: '1K', value: '1k' },
-                { label: '2K', value: '2k' },
-              ]}
-              onChange={setResolution}
-            />
-            <StudioSelect
-              value={edgeKind}
-              aria-label={t('参考连线类型')}
-              options={[
-                { label: t('角色参考连线'), value: 'character_ref' },
-                { label: t('风格参考连线'), value: 'style_ref' },
-                { label: t('构图参考连线'), value: 'composition_ref' },
-                { label: t('Comfy 输入连线'), value: 'comfy_input' },
-              ]}
-              onChange={(val) => setEdgeKind(val as CanvasEdgeKind)}
-            />
-          </div>
+
+          <StudioButton
+            variant="primary"
+            loading={busy}
+            disabled={!activeBoardId || !prompt.trim() || Boolean(capabilityConflict) || activeCompareSlots.length === 0}
+            onClick={() => void handleGenerateMultiModel()}
+          >
+            {t('并发生成对比')}
+          </StudioButton>
         </div>
-
-        <StudioButton
-          variant="primary"
-          loading={busy}
-          disabled={!activeBoardId || !prompt.trim()}
-          onClick={() => void handleGenerateMultiModel()}
-        >
-          {t('并发生成对比')}
-        </StudioButton>
-      </div>
+      )}
 
       {activeBoardId && (
-        <div className="studio-canvas-wirebar" data-testid="canvas-wire-bar">
+        <div
+          className={`studio-canvas-wirebar${wirebarOpen ? '' : ' is-collapsed'}`}
+          data-testid="canvas-wire-bar"
+        >
           <div className="studio-canvas-topbar-group">
             <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
               {t('节点连线')}
             </span>
-            <StudioSelect
-              size="small"
-              aria-label={t('选择起点节点')}
-              value={sourceNodeId}
-              options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
-              onChange={setSourceNodeId}
-            />
-            <span style={{ color: 'var(--studio-muted)' }}>→</span>
-            <StudioSelect
-              size="small"
-              aria-label={t('选择目标节点')}
-              value={targetNodeId}
-              options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
-              onChange={setTargetNodeId}
-            />
-            <StudioButton
-              size="small"
-              variant="primary"
-              disabled={!sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId}
-              onClick={() => void handleQuickConnect()}
-            >
-              {t('连接节点')}
-            </StudioButton>
+            {wirebarOpen && (
+              <>
+                <StudioSelect
+                  size="small"
+                  aria-label={t('选择起点节点')}
+                  value={sourceNodeId}
+                  options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
+                  onChange={setSourceNodeId}
+                />
+                <span style={{ color: 'var(--studio-muted)' }}>→</span>
+                <StudioSelect
+                  size="small"
+                  aria-label={t('选择目标节点')}
+                  value={targetNodeId}
+                  options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
+                  onChange={setTargetNodeId}
+                />
+                <StudioButton
+                  size="small"
+                  variant="primary"
+                  disabled={!sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId}
+                  onClick={() => void handleQuickConnect()}
+                >
+                  {t('连接节点')}
+                </StudioButton>
+              </>
+            )}
           </div>
-          {backendEdges.length > 0 && (
+          {wirebarOpen && backendEdges.length > 0 && (
             <div className="studio-canvas-edge-list">
               {backendEdges.map((edge) => {
                 const src = backendNodes.find((n) => n.id === edge.source_node_id)?.title || edge.source_node_id
@@ -766,7 +1219,7 @@ export function CanvasStudioPage() {
           <div style={{ padding: 48 }}>
             <StudioEmpty
               title={t('暂无画板')}
-              description={t('在上方输入名称创建一个无限设计画板，或从右侧资产抽屉直接拖入资产')}
+              description={t('在上方输入名称创建一个无限设计画板，或从左侧资产抽屉直接拖入资产')}
               action={
                 <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateBoard(t('默认创作画板'))}>
                   {t('新建默认画板')}
@@ -781,7 +1234,11 @@ export function CanvasStudioPage() {
               nodes={flowNodes}
               edges={flowEdges}
               nodeTypes={canvasNodeTypes}
+              onInit={(inst) => {
+                rfInstanceRef.current = inst
+              }}
               onNodesChange={handleNodesChange}
+              onEdgesChange={handleEdgesChange}
               onNodeDragStop={handleNodeDragStop}
               onConnect={handleConnect}
               fitView
@@ -820,48 +1277,96 @@ export function CanvasStudioPage() {
           title={t('海报非破坏性分层编辑器')}
           onClose={() => setEditingPosterNode(null)}
           busy={busy}
+          width={680}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <StudioTag tone="success">
-              {`${t('已锁定原始底图（不破坏像素）')}: ${String(editingPosterNode.data_json?.original_asset_url ?? 'N/A')}`}
+              {`${t('已锁定原始底图（不破坏像素）')}: ${draftPosterBaseUrl || t('未设置')}`}
             </StudioTag>
+            {boardImageCandidates.length > 0 && (
+              <StudioField label={t('从当前画板选择底图')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={boardImageCandidates.some((c) => c.value === draftPosterBaseUrl) ? draftPosterBaseUrl : ''}
+                    placeholder={t('选择画板已有图像作为底图')}
+                    options={boardImageCandidates}
+                    onChange={setDraftPosterBaseUrl}
+                  />
+                )}
+              </StudioField>
+            )}
+            <StudioField label={t('海报底图地址')}>
+              {(props) => (
+                <StudioInput
+                  {...props}
+                  value={draftPosterBaseUrl}
+                  placeholder="/api/v1/media/outputs/..."
+                  onChange={setDraftPosterBaseUrl}
+                />
+              )}
+            </StudioField>
             {draftLayers.map((layer, index) => (
               <div
                 key={layer.id}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '1fr 90px 100px auto',
+                  gridTemplateColumns: '76px 1fr 90px 100px auto',
                   gap: 8,
                   alignItems: 'center',
                 }}
               >
-                <StudioInput
-                  value={layer.text ?? ''}
-                  aria-label={`${t('图层文字')} ${index + 1}`}
-                  onChange={(val) =>
-                    setDraftLayers((prev) =>
-                      prev.map((item) => (item.id === layer.id ? { ...item, text: val } : item)),
-                    )
-                  }
-                />
+                <StudioTag>{layer.kind}</StudioTag>
+                {layer.kind === 'logo' ? (
+                  <StudioInput
+                    value={layer.asset_url ?? ''}
+                    placeholder="/api/v1/media/assets/..."
+                    aria-label={`${t('Logo 地址')} ${index + 1}`}
+                    onChange={(val) =>
+                      setDraftLayers((prev) =>
+                        prev.map((item) => (item.id === layer.id ? { ...item, asset_url: val } : item)),
+                      )
+                    }
+                  />
+                ) : (
+                  <StudioInput
+                    value={layer.text ?? ''}
+                    aria-label={`${t('图层文字')} ${index + 1}`}
+                    onChange={(val) =>
+                      setDraftLayers((prev) =>
+                        prev.map((item) => (item.id === layer.id ? { ...item, text: val } : item)),
+                      )
+                    }
+                  />
+                )}
                 <StudioInput
                   type="number"
-                  value={String(layer.font_size ?? 24)}
-                  aria-label={t('字号')}
+                  value={String(layer.kind === 'logo' ? layer.width : layer.font_size ?? 24)}
+                  aria-label={layer.kind === 'logo' ? t('宽度') : t('字号')}
                   onChange={(val) =>
                     setDraftLayers((prev) =>
                       prev.map((item) =>
-                        item.id === layer.id ? { ...item, font_size: Number(val) || 24 } : item,
+                        item.id === layer.id
+                          ? layer.kind === 'logo'
+                            ? { ...item, width: Number(val) || 160 }
+                            : { ...item, font_size: Number(val) || 24 }
+                          : item,
                       ),
                     )
                   }
                 />
                 <StudioInput
-                  value={layer.color ?? '#ffffff'}
-                  aria-label={t('颜色')}
+                  value={layer.kind === 'logo' ? String(layer.height || 64) : layer.color ?? '#ffffff'}
+                  aria-label={layer.kind === 'logo' ? t('高度') : t('颜色')}
                   onChange={(val) =>
                     setDraftLayers((prev) =>
-                      prev.map((item) => (item.id === layer.id ? { ...item, color: val } : item)),
+                      prev.map((item) =>
+                        item.id === layer.id
+                          ? layer.kind === 'logo'
+                            ? { ...item, height: Number(val) || 64 }
+                            : { ...item, color: val }
+                          : item,
+                      ),
                     )
                   }
                 />
@@ -875,31 +1380,55 @@ export function CanvasStudioPage() {
                 </StudioButton>
               </div>
             ))}
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
-              <StudioButton
-                onClick={() =>
-                  setDraftLayers((prev) => [
-                    ...prev,
-                    {
-                      id: `layer_${Date.now()}`,
-                      kind: 'text',
-                      text: t('新增海报文案层'),
-                      x: 48,
-                      y: 48 + prev.length * 44,
-                      width: 280,
-                      height: 48,
-                      font_size: 28,
-                      color: '#ffffff',
-                      locked: false,
-                      z_index: prev.length + 1,
-                    },
-                  ])
-                }
-              >
-                {t('新增文字图层')}
-              </StudioButton>
+            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
               <div style={{ display: 'flex', gap: 8 }}>
-                <StudioButton onClick={handleDownloadPosterPng}>{t('下载合成 PNG')}</StudioButton>
+                <StudioButton
+                  onClick={() =>
+                    setDraftLayers((prev) => [
+                      ...prev,
+                      {
+                        id: `layer_${Date.now()}`,
+                        kind: 'text',
+                        text: t('新增海报文案层'),
+                        x: 48,
+                        y: 48 + prev.length * 44,
+                        width: 280,
+                        height: 48,
+                        font_size: 28,
+                        color: '#ffffff',
+                        locked: false,
+                        z_index: prev.length + 1,
+                      },
+                    ])
+                  }
+                >
+                  {t('新增文字图层')}
+                </StudioButton>
+                <StudioButton
+                  onClick={() =>
+                    setDraftLayers((prev) => [
+                      ...prev,
+                      {
+                        id: `logo_${Date.now()}`,
+                        kind: 'logo',
+                        asset_url: boardImageCandidates[0]?.value ?? '',
+                        x: 48,
+                        y: 48,
+                        width: 160,
+                        height: 64,
+                        locked: false,
+                        z_index: prev.length + 1,
+                      },
+                    ])
+                  }
+                >
+                  {t('新增 Logo 图层')}
+                </StudioButton>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <StudioButton onClick={() => void handleDownloadPosterPng()} loading={exportingPng}>
+                  {t('下载合成 PNG')}
+                </StudioButton>
                 <StudioButton variant="primary" loading={busy} onClick={() => void handleSavePosterLayers()}>
                   {t('保存图层结构')}
                 </StudioButton>
@@ -912,8 +1441,8 @@ export function CanvasStudioPage() {
       {inpaintingNode && (
         <MaskInpaintModal
           nodeTitle={inpaintingNode.title || inpaintingNode.id}
-          imageUrl={String(
-            inpaintingNode.data_json?.asset_url ?? inpaintingNode.data_json?.image_url ?? '',
+          imageUrl={resolveMediaUrl(
+            String(inpaintingNode.data_json?.asset_url ?? inpaintingNode.data_json?.image_url ?? ''),
           )}
           defaultPrompt={prompt}
           busy={busy}

@@ -14,6 +14,7 @@ type memDramaStore struct {
 	assets   map[string]map[string]drama.BibleAsset
 	episodes map[string]drama.Episode
 	shots    map[string]map[string]drama.Shot
+	runs     []drama.GenerationRun
 }
 
 func newMemDramaStore() *memDramaStore {
@@ -92,6 +93,56 @@ func (m *memDramaStore) GetEpisode(_ context.Context, episodeID string) (*drama.
 func (m *memDramaStore) CreateEpisode(_ context.Context, ep drama.Episode) (*drama.Episode, error) {
 	m.episodes[ep.ID] = ep
 	return &ep, nil
+}
+func (m *memDramaStore) DeleteSeries(_ context.Context, seriesID string) error {
+	delete(m.series, seriesID)
+	delete(m.assets, seriesID)
+	for id, ep := range m.episodes {
+		if ep.SeriesID == seriesID {
+			delete(m.episodes, id)
+			delete(m.shots, id)
+		}
+	}
+	return nil
+}
+func (m *memDramaStore) DeleteAsset(_ context.Context, seriesID, assetID string) error {
+	if m.assets[seriesID] != nil {
+		delete(m.assets[seriesID], assetID)
+	}
+	return nil
+}
+func (m *memDramaStore) DeleteEpisode(_ context.Context, episodeID string) error {
+	delete(m.episodes, episodeID)
+	delete(m.shots, episodeID)
+	return nil
+}
+func (m *memDramaStore) DeleteShot(_ context.Context, episodeID, shotID string) error {
+	if m.shots[episodeID] != nil {
+		delete(m.shots[episodeID], shotID)
+	}
+	return nil
+}
+func (m *memDramaStore) CreateGenerationRun(_ context.Context, run drama.GenerationRun) (*drama.GenerationRun, error) {
+	m.runs = append([]drama.GenerationRun{run}, m.runs...)
+	return &run, nil
+}
+func (m *memDramaStore) UpdateGenerationRun(_ context.Context, run drama.GenerationRun) error {
+	for i := range m.runs {
+		if m.runs[i].ID == run.ID {
+			m.runs[i] = run
+			return nil
+		}
+	}
+	return nil
+}
+func (m *memDramaStore) ListGenerationRuns(_ context.Context, seriesID string, _ int) ([]drama.GenerationRun, error) {
+	var out []drama.GenerationRun
+	for _, r := range m.runs {
+		if r.SeriesID == seriesID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 func (m *memDramaStore) ListShots(_ context.Context, episodeID string) ([]drama.Shot, error) {
 	var out []drama.Shot
@@ -285,5 +336,89 @@ func TestGenerateEpisodeFromSceneAndStoryboard(t *testing.T) {
 	_, vidShot, err := svc.GenerateShotCandidate(ctx, actor, genRes.Episode.ID, sbRes.Shots[0].ID, "", "video")
 	if err != nil || vidShot.Candidates[len(vidShot.Candidates)-1].SlotCode != "drama.shot_video" {
 		t.Fatalf("expected drama.shot_video candidate, got %+v err=%v", vidShot, err)
+	}
+	for _, c := range vidShot.Candidates {
+		if c.MediaURL != "" || c.Status != "queued" || c.Selected {
+			t.Fatalf("expected queued candidate without placeholder URL or premature selection, got %+v", c)
+		}
+	}
+	runs, err := svc.ListGenerationRuns(ctx, actor, ser.ID)
+	if err != nil || len(runs) != 2 || runs[0].Status != "succeeded" {
+		t.Fatalf("expected 2 succeeded generation runs, got %+v err=%v", runs, err)
+	}
+}
+
+type fakeDramaTaskReader struct {
+	snaps map[string]*TaskStatusSnapshot
+}
+
+func (f fakeDramaTaskReader) GetTaskStatus(_ context.Context, _ iam.SubjectContext, _ string, taskID string) (*TaskStatusSnapshot, error) {
+	return f.snaps[taskID], nil
+}
+
+func TestDramaCandidateReconcileSelectAndDeletes(t *testing.T) {
+	store := newMemDramaStore()
+	editor := &fakeEditorPusher{}
+	svc := NewService(store, nil, editor, nil)
+	ctx := context.Background()
+	actor := iam.SubjectContext{
+		UserID:        "u1",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope:  iam.ScopeDept,
+			PermissionSet: map[string]bool{PermissionWorkspaceRead: true, PermissionWorkspaceWrite: true},
+		},
+	}
+
+	ser, _ := svc.CreateSeries(ctx, actor, CreateSeriesInput{WorkspaceID: "ws_1", Title: "删除与候选测试"})
+	ast, _ := svc.UpsertAsset(ctx, actor, ser.ID, UpsertAssetInput{Kind: drama.AssetCharacter, Name: "主角"})
+	ep, _ := svc.CreateEpisode(ctx, actor, ser.ID, CreateEpisodeInput{EpisodeNumber: 1, Title: "第1集", ScriptText: "主角：出发。"})
+	sh, _ := svc.UpsertShot(ctx, actor, ep.ID, UpsertShotInput{
+		Title:        "镜头1",
+		TenElements:  drama.TenElements{SubjectAction: "出发", DurationSec: 4, AspectRatio: "16:9"},
+		PinnedAssets: []drama.AssetPinRef{{AssetID: ast.ID, AssetKind: drama.AssetCharacter, PinnedVersion: 1}},
+	})
+	taskID, queuedShot, err := svc.GenerateShotCandidate(ctx, actor, ep.ID, sh.ID, "", "image")
+	if err != nil {
+		t.Fatalf("GenerateShotCandidate failed: %v", err)
+	}
+	candID := queuedShot.Candidates[0].ID
+
+	// Cannot select queued candidate before completion
+	if _, err := svc.SelectShotCandidate(ctx, actor, ep.ID, sh.ID, candID); err == nil {
+		t.Fatal("expected error selecting unfinished candidate")
+	}
+
+	// Reconcile completion via ListShots -> then select
+	svc.SetTaskStatusReader(fakeDramaTaskReader{
+		snaps: map[string]*TaskStatusSnapshot{
+			taskID: {TaskID: taskID, Status: "succeeded", MediaURL: "/api/v1/media/outputs/ws_1/cand.png", ModelCode: "img-v1"},
+		},
+	})
+	listed, err := svc.ListShots(ctx, actor, ep.ID)
+	if err != nil || len(listed) != 1 || listed[0].Candidates[0].Status != "succeeded" {
+		t.Fatalf("expected reconciled succeeded candidate, got %+v err=%v", listed, err)
+	}
+	selected, err := svc.SelectShotCandidate(ctx, actor, ep.ID, sh.ID, candID)
+	if err != nil || selected.SelectedCandidateID != candID || !selected.Candidates[0].Selected {
+		t.Fatalf("expected candidate selected, got %+v err=%v", selected, err)
+	}
+
+	// Deleting asset removes dangling pins on shots
+	if err := svc.DeleteAsset(ctx, actor, ser.ID, ast.ID); err != nil {
+		t.Fatalf("DeleteAsset failed: %v", err)
+	}
+	afterAssetDel, _ := svc.ListShots(ctx, actor, ep.ID)
+	if len(afterAssetDel[0].PinnedAssets) != 0 {
+		t.Fatalf("expected shot pinned asset cleaned up after asset delete, got %+v", afterAssetDel[0].PinnedAssets)
+	}
+	if err := svc.DeleteShot(ctx, actor, ep.ID, sh.ID); err != nil {
+		t.Fatalf("DeleteShot failed: %v", err)
+	}
+	if err := svc.DeleteEpisode(ctx, actor, ep.ID); err != nil {
+		t.Fatalf("DeleteEpisode failed: %v", err)
+	}
+	if err := svc.DeleteSeries(ctx, actor, ser.ID); err != nil {
+		t.Fatalf("DeleteSeries failed: %v", err)
 	}
 }

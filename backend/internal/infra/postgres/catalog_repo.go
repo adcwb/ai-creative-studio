@@ -559,16 +559,17 @@ FROM ai_tasks WHERE id = $1`, taskID)
 	return t, err
 }
 
-func (r *CatalogRepo) ListTasks(ctx context.Context, userIDFilter, statusFilter string, limit int) ([]catalog.Task, error) {
+func (r *CatalogRepo) ListTasks(ctx context.Context, userIDFilter, workspaceIDFilter, statusFilter string, limit int) ([]catalog.Task, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT id, idempotency_key, user_id, dept_id, group_id, workspace_id, slot_code, capability_id, node_id,
        status, priority, payload_json, result_json, error_code, error_message, lease_token, lease_expires_at,
        attempt, max_attempts, created_at, updated_at, completed_at
 FROM ai_tasks
 WHERE ($1 = '' OR user_id = $1)
-  AND ($2 = '' OR status = $2)
+  AND ($2 = '' OR workspace_id = $2)
+  AND ($3 = '' OR status = $3)
 ORDER BY created_at DESC
-LIMIT $3`, userIDFilter, statusFilter, limit)
+LIMIT $4`, userIDFilter, workspaceIDFilter, statusFilter, limit)
 	if err != nil {
 		return nil, err
 	}

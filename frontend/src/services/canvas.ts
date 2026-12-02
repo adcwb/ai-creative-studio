@@ -213,11 +213,13 @@ export async function deleteCanvasEdge(
 export async function generateCanvasMultiModel(
   boardId: string,
   input: {
+    idempotency_key?: string
     source_node_id?: string
     prompt: string
     aspect_ratio?: string
     resolution?: string
     reference_image_count?: number
+    reference_urls?: string[]
     targets: ModelTargetInput[]
   },
 ): Promise<MultiModelGenerateResult> {
@@ -225,7 +227,10 @@ export async function generateCanvasMultiModel(
     `/canvas/boards/${encodeURIComponent(boardId)}/generate`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(input.idempotency_key ? { 'Idempotency-Key': input.idempotency_key } : {}),
+      },
       body: JSON.stringify(input),
     },
   )
@@ -240,8 +245,8 @@ export async function triggerCanvasInpaintOrCutout(
     mask_data?: string
     slot_code?: string
   },
-): Promise<{ task_id: string }> {
-  return request<{ task_id: string }>(
+): Promise<{ task_id: string; slot_code?: string; node?: CanvasNode; edge?: CanvasEdge }> {
+  return request<{ task_id: string; slot_code?: string; node?: CanvasNode; edge?: CanvasEdge }>(
     `/canvas/boards/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}/inpaint`,
     {
       method: 'POST',

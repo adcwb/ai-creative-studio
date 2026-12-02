@@ -39,6 +39,7 @@ jobs:
       - name: Backend vet, build, and tests
         working-directory: backend
         run: |
+          test -z "$(gofmt -l cmd internal)"
           go vet ./cmd/... ./internal/...
           go build ./cmd/...
           go test ./cmd/... ./internal/...
@@ -49,6 +50,7 @@ jobs:
           npm run typecheck
           npm run lint
           npm test
+          node ../scripts/i18n_check.cjs
           npm run build
 
   docker:

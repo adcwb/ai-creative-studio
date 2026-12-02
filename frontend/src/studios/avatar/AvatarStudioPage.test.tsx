@@ -203,4 +203,73 @@ describe('AvatarStudioPage', () => {
     expect(screen.getByText('AI GENERATED · COMPLIANCE WATERMARK')).toBeTruthy()
     expect(screen.getByText(/OBS 浏览器纯净源 \(防风控推荐\) · live_1/)).toBeTruthy()
   })
+
+  it('uploads portrait image for admin avatar profile and renders preview', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/api/v1/avatars/')) return Response.json({ items: [] })
+      if (url.endsWith('/api/v1/assets/uploads') && method === 'POST') {
+        return Response.json(
+          {
+            session: {
+              id: 'upl_av_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'usr_admin',
+              scope_level: 1,
+              scope: 'self',
+              asset_kind: 'image',
+              asset_name: 'host.png',
+              filename: 'host.png',
+              content_type: 'image/png',
+              total_size: 4,
+              chunk_size: 4,
+              total_parts: 1,
+              storage_key: 'uploads/ws_demo/upl_av_1',
+              status: 'uploading',
+              created_at: '',
+              updated_at: '',
+            },
+            uploaded_parts: [],
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/assets/uploads/upl_av_1/parts/1') && method === 'PUT') {
+        return Response.json({ upload_id: 'upl_av_1', part_number: 1, byte_offset: 0, size_bytes: 4, storage_key: 'k', created_at: '' })
+      }
+      if (url.endsWith('/api/v1/assets/uploads/upl_av_1/complete') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'ast_av_1',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'usr_admin',
+            dept_id: 'd1',
+            scope_level: 1,
+            scope: 'self',
+            kind: 'image',
+            name: 'host.png',
+            media_url: '/api/v1/media/assets/ws_demo/ast_av_1/v1.png',
+            locked_version: 1,
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    renderAvatarPage(true)
+    await waitFor(() => expect(screen.getByTestId('avatar-portrait-upload-input')).toBeTruthy())
+
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'host.png', { type: 'image/png' })
+    fireEvent.change(screen.getByTestId('avatar-portrait-upload-input'), { target: { files: [file] } })
+
+    await waitFor(() => {
+      const img = screen.getByAltText('媒体预览') as HTMLImageElement
+      expect(img.src).toContain('/api/v1/media/assets/ws_demo/ast_av_1/v1.png')
+    })
+  })
 })

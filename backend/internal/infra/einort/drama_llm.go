@@ -44,29 +44,33 @@ func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.
 		raw, err := g.callJSONCompletion(ctx, slot, prompt)
 		if err != nil {
 			slog.Warn(
-				"live drama LLM call failed; falling back to structured planner",
+				"live drama LLM call failed",
 				"slot_code", slot.SlotCode,
 				"provider_code", slot.Provider.ProviderCode,
 				"protocol", slot.Provider.Protocol,
 				"model_code", slot.Model.ModelCode,
 				"error", err,
 			)
-		} else {
-			var parsed dramaapp.GeneratedScriptResult
-			jsonErr := json.Unmarshal([]byte(extractJSONObject(raw)), &parsed)
-			if jsonErr == nil && strings.TrimSpace(parsed.ScriptText) != "" {
-				parsed.EngineSource = slot.Model.ModelCode
-				return &parsed, nil
-			}
+			return nil, fmt.Errorf("漫剧剧本大模型调用失败 (%s): %w", slot.Model.ModelCode, err)
+		}
+		var parsed dramaapp.GeneratedScriptResult
+		jsonErr := json.Unmarshal([]byte(extractJSONObject(raw)), &parsed)
+		if jsonErr != nil || strings.TrimSpace(parsed.ScriptText) == "" {
 			slog.Warn(
-				"live drama LLM output parse failed; falling back to structured planner",
+				"live drama LLM output parse failed",
 				"slot_code", slot.SlotCode,
 				"provider_code", slot.Provider.ProviderCode,
 				"protocol", slot.Provider.Protocol,
 				"model_code", slot.Model.ModelCode,
 				"error", jsonErr,
 			)
+			if jsonErr != nil {
+				return nil, fmt.Errorf("漫剧剧本大模型返回格式解析失败 (%s): %w", slot.Model.ModelCode, jsonErr)
+			}
+			return nil, fmt.Errorf("漫剧剧本大模型未返回有效正文 (%s)", slot.Model.ModelCode)
 		}
+		parsed.EngineSource = slot.Model.ModelCode
+		return &parsed, nil
 	}
 	return buildStructuredScriptFallback(req), nil
 }
@@ -82,29 +86,33 @@ func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req drama
 		raw, err := g.callJSONCompletion(ctx, slot, prompt)
 		if err != nil {
 			slog.Warn(
-				"live drama storyboard LLM call failed; falling back to structured planner",
+				"live drama storyboard LLM call failed",
 				"slot_code", slot.SlotCode,
 				"provider_code", slot.Provider.ProviderCode,
 				"protocol", slot.Provider.Protocol,
 				"model_code", slot.Model.ModelCode,
 				"error", err,
 			)
-		} else {
-			var parsed dramaapp.GenerateStoryboardResult
-			jsonErr := json.Unmarshal([]byte(extractJSONObject(raw)), &parsed)
-			if jsonErr == nil && len(parsed.Shots) > 0 {
-				parsed.EngineSource = slot.Model.ModelCode
-				return &parsed, nil
-			}
+			return nil, fmt.Errorf("漫剧分镜大模型调用失败 (%s): %w", slot.Model.ModelCode, err)
+		}
+		var parsed dramaapp.GenerateStoryboardResult
+		jsonErr := json.Unmarshal([]byte(extractJSONObject(raw)), &parsed)
+		if jsonErr != nil || len(parsed.Shots) == 0 {
 			slog.Warn(
-				"live drama storyboard LLM output parse failed; falling back to structured planner",
+				"live drama storyboard LLM output parse failed",
 				"slot_code", slot.SlotCode,
 				"provider_code", slot.Provider.ProviderCode,
 				"protocol", slot.Provider.Protocol,
 				"model_code", slot.Model.ModelCode,
 				"error", jsonErr,
 			)
+			if jsonErr != nil {
+				return nil, fmt.Errorf("漫剧分镜大模型返回格式解析失败 (%s): %w", slot.Model.ModelCode, jsonErr)
+			}
+			return nil, fmt.Errorf("漫剧分镜大模型未返回有效镜头 (%s)", slot.Model.ModelCode)
 		}
+		parsed.EngineSource = slot.Model.ModelCode
+		return &parsed, nil
 	}
 	return buildStructuredStoryboardFallback(req.Paragraphs), nil
 }

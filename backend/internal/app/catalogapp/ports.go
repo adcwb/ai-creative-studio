@@ -170,7 +170,7 @@ type Store interface {
 
 	EnqueueTask(ctx context.Context, rec EnqueueTaskRecord) (*catalog.Task, bool, error)
 	GetTask(ctx context.Context, taskID string) (*catalog.Task, error)
-	ListTasks(ctx context.Context, userIDFilter string, statusFilter string, limit int) ([]catalog.Task, error)
+	ListTasks(ctx context.Context, userIDFilter string, workspaceIDFilter string, statusFilter string, limit int) ([]catalog.Task, error)
 	CancelTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error)
 	DeleteTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error)
 	ClaimNextTask(ctx context.Context, leaseToken string, leaseTTL time.Duration, now time.Time) (*catalog.Task, error)
@@ -206,4 +206,9 @@ type IDGenerator interface {
 // AuditWriter optionally records security governance events into iam_audit_logs.
 type AuditWriter interface {
 	WriteAuditLog(ctx context.Context, entry iam.AuditLogEntry) error
+}
+
+// WorkspaceAccessChecker verifies whether an actor can access a given workspace.
+type WorkspaceAccessChecker interface {
+	CanAccessWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID string) (bool, error)
 }

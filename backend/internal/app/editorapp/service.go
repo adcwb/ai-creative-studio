@@ -16,14 +16,37 @@ const (
 )
 
 type Service struct {
-	store    Store
-	exporter DraftExporter
-	renders  RenderDispatcher
-	ids      IDGenerator
+	store     Store
+	exporter  DraftExporter
+	renders   RenderDispatcher
+	ids       IDGenerator
+	wsChecker WorkspaceAccessChecker
 }
 
 func NewService(store Store, exporter DraftExporter, renders RenderDispatcher, ids IDGenerator) *Service {
 	return &Service{store: store, exporter: exporter, renders: renders, ids: ids}
+}
+
+func (s *Service) SetWorkspaceChecker(checker WorkspaceAccessChecker) {
+	s.wsChecker = checker
+}
+
+func (s *Service) checkWorkspaceAccess(ctx context.Context, actor iam.SubjectContext, workspaceID string) error {
+	if s.wsChecker == nil || actor.Access.IsSuperAdmin {
+		return nil
+	}
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return nil
+	}
+	ok, err := s.wsChecker.CanAccessWorkspace(ctx, actor, ws)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return iam.NewError(403, "permission_denied", "当前账号无权访问目标工作空间")
+	}
+	return nil
 }
 
 func requireRead(actor iam.SubjectContext) error {
@@ -90,6 +113,9 @@ func (s *Service) ListProjects(ctx context.Context, actor iam.SubjectContext, wo
 	if strings.TrimSpace(workspaceID) == "" {
 		workspaceID = "ws_default"
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, workspaceID); err != nil {
+		return nil, err
+	}
 	items, err := s.store.ListProjects(ctx, workspaceID)
 	if err != nil {
 		return nil, err
@@ -111,6 +137,9 @@ func (s *Service) GetProject(ctx context.Context, actor iam.SubjectContext, proj
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, p.WorkspaceID); err != nil {
+		return nil, err
+	}
 	if err := checkProjectScope(actor, p); err != nil {
 		return nil, err
 	}
@@ -124,6 +153,9 @@ func (s *Service) CreateProject(ctx context.Context, actor iam.SubjectContext, i
 	wsID := strings.TrimSpace(in.WorkspaceID)
 	if wsID == "" {
 		wsID = "ws_default"
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, wsID); err != nil {
+		return nil, err
 	}
 	id, err := s.newID("ed")
 	if err != nil {
@@ -168,6 +200,9 @@ func (s *Service) UpdateProject(ctx context.Context, actor iam.SubjectContext, p
 	}
 	p, err := s.store.GetProject(ctx, projectID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, p.WorkspaceID); err != nil {
 		return nil, err
 	}
 	if err := checkProjectScope(actor, p); err != nil {
@@ -232,18 +267,20 @@ func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext,
 		videoClips = append(videoClips, vClip)
 
 		if strings.TrimSpace(c.Dialogue) != "" {
-			voiceClips = append(voiceClips, editor.TimelineClip{
-				ID:         fmt.Sprintf("vo_%s_%d", c.ShotID, i+1),
-				Label:      c.Title + " · 配音",
-				MediaURL:   fmt.Sprintf("s3://studio/audio/%s.wav", c.ShotID),
-				StartMS:    vClip.StartMS,
-				DurationMS: dur,
-				TrimInMS:   0,
-				TrimOutMS:  dur,
-				Volume:     1,
-				VoiceID:    c.VoiceID,
-				Text:       c.Dialogue,
-			})
+			if strings.TrimSpace(c.VoiceAudioURL) != "" {
+				voiceClips = append(voiceClips, editor.TimelineClip{
+					ID:         fmt.Sprintf("vo_%s_%d", c.ShotID, i+1),
+					Label:      c.Title + " · 配音",
+					MediaURL:   strings.TrimSpace(c.VoiceAudioURL),
+					StartMS:    vClip.StartMS,
+					DurationMS: dur,
+					TrimInMS:   0,
+					TrimOutMS:  dur,
+					Volume:     1,
+					VoiceID:    c.VoiceID,
+					Text:       c.Dialogue,
+				})
+			}
 			subClips = append(subClips, editor.TimelineClip{
 				ID:         fmt.Sprintf("sub_%s_%d", c.ShotID, i+1),
 				Label:      c.Title,
@@ -332,13 +369,16 @@ func (s *Service) ExportJianYingDraft(ctx context.Context, actor iam.SubjectCont
 	if err != nil {
 		return "", nil, err
 	}
+	if err := s.checkWorkspaceAccess(ctx, actor, p.WorkspaceID); err != nil {
+		return "", nil, err
+	}
 	if err := checkProjectScope(actor, p); err != nil {
 		return "", nil, err
 	}
 	if s.exporter == nil {
 		return "", nil, editor.ErrValidation("exporter", "剪映草稿构建器未配置")
 	}
-	zipBytes, err := s.exporter.BuildZip(*p)
+	zipBytes, err := s.exporter.BuildZip(ctx, *p)
 	if err != nil {
 		return "", nil, err
 	}

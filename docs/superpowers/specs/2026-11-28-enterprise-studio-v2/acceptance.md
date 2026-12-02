@@ -64,3 +64,21 @@
 
 1. **旧代码清退验证**：重构完成后，单机 JSON `FileStore`、`/model-config` 历史兼容层及抖音/TikTok/小红书发布代码完全移除；静态架构测试 `go test ./internal/architecture/...` 强制守护新分层零违规。
 2. **许可证合规门禁**：`go.mod`、`frontend/package.json` 与 `ai-workers/pyproject.toml` 全部直接与传递依赖不含 AGPL/GPL 传染库及 `insightface` 非商用包。
+3. **缺陷回归与增量验收（BUG-01..BUG-12 & T-601/T-606）**：
+   - 图像/画布：公开槽位交集约束与全批次入队前校验、工作空间切换即时清态与防竞态、历史参数完整复用与不兼容阻断、海报真实底图/Logo PNG 合成及持久化删除（按钮 + 键盘）。
+   - 漫剧/剪辑：系列/分集/设定/分镜全套删除与引脚清理、真实产物预览与人工选用、240s 持久化查询恢复、单轨定向拖放与片段编辑持久化、真实音视频预监与剪映真实媒体 ZIP 打包。
+   - 后台与桌面交互：`1280px–4K` 布局无整页横向溢出、长槽位编码固定首列可读与表内横向滚动、登录错误/会话过期/越权三态明确提示。
+
+---
+
+## 3. 本轮实测与基线留档（基线 `5924362` + 工作区修复）
+
+- **原审计报告基线保留**：`05f9c8b` 审计报告正文统计为 17 项（6 通过 / 4 部分通过 / 8 失败），报告明细表实际列出 18 项（5 通过 / 4 部分通过 / 9 失败）。
+- **已通过软件工程与本地真库实测项**：
+  - Go 后端 43 个核心与业务包全量单测与 HTTP 集成测试（含 `TestSuperAdminSystemConfigHTTP`、`TestWithOriginSetsVaryOriginWithoutOriginHeader`、T-601 分片上传、T-606 剪映真实媒体打包）。
+  - 前端 CI 全套门禁（`tsc -b`、`eslint . --max-warnings 0`、Vitest 26 文件 / 117 用例、`vite build`）。
+  - PostgreSQL 16 空库迁移（`0001..0011`，46 张表）与存量升级迁移（`enterprise_asset_versions` 回填与 `idx_ai_tasks_user_workspace_created` 索引创建）。
+  - 本地 Playwright + Chromium 实时前后端联调：`super_admin` 与 `designer` 双角色、多工作空间与空空间切换、`1280x800`/`1440x900`/`3840x2160(4K)` 桌面验收（以及 `1024x768`/`768x1024` 范围扩展项验证均无整页横向溢出），导出剪映 `.zip` 实测内含 `draft_content.json`、`draft_meta_info.json` 与 `assets/video/*.png` 真实媒体字节。
+- **因缺少外部环境而未现场实测项**：
+  - 真实商业大模型 / 生图 / 语音 / 数字人上游 API（本机未配置商业 API 密钥，已通过本地确定性适配与 HTTP Mock 测通调用链与 240s 超时/持久化状态机）。
+  - Windows 剪映专业版桌面端实际导入打开（本环境未安装剪映客户端，已完成 ZIP 结构、相对路径与真实可解码媒体字节检验）。

@@ -1,13 +1,28 @@
 package editorapp
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/mediaengine/jianying"
 )
+
+type fakeEditorBlob struct {
+	objects map[string][]byte
+}
+
+func (f fakeEditorBlob) GetStream(_ context.Context, key string) (io.ReadCloser, error) {
+	b, ok := f.objects[key]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
 
 type memEditorStore struct {
 	projects map[string]editor.Project
@@ -47,7 +62,14 @@ func (m *memEditorStore) UpdateProject(_ context.Context, p editor.Project) (*ed
 
 func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	store := newMemEditorStore()
-	svc := NewService(store, jianying.NewBuilder(), nil, nil)
+	blob := fakeEditorBlob{
+		objects: map[string][]byte{
+			"outputs/ws_demo/s1.mp4": {0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 1, 2, 3},
+			"outputs/ws_demo/s2.mp4": {0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 4, 5, 6},
+			"outputs/ws_demo/v1.wav": []byte("RIFF\x24\x00\x00\x00WAVEfmt audio1234"),
+		},
+	}
+	svc := NewService(store, jianying.NewBuilderWithBlob(blob), nil, nil)
 	ctx := context.Background()
 	actor := iam.SubjectContext{
 		UserID:        "u1",
@@ -73,8 +95,8 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	}
 
 	proj, err := svc.ImportFromDrama(ctx, actor, "ws_demo", "量子黎明 · 第1集", []DramaClipImport{
-		{ShotID: "sh1", Title: "镜头1", MediaURL: "s3://studio/s1.mp4", DurationMS: 3000, Dialogue: "开机自检完成。", VoiceID: "voice_corp_narrator"},
-		{ShotID: "sh2", Title: "镜头2", MediaURL: "s3://studio/s2.mp4", DurationMS: 3000},
+		{ShotID: "sh1", Title: "镜头1", MediaURL: "/api/v1/media/outputs/ws_demo/s1.mp4", DurationMS: 3000, Dialogue: "开机自检完成。", VoiceID: "voice_corp_narrator", VoiceAudioURL: "/api/v1/media/outputs/ws_demo/v1.wav"},
+		{ShotID: "sh2", Title: "镜头2", MediaURL: "/api/v1/media/outputs/ws_demo/s2.mp4", DurationMS: 3000},
 	})
 	if err != nil {
 		t.Fatalf("ImportFromDrama failed: %v", err)

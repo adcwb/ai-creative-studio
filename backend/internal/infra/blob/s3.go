@@ -345,6 +345,104 @@ func (s *S3Store) GetStream(ctx context.Context, key string) (io.ReadCloser, err
 	return resp.Body, nil
 }
 
+func (s *S3Store) Stat(ctx context.Context, key string) (ObjectInfo, error) {
+	cleanKey, err := normalizeObjectKey(key)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	targetURL := s.objectURL(cleanKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL.String(), nil)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	s.signRequest(req, emptySHA256Hex)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return ObjectInfo{}, os.ErrNotExist
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ObjectInfo{}, fmt.Errorf("s3 HEAD %s status %d", cleanKey, resp.StatusCode)
+	}
+	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	size := resp.ContentLength
+	if size < 0 {
+		if cl := strings.TrimSpace(resp.Header.Get("Content-Length")); cl != "" {
+			if n, parseErr := strconv.ParseInt(cl, 10, 64); parseErr == nil {
+				size = n
+			}
+		}
+	}
+	return ObjectInfo{
+		Key:         cleanKey,
+		ContentType: ct,
+		SizeBytes:   size,
+	}, nil
+}
+
+func (s *S3Store) GetRange(ctx context.Context, key string, start, end int64) (io.ReadCloser, ObjectInfo, error) {
+	if start < 0 || (end >= 0 && end < start) {
+		return nil, ObjectInfo{}, ErrInvalidRange
+	}
+	cleanKey, err := normalizeObjectKey(key)
+	if err != nil {
+		return nil, ObjectInfo{}, err
+	}
+	targetURL := s.objectURL(cleanKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL.String(), nil)
+	if err != nil {
+		return nil, ObjectInfo{}, err
+	}
+	rangeHeader := fmt.Sprintf("bytes=%d-", start)
+	if end >= 0 {
+		rangeHeader = fmt.Sprintf("bytes=%d-%d", start, end)
+	}
+	req.Header.Set("Range", rangeHeader)
+	s.signRequest(req, emptySHA256Hex)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, ObjectInfo{}, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = resp.Body.Close()
+		return nil, ObjectInfo{}, os.ErrNotExist
+	}
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		_ = resp.Body.Close()
+		return nil, ObjectInfo{}, ErrInvalidRange
+	}
+	if resp.StatusCode != http.StatusPartialContent && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_ = resp.Body.Close()
+		return nil, ObjectInfo{}, fmt.Errorf("s3 GET range %s status %d: %s", cleanKey, resp.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	totalSize := resp.ContentLength
+	if cr := strings.TrimSpace(resp.Header.Get("Content-Range")); cr != "" {
+		if slash := strings.LastIndexByte(cr, '/'); slash >= 0 {
+			if n, parseErr := strconv.ParseInt(strings.TrimSpace(cr[slash+1:]), 10, 64); parseErr == nil {
+				totalSize = n
+			}
+		}
+	}
+	return resp.Body, ObjectInfo{
+		Key:         cleanKey,
+		ContentType: ct,
+		SizeBytes:   totalSize,
+	}, nil
+}
+
 func (s *S3Store) Delete(ctx context.Context, key string) error {
 	cleanKey, err := normalizeObjectKey(key)
 	if err != nil {

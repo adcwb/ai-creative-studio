@@ -1,3 +1,4 @@
+import { Alert } from 'antd'
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useInRouterContext } from 'react-router-dom'
 import { ApiError } from '../api'
@@ -36,6 +37,7 @@ function AuthPageInner({
 }) {
   const { t } = useI18n()
   const session = useSessionStore((state) => state.session)
+  const expiredReason = useSessionStore((state) => state.expiredReason)
   const login = useSessionStore((state) => state.login)
   const register = useSessionStore((state) => state.register)
 
@@ -255,6 +257,16 @@ function AuthPageInner({
                   />
                 )}
               </StudioField>
+
+              {expiredReason && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  data-testid="auth-session-expired-banner"
+                  title={t('登录会话已失效')}
+                  description={t(expiredReason)}
+                />
+              )}
 
               {error !== undefined && <StudioError error={error} />}
 

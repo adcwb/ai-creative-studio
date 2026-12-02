@@ -155,4 +155,132 @@ describe('EditorStudioPage', () => {
     expect(createObjectUrlMock).toHaveBeenCalledTimes(1)
     expect(revokeObjectUrlMock).toHaveBeenCalledWith('blob:mock-jianying-zip')
   })
+
+  it('targets dropped asset to single track, edits/deletes clips persistently, renders real video preview, and resets on workspace switch', async () => {
+    let ws2Mode = false
+    let currentProj = {
+      id: 'ed_1',
+      workspace_id: 'ws_demo',
+      owner_user_id: 'u1',
+      dept_id: 'd1',
+      title: '多轨实测工程',
+      fps: 25,
+      width: 1920,
+      height: 1080,
+      ducking_json: { enabled: true, target_db: -14, attack_ms: 100, release_ms: 200 },
+      tracks_json: [
+        {
+          id: 'tr_v',
+          kind: 'video',
+          name: '主视频轨',
+          muted: false,
+          clips: [
+            { id: 'c1', label: '实拍片头', media_url: '/api/v1/media/outputs/ws_demo/v1.mp4', start_ms: 0, duration_ms: 4000, trim_in_ms: 0, trim_out_ms: 4000, volume: 1 },
+          ],
+        },
+        { id: 'tr_vo', kind: 'voice', name: '配音轨', muted: false, clips: [] },
+        { id: 'tr_bgm', kind: 'bgm', name: 'BGM 轨', muted: false, clips: [] },
+        {
+          id: 'tr_sub',
+          kind: 'subtitle',
+          name: '字幕轨',
+          muted: false,
+          clips: [
+            { id: 'sub1', label: '字幕1', start_ms: 0, duration_ms: 2000, trim_in_ms: 0, trim_out_ms: 2000, volume: 1, text: '初始字幕' },
+          ],
+        },
+      ],
+      created_at: '',
+      updated_at: '',
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/editor/projects?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({ items: [currentProj] })
+      }
+      if (url.endsWith('/api/v1/editor/projects?workspace_id=ws_empty') && method === 'GET') {
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_1') && method === 'GET') {
+        return Response.json(currentProj)
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_1') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { tracks_json?: typeof currentProj.tracks_json }
+        currentProj = { ...currentProj, tracks_json: body.tracks_json ?? currentProj.tracks_json }
+        return Response.json(currentProj)
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    function DynamicWsEditor() {
+      return (
+        <Routes>
+          <Route element={<Outlet context={{ activeWorkspace: { id: ws2Mode ? 'ws_empty' : 'ws_demo', name: 'Demo' } }} />}>
+            <Route path="/studio/editor" element={<EditorStudioPage />} />
+          </Route>
+        </Routes>
+      )
+    }
+
+    const { container, rerender } = render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/studio/editor']}>
+          <DynamicWsEditor />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('editor-clip-c1')).toBeTruthy())
+    // Real <video> element rendered for /api/v1/media/...mp4
+    const videoEl = container.querySelector('video')
+    expect(videoEl?.getAttribute('src')).toContain('/api/v1/media/outputs/ws_demo/v1.mp4')
+    expect(videoEl?.getAttribute('crossorigin')).toBe('use-credentials')
+
+    // Drop audio asset onto BGM track ONLY (tr_vo must remain empty)
+    const bgmTrack = screen.getByTestId('editor-track-tr_bgm')
+    fireEvent.drop(bgmTrack, {
+      dataTransfer: {
+        types: ['application/x-studio-asset'],
+        getData: () =>
+          JSON.stringify({
+            id: 'ast_bgm',
+            name: '品牌配乐',
+            kind: 'audio',
+            scope: 'self',
+            media_url: '/api/v1/media/assets/ws_demo/ast_bgm/v1.mp3',
+            locked_version: 1,
+          }),
+      },
+    })
+    await waitFor(() => expect(screen.getByText('品牌配乐')).toBeTruthy())
+    expect(currentProj.tracks_json.find((t) => t.id === 'tr_bgm')?.clips.length).toBe(1)
+    expect(currentProj.tracks_json.find((t) => t.id === 'tr_vo')?.clips.length).toBe(0)
+
+    // Edit subtitle clip via inspector
+    fireEvent.click(screen.getByTestId('editor-clip-sub1'))
+    fireEvent.change(screen.getByLabelText('时长 (ms)'), { target: { value: '3500' } })
+    fireEvent.change(screen.getByLabelText('字幕文本'), { target: { value: '已保存新字幕' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存片段修改' }))
+    await waitFor(() => expect(screen.getAllByText('已保存新字幕').length).toBeGreaterThanOrEqual(2))
+    expect(currentProj.tracks_json.find((t) => t.id === 'tr_sub')?.clips[0].duration_ms).toBe(3500)
+
+    // Delete subtitle clip
+    fireEvent.click(screen.getByTestId('editor-clip-sub1'))
+    fireEvent.click(screen.getByRole('button', { name: '删除片段' }))
+    await waitFor(() => expect(screen.queryByTestId('editor-clip-sub1')).toBeNull())
+
+    // Switch to empty workspace -> immediately clears activeProject and shows empty state
+    ws2Mode = true
+    rerender(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/studio/editor']}>
+          <DynamicWsEditor />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+    await waitFor(() => expect(screen.getByText('暂无剪辑工程')).toBeTruthy())
+  })
 })

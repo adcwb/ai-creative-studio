@@ -1,3 +1,4 @@
+import { isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import type { DuckingConfig, TimelineClip, TimelineTrack } from '../../services/editor'
 
 export function computeTotalDurationMS(tracks: TimelineTrack[]): number {
@@ -70,86 +71,78 @@ export function findActivePreviewAtTime(
 }
 
 /**
- * Lightweight WebAudio monitor engine synchronizing voice presence and BGM ducking gain in real time.
+ * Real HTML5 Audio monitor engine playing voice/bgm track URLs with trim offset and BGM ducking gain.
  */
 export class TimelinePreviewAudioEngine {
-  private ctx: AudioContext | null = null
-  private voiceGain: GainNode | null = null
-  private bgmGain: GainNode | null = null
-  private voiceOsc: OscillatorNode | null = null
-  private bgmOsc: OscillatorNode | null = null
+  private voiceAudio: HTMLAudioElement | null = null
+  private voiceSrc = ''
+  private bgmAudio: HTMLAudioElement | null = null
+  private bgmSrc = ''
   private running = false
 
   start(): void {
-    if (this.running) return
-    const AudioCtx =
-      typeof globalThis !== 'undefined'
-        ? (globalThis as { AudioContext?: typeof AudioContext }).AudioContext
-        : undefined
-    if (!AudioCtx) {
-      this.running = true
-      return
-    }
-    try {
-      const ctx = new AudioCtx()
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {})
-      }
-      const voiceGain = ctx.createGain()
-      const bgmGain = ctx.createGain()
-      voiceGain.gain.value = 0
-      bgmGain.gain.value = 0
-
-      const voiceOsc = ctx.createOscillator()
-      voiceOsc.type = 'sine'
-      voiceOsc.frequency.value = 260
-      voiceOsc.connect(voiceGain)
-      voiceGain.connect(ctx.destination)
-
-      const bgmOsc = ctx.createOscillator()
-      bgmOsc.type = 'triangle'
-      bgmOsc.frequency.value = 165
-      bgmOsc.connect(bgmGain)
-      bgmGain.connect(ctx.destination)
-
-      voiceOsc.start()
-      bgmOsc.start()
-
-      this.ctx = ctx
-      this.voiceGain = voiceGain
-      this.bgmGain = bgmGain
-      this.voiceOsc = voiceOsc
-      this.bgmOsc = bgmOsc
-      this.running = true
-    } catch {
-      this.running = false
-    }
+    this.running = true
   }
 
-  updateMix(frame: ActivePreviewFrame | null): void {
-    if (!this.running || !this.ctx || !this.voiceGain || !this.bgmGain || !frame) return
-    const now = this.ctx.currentTime
-    const targetVoice = frame.voiceClip ? 0.035 : 0
-    const targetBgm = frame.bgmClip ? 0.03 * frame.bgmGain : 0
-    this.voiceGain.gain.setTargetAtTime(targetVoice, now, 0.03)
-    this.bgmGain.gain.setTargetAtTime(targetBgm, now, 0.04)
+  private syncChannel(
+    current: HTMLAudioElement | null,
+    currentSrc: string,
+    clip: TimelineClip | null,
+    volumeMultiplier: number,
+    playheadMs: number,
+  ): { audio: HTMLAudioElement | null; src: string } {
+    if (!this.running || !clip || !isRenderableMediaUrl(clip.media_url) || typeof Audio === 'undefined') {
+      if (current) {
+        current.pause()
+      }
+      return { audio: null, src: '' }
+    }
+    const url = resolveMediaUrl(clip.media_url)
+    let el = current
+    let src = currentSrc
+    if (!el || src !== url) {
+      if (el) el.pause()
+      el = new Audio(url)
+      el.crossOrigin = 'use-credentials'
+      src = url
+    }
+    el.volume = Math.max(0, Math.min(1, (clip.volume ?? 1) * volumeMultiplier))
+    const targetSec = Math.max(0, (playheadMs - clip.start_ms + (clip.trim_in_ms ?? 0)) / 1000)
+    if (Number.isFinite(el.currentTime) && Math.abs(el.currentTime - targetSec) > 0.35) {
+      try {
+        el.currentTime = targetSec
+      } catch {
+        // ignore seek before metadata loaded
+      }
+    }
+    if (el.paused) {
+      void el.play().catch(() => {})
+    }
+    return { audio: el, src }
+  }
+
+  updateMix(frame: ActivePreviewFrame | null, playheadMs = 0): void {
+    if (!this.running || !frame) return
+    const v = this.syncChannel(this.voiceAudio, this.voiceSrc, frame.voiceClip, 1, playheadMs)
+    this.voiceAudio = v.audio
+    this.voiceSrc = v.src
+
+    const b = this.syncChannel(this.bgmAudio, this.bgmSrc, frame.bgmClip, frame.bgmGain, playheadMs)
+    this.bgmAudio = b.audio
+    this.bgmSrc = b.src
   }
 
   stop(): void {
     this.running = false
-    try {
-      this.voiceOsc?.stop()
-      this.bgmOsc?.stop()
-    } catch {
-      // ignore already stopped oscillators
+    if (this.voiceAudio) {
+      this.voiceAudio.pause()
+      this.voiceAudio = null
+      this.voiceSrc = ''
     }
-    this.voiceOsc = null
-    this.bgmOsc = null
-    this.voiceGain = null
-    this.bgmGain = null
-    if (this.ctx) {
-      void this.ctx.close().catch(() => {})
-      this.ctx = null
+    if (this.bgmAudio) {
+      this.bgmAudio.pause()
+      this.bgmAudio = null
+      this.bgmSrc = ''
     }
   }
 }

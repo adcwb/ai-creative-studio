@@ -76,12 +76,35 @@ type AssetPinRef struct {
 }
 
 type ShotCandidate struct {
-	ID       string `json:"id"`
-	TaskID   string `json:"task_id"`
-	SlotCode string `json:"slot_code"`
-	MediaURL string `json:"media_url"`
-	Seed     int64  `json:"seed,omitempty"`
-	Selected bool   `json:"selected"`
+	ID           string    `json:"id"`
+	TaskID       string    `json:"task_id"`
+	SlotCode     string    `json:"slot_code"`
+	Kind         string    `json:"kind,omitempty"`   // image | video
+	Status       string    `json:"status,omitempty"` // queued | running | succeeded | failed
+	ErrorMessage string    `json:"error_message,omitempty"`
+	ModelCode    string    `json:"model_code,omitempty"`
+	MediaURL     string    `json:"media_url"`
+	Seed         int64     `json:"seed,omitempty"`
+	Selected     bool      `json:"selected"`
+	CreatedAt    time.Time `json:"created_at,omitempty"`
+}
+
+type GenerationRun struct {
+	ID              string     `json:"id"`
+	WorkspaceID     string     `json:"workspace_id"`
+	SeriesID        string     `json:"series_id"`
+	EpisodeID       string     `json:"episode_id,omitempty"`
+	Kind            string     `json:"kind"`   // script | storyboard
+	Status          string     `json:"status"` // running | succeeded | failed
+	PromptSummary   string     `json:"prompt_summary,omitempty"`
+	ModelCode       string     `json:"model_code,omitempty"`
+	ResultEpisodeID string     `json:"result_episode_id,omitempty"`
+	ShotCount       int        `json:"shot_count,omitempty"`
+	ErrorMessage    string     `json:"error_message,omitempty"`
+	CreatedBy       string     `json:"created_by,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"`
 }
 
 type Shot struct {

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/canvasapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/canvas"
@@ -248,6 +249,9 @@ func handleGenerateCanvasMultiModel(svc *canvasapp.Service) http.HandlerFunc {
 		if !DecodeJSON(w, r, &body) {
 			return
 		}
+		if hdrKey := strings.TrimSpace(r.Header.Get("Idempotency-Key")); hdrKey != "" && strings.TrimSpace(body.IdempotencyKey) == "" {
+			body.IdempotencyKey = hdrKey
+		}
 		res, err := svc.GenerateMultiModel(r.Context(), subj, r.PathValue("id"), body)
 		if err != nil {
 			writeCanvasError(w, err)
@@ -271,12 +275,12 @@ func handleCanvasInpaint(svc *canvasapp.Service) http.HandlerFunc {
 		if !DecodeJSON(w, r, &body) {
 			return
 		}
-		taskID, err := svc.SubmitInpaintOrCutout(r.Context(), subj, r.PathValue("id"), r.PathValue("nodeId"), body)
+		res, err := svc.SubmitInpaintOrCutout(r.Context(), subj, r.PathValue("id"), r.PathValue("nodeId"), body)
 		if err != nil {
 			writeCanvasError(w, err)
 			return
 		}
-		WriteJSON(w, http.StatusCreated, map[string]any{"task_id": taskID})
+		WriteJSON(w, http.StatusCreated, res)
 	}
 }
 

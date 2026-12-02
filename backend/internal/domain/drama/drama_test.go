@@ -72,8 +72,12 @@ func TestSplitScriptParagraphsAndContinuity(t *testing.T) {
 		t.Fatalf("expected 0 conflicts after repair, got %+v", got)
 	}
 
+	shots[0].Candidates = []ShotCandidate{
+		{ID: "cand_1", TaskID: "t_1", SlotCode: "drama.shot_image", Status: "succeeded", MediaURL: "/api/v1/media/outputs/ws_1/t_1.png", Selected: true},
+	}
+	shots[0].SelectedCandidateID = "cand_1"
 	clips := BuildPushClips(shots, assets)
-	if len(clips) != 1 || clips[0].DurationMS != 4500 || clips[0].VoiceID != "voice_corp_narrator" {
+	if len(clips) != 1 || clips[0].DurationMS != 4500 || clips[0].VoiceID != "voice_corp_narrator" || clips[0].MediaURL != "/api/v1/media/outputs/ws_1/t_1.png" {
 		t.Fatalf("unexpected push clips: %+v", clips)
 	}
 }

@@ -77,10 +77,18 @@ const messages: Record<string, string> = {
   '登录': 'Sign in',
   '企业SSO登录': 'Enterprise SSO sign-in',
   '该邮箱域名不在允许注册的白名单内': 'This email domain is not on the registration allowlist.',
+  '允许注册域名': 'Allowed registration domains',
   '注册成功，已进入待分配部门': 'Registration succeeded. Assigned to pending department.',
   'Phase 1 桌面基础框架就绪': 'Phase 1 Desktop Foundation Ready',
-  '允许注册域名': 'Allowed domains',
   '编辑': 'Edit',
+  // BUG-12 distinct auth / session / permission errors
+  '账号或密码错误': 'Invalid credentials',
+  '请检查企业邮箱或密码后重试。': 'Check your corporate email or password and try again.',
+  '登录会话已失效': 'Session expired',
+  '当前登录凭证已过期或退出，请重新登录。': 'Your session has expired or signed out. Please sign in again.',
+  '登录尝试过于频繁': 'Too many sign-in attempts',
+  '请稍候片刻再试，避免触发安全限流。': 'Please wait a moment before trying again.',
+  '当前账号登录会话已过期，请重新登录以继续工作。': 'Your login session has expired. Sign in again to continue.',
 }
 
 export default messages

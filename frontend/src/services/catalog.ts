@@ -332,10 +332,26 @@ export function updateSlotBinding(
   })
 }
 
-export async function listOwnTasks(status?: string): Promise<TaskItem[]> {
-  const query = status ? `?status=${encodeURIComponent(status)}` : ''
-  const res = await request<{ items: TaskItem[] }>(`/tasks${query}`)
-  return res.items
+export interface ListTasksOptions {
+  status?: string
+  workspaceId?: string
+  limit?: number
+}
+
+export async function listOwnTasks(
+  statusOrOptions?: string | ListTasksOptions,
+): Promise<TaskItem[]> {
+  const opts: ListTasksOptions =
+    typeof statusOrOptions === 'string'
+      ? { status: statusOrOptions }
+      : (statusOrOptions ?? {})
+  const params = new URLSearchParams()
+  if (opts.workspaceId) params.set('workspace_id', opts.workspaceId)
+  if (opts.status) params.set('status', opts.status)
+  if (opts.limit && opts.limit > 0) params.set('limit', String(opts.limit))
+  const qs = params.toString()
+  const res = await request<{ items: TaskItem[] }>(`/tasks${qs ? `?${qs}` : ''}`)
+  return res.items ?? []
 }
 
 export function getTask(id: string): Promise<TaskItem> {

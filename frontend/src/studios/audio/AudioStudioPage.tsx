@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
+import { isLegacyS3Url, isRenderableMediaUrl } from '../../api'
+import { MediaUploadButton } from '../../components/MediaUploadButton'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
@@ -444,12 +446,49 @@ export function AudioStudioPage() {
               </StudioField>
               <StudioField label={t('参考干声地址 (5-15 秒)')} required>
                 {(props) => (
-                  <StudioInput
-                    {...props}
-                    value={refAudioUrl}
-                    onChange={setRefAudioUrl}
-                    placeholder="s3://studio/voices/sample-8s.wav"
-                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <StudioInput
+                      {...props}
+                      value={refAudioUrl}
+                      onChange={setRefAudioUrl}
+                      placeholder="/api/v1/media/assets/..."
+                    />
+                    <MediaUploadButton
+                      workspaceId={workspaceId}
+                      kind="audio"
+                      scope={voiceScope}
+                      accept="audio/*"
+                      testId="voice-audio-upload"
+                      onError={setError}
+                      onUploaded={(asset, file) => {
+                        setRefAudioUrl(asset.media_url)
+                        setVoiceName((prev) => prev.trim() || asset.name)
+                        if (
+                          typeof Audio !== 'undefined' &&
+                          typeof URL !== 'undefined' &&
+                          typeof URL.createObjectURL === 'function'
+                        ) {
+                          const probeUrl = URL.createObjectURL(file)
+                          const audio = new Audio(probeUrl)
+                          audio.addEventListener('loadedmetadata', () => {
+                            if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                              setRefDuration(String(Math.max(1, Math.min(30, Math.round(audio.duration)))))
+                            }
+                            URL.revokeObjectURL(probeUrl)
+                          })
+                          audio.addEventListener('error', () => URL.revokeObjectURL(probeUrl))
+                        }
+                      }}
+                    />
+                    {isLegacyS3Url(refAudioUrl) && (
+                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                        {t('旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件')}
+                      </div>
+                    )}
+                    {isRenderableMediaUrl(refAudioUrl) && (
+                      <WaveformPreview seed={voiceName || refAudioUrl} audioUrl={refAudioUrl} />
+                    )}
+                  </div>
                 )}
               </StudioField>
               <StudioField label={t('参考音频时长（秒）')} required>
@@ -752,12 +791,30 @@ export function AudioStudioPage() {
               </StudioField>
               <StudioField label={t('音视频文件地址')} required>
                 {(props) => (
-                  <StudioInput
-                    {...props}
-                    value={asrMediaUrl}
-                    onChange={setAsrMediaUrl}
-                    placeholder="s3://studio/media/keynote.mp4"
-                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <StudioInput
+                      {...props}
+                      value={asrMediaUrl}
+                      onChange={setAsrMediaUrl}
+                      placeholder="/api/v1/media/assets/..."
+                    />
+                    <MediaUploadButton
+                      workspaceId={workspaceId}
+                      kind="audio"
+                      accept="audio/*,video/*"
+                      testId="asr-media-upload"
+                      onError={setError}
+                      onUploaded={(asset) => {
+                        setAsrMediaUrl(asset.media_url)
+                        setAsrTitle((prev) => prev.trim() || asset.name)
+                      }}
+                    />
+                    {isLegacyS3Url(asrMediaUrl) && (
+                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                        {t('旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件')}
+                      </div>
+                    )}
+                  </div>
                 )}
               </StudioField>
               <StudioField label={t('热词词表（逗号分隔）')}>

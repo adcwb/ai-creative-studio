@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/assetapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/healthapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/iamapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/asset"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
@@ -224,12 +226,18 @@ func (s *mockCatalogStore) GetTask(_ context.Context, id string) (*catalog.Task,
 	}
 	return &t, nil
 }
-func (s *mockCatalogStore) ListTasks(_ context.Context, userIDFilter, _ string, _ int) ([]catalog.Task, error) {
+func (s *mockCatalogStore) ListTasks(_ context.Context, userIDFilter, workspaceFilter, statusFilter string, _ int) ([]catalog.Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []catalog.Task
 	for _, t := range s.tasks {
 		if userIDFilter != "" && t.UserID != userIDFilter {
+			continue
+		}
+		if workspaceFilter != "" && t.WorkspaceID != workspaceFilter {
+			continue
+		}
+		if statusFilter != "" && string(t.Status) != statusFilter {
 			continue
 		}
 		out = append(out, t)
@@ -683,7 +691,7 @@ func TestPhase2DiscoverProviderModelsHTTP(t *testing.T) {
 }
 
 func TestSuperAdminSystemConfigHTTP(t *testing.T) {
-	t.Setenv("STUDIO_CONFIG_FILE", filepath.Join(t.TempDir(), "backend-config.json"))
+	t.Setenv("STUDIO_CONFIG_FILE", filepath.Join(t.TempDir(), "cfg", "backend-config.json"))
 	t.Setenv("AUTH_ALLOW_REGISTRATION", "true")
 	if err := deployconfig.Load(); err != nil {
 		t.Fatalf("deployconfig.Load failed: %v", err)
@@ -905,10 +913,36 @@ func TestMediaStreamingAndDeleteTaskEndpoints(t *testing.T) {
 		},
 	}
 
-	// Authenticated media access streams the image
+	// Authenticated media access streams the image and advertises Accept-Ranges
 	mediaRec := doReq(http.MethodGet, "/api/v1/media/outputs/ws_demo/tsk_media_1.png", "", sessionCookie, "")
 	if mediaRec.Code != http.StatusOK || !strings.HasPrefix(mediaRec.Header().Get("Content-Type"), "image/png") {
 		t.Fatalf("expected 200 image/png, got %d ct=%q", mediaRec.Code, mediaRec.Header().Get("Content-Type"))
+	}
+	if mediaRec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("expected Accept-Ranges: bytes, got %q", mediaRec.Header().Get("Accept-Ranges"))
+	}
+
+	// HTTP Range request returns 206 Partial Content
+	rangeReq := httptest.NewRequest(http.MethodGet, "/api/v1/media/outputs/ws_demo/tsk_media_1.png", nil)
+	rangeReq.AddCookie(sessionCookie)
+	rangeReq.Header.Set("Range", "bytes=0-3")
+	rangeRec := httptest.NewRecorder()
+	router.ServeHTTP(rangeRec, rangeReq)
+	if rangeRec.Code != http.StatusPartialContent || rangeRec.Body.String() != "\x89PNG" {
+		t.Fatalf("expected 206 Partial Content with PNG header, got %d %q", rangeRec.Code, rangeRec.Body.String())
+	}
+
+	// Workspace task filtering (BUG-04)
+	catStore.tasks["tsk_other_ws"] = catalog.Task{
+		ID:          "tsk_other_ws",
+		UserID:      sess.User.ID,
+		WorkspaceID: "ws_other",
+		SlotCode:    "canvas.image_fast",
+		Status:      catalog.TaskSucceeded,
+	}
+	wsRec := doReq(http.MethodGet, "/api/v1/tasks?workspace_id=ws_demo", "", sessionCookie, "")
+	if wsRec.Code != http.StatusOK || strings.Contains(wsRec.Body.String(), "tsk_other_ws") || !strings.Contains(wsRec.Body.String(), "tsk_media_1") {
+		t.Fatalf("expected workspace_id=ws_demo filtering, got %d %s", wsRec.Code, wsRec.Body.String())
 	}
 
 	// Delete task deletes DB record and removes S3/blob key
@@ -922,5 +956,319 @@ func TestMediaStreamingAndDeleteTaskEndpoints(t *testing.T) {
 	afterDelMedia := doReq(http.MethodGet, "/api/v1/media/outputs/ws_demo/tsk_media_1.png", "", sessionCookie, "")
 	if afterDelMedia.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 after deleting task media, got %d", afterDelMedia.Code)
+	}
+}
+
+type httpAssetUploadStore struct {
+	mu       sync.Mutex
+	items    []asset.Asset
+	versions map[string][]asset.AssetVersion
+	sessions map[string]asset.UploadSession
+	parts    map[string]map[int]asset.UploadPart
+}
+
+func newHTTPAssetUploadStore() *httpAssetUploadStore {
+	return &httpAssetUploadStore{
+		versions: map[string][]asset.AssetVersion{},
+		sessions: map[string]asset.UploadSession{},
+		parts:    map[string]map[int]asset.UploadPart{},
+	}
+}
+
+func (s *httpAssetUploadStore) ListAssets(_ context.Context, wsID string) ([]asset.Asset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []asset.Asset
+	for _, a := range s.items {
+		if wsID == "" || a.WorkspaceID == wsID || a.ScopeLevel >= 2 {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (s *httpAssetUploadStore) CreateAsset(_ context.Context, a asset.Asset) (*asset.Asset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items = append(s.items, a)
+	return &a, nil
+}
+
+func (s *httpAssetUploadStore) GetAssetByID(_ context.Context, id string) (*asset.Asset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.items {
+		if s.items[i].ID == id {
+			c := s.items[i]
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *httpAssetUploadStore) GetAssetByMediaKey(_ context.Context, key string) (*asset.Asset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clean := strings.TrimPrefix(strings.TrimSpace(key), "/")
+	mediaURL := "/api/v1/media/" + clean
+	for i := range s.items {
+		if s.items[i].StorageKey == clean || s.items[i].MediaURL == mediaURL {
+			c := s.items[i]
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *httpAssetUploadStore) DeleteAsset(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.items[:0]
+	for _, it := range s.items {
+		if it.ID != id {
+			next = append(next, it)
+		}
+	}
+	s.items = next
+	return nil
+}
+
+func (s *httpAssetUploadStore) CreateUploadSession(_ context.Context, sess asset.UploadSession) (*asset.UploadSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[sess.ID] = sess
+	return &sess, nil
+}
+
+func (s *httpAssetUploadStore) GetUploadSession(_ context.Context, id string) (*asset.UploadSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return nil, nil
+	}
+	return &sess, nil
+}
+
+func (s *httpAssetUploadStore) ListUploadParts(_ context.Context, id string) ([]asset.UploadPart, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []asset.UploadPart
+	for _, p := range s.parts[id] {
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func (s *httpAssetUploadStore) UpsertUploadPart(_ context.Context, part asset.UploadPart) (*asset.UploadPart, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.parts[part.UploadID] == nil {
+		s.parts[part.UploadID] = map[int]asset.UploadPart{}
+	}
+	s.parts[part.UploadID][part.PartNumber] = part
+	return &part, nil
+}
+
+func (s *httpAssetUploadStore) UpdateUploadSessionStatus(_ context.Context, id string, st asset.UploadStatus, updatedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[id]; ok {
+		sess.Status = st
+		sess.UpdatedAt = updatedAt
+		s.sessions[id] = sess
+	}
+	return nil
+}
+
+func (s *httpAssetUploadStore) CompleteUploadSession(_ context.Context, id string, finalAsset asset.Asset, version asset.AssetVersion) (*asset.Asset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items = append(s.items, finalAsset)
+	s.versions[finalAsset.ID] = append(s.versions[finalAsset.ID], version)
+	if sess, ok := s.sessions[id]; ok {
+		sess.Status = asset.UploadStatusCompleted
+		sess.AssetID = finalAsset.ID
+		sess.AssetVersion = version.Version
+		s.sessions[id] = sess
+	}
+	return &finalAsset, nil
+}
+
+type httpBlobAdapter struct {
+	store *memMediaStore
+}
+
+func (b httpBlobAdapter) PutStream(_ context.Context, key string, r io.Reader, _ string) (assetapp.BlobObjectInfo, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return assetapp.BlobObjectInfo{}, err
+	}
+	b.store.mu.Lock()
+	b.store.objects[key] = data
+	b.store.mu.Unlock()
+	return assetapp.BlobObjectInfo{Key: key, ContentType: "application/octet-stream", SizeBytes: int64(len(data))}, nil
+}
+
+func (b httpBlobAdapter) GetStream(ctx context.Context, key string) (io.ReadCloser, error) {
+	return b.store.GetStream(ctx, key)
+}
+
+func (b httpBlobAdapter) Stat(_ context.Context, key string) (assetapp.BlobObjectInfo, error) {
+	b.store.mu.Lock()
+	defer b.store.mu.Unlock()
+	data, ok := b.store.objects[key]
+	if !ok {
+		return assetapp.BlobObjectInfo{}, os.ErrNotExist
+	}
+	return assetapp.BlobObjectInfo{Key: key, SizeBytes: int64(len(data))}, nil
+}
+
+func (b httpBlobAdapter) Delete(ctx context.Context, key string) error {
+	return b.store.Delete(ctx, key)
+}
+
+func TestAssetChunkedUploadAndDeleteHTTP(t *testing.T) {
+	repo := newHTTPMockRepo()
+	hasher, err := crypto.NewArgon2HasherWithParams(crypto.Argon2Params{
+		Memory: 4096, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.seedSuperAdmin(t, hasher)
+
+	regEnabled := true
+	iamSvc := iamapp.NewService(repo, hasher, httpTestTokens{}, HashSessionToken, iamapp.Config{
+		RegistrationEnabledOverride: &regEnabled,
+		AllowedEmailDomainsOverride: []string{"corp.test"},
+		SessionTTL:                  SessionCookieTTL,
+	})
+
+	media := &memMediaStore{objects: map[string][]byte{}}
+	assetStore := newHTTPAssetUploadStore()
+	assetSvc := assetapp.NewService(assetStore, httpTestTokens{})
+	assetSvc.SetBlobTransfer(httpBlobAdapter{store: media})
+
+	router := NewRouter(RouterConfig{
+		HealthService:  healthapp.NewService("v2-test", nil),
+		IAMService:     iamSvc,
+		AssetService:   assetSvc,
+		MediaStore:     media,
+		TrustedOrigins: testTrustedOrigins(t),
+		SecureCookie:   false,
+	})
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"identifier":"admin@corp.test","password":"super-admin-password-2026"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	router.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == SessionCookieName {
+			sessionCookie = c
+		}
+	}
+	var sess iamapp.SessionPayload
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &sess)
+
+	wavBytes := append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), []byte("1234567890")...)
+	initReq := httptest.NewRequest(http.MethodPost, "/api/v1/assets/uploads", strings.NewReader(fmt.Sprintf(
+		`{"workspace_id":"ws_demo","scope":"self","kind":"audio","name":"人声样本","filename":"voice.wav","total_size":%d,"chunk_size":14}`,
+		len(wavBytes),
+	)))
+	initReq.Header.Set("Content-Type", "application/json")
+	initReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+	initReq.AddCookie(sessionCookie)
+	initRec := httptest.NewRecorder()
+	router.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/assets/uploads failed: %d %s", initRec.Code, initRec.Body.String())
+	}
+	var detail asset.UploadSessionDetail
+	_ = json.Unmarshal(initRec.Body.Bytes(), &detail)
+
+	// Upload parts 1 and 2
+	for idx, chunk := range [][]byte{wavBytes[:14], wavBytes[14:]} {
+		partNum := idx + 1
+		putReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/v1/assets/uploads/%s/parts/%d", detail.Session.ID, partNum), bytes.NewReader(chunk))
+		putReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+		putReq.AddCookie(sessionCookie)
+		putRec := httptest.NewRecorder()
+		router.ServeHTTP(putRec, putReq)
+		if putRec.Code != http.StatusOK {
+			t.Fatalf("PUT part %d failed: %d %s", partNum, putRec.Code, putRec.Body.String())
+		}
+	}
+
+	// Complete upload
+	compReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/assets/uploads/%s/complete", detail.Session.ID), strings.NewReader("{}"))
+	compReq.Header.Set("Content-Type", "application/json")
+	compReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+	compReq.AddCookie(sessionCookie)
+	compRec := httptest.NewRecorder()
+	router.ServeHTTP(compRec, compReq)
+	if compRec.Code != http.StatusCreated {
+		t.Fatalf("POST complete failed: %d %s", compRec.Code, compRec.Body.String())
+	}
+	var created asset.Asset
+	_ = json.Unmarshal(compRec.Body.Bytes(), &created)
+	if created.ContentType != "audio/wav" || !strings.HasPrefix(created.MediaURL, "/api/v1/media/assets/ws_demo/") {
+		t.Fatalf("unexpected completed asset: %+v", created)
+	}
+
+	// Fetch media
+	getMediaReq := httptest.NewRequest(http.MethodGet, created.MediaURL, nil)
+	getMediaReq.AddCookie(sessionCookie)
+	getMediaRec := httptest.NewRecorder()
+	router.ServeHTTP(getMediaRec, getMediaReq)
+	if getMediaRec.Code != http.StatusOK || !bytes.Equal(getMediaRec.Body.Bytes(), wavBytes) {
+		t.Fatalf("expected uploaded wav bytes, got %d len=%d", getMediaRec.Code, getMediaRec.Body.Len())
+	}
+
+	// Delete asset
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+created.ID, nil)
+	delReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+	delReq.AddCookie(sessionCookie)
+	delRec := httptest.NewRecorder()
+	router.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE asset failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+}
+
+func TestWithOriginSetsVaryOriginWithoutOriginHeader(t *testing.T) {
+	router := NewRouter(RouterConfig{})
+
+	// Non-CORS request (no Origin header) must still include Vary: Origin so browser caches never reuse '*' for CORS requests.
+	reqNoOrigin := httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil)
+	recNoOrigin := httptest.NewRecorder()
+	router.ServeHTTP(recNoOrigin, reqNoOrigin)
+	if recNoOrigin.Code != http.StatusOK {
+		t.Fatalf("healthz status = %d", recNoOrigin.Code)
+	}
+	if !strings.Contains(strings.ToLower(strings.Join(recNoOrigin.Header().Values("Vary"), ",")), "origin") {
+		t.Fatalf("expected Vary: Origin even without Origin header, got %v", recNoOrigin.Header().Values("Vary"))
+	}
+	if got := recNoOrigin.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("expected wildcard ACAO without Origin, got %q", got)
+	}
+
+	// CORS credentialed request echoes Origin and exposes Range headers.
+	reqOrigin := httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil)
+	reqOrigin.Header.Set("Origin", "http://localhost:5173")
+	recOrigin := httptest.NewRecorder()
+	router.ServeHTTP(recOrigin, reqOrigin)
+	if got := recOrigin.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("expected echoed ACAO, got %q", got)
+	}
+	if got := recOrigin.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("expected ACAC true, got %q", got)
+	}
+	if !strings.Contains(recOrigin.Header().Get("Access-Control-Expose-Headers"), "Content-Range") {
+		t.Fatalf("expected Content-Range exposed, got %q", recOrigin.Header().Get("Access-Control-Expose-Headers"))
 	}
 }

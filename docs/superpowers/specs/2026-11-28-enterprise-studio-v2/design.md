@@ -292,3 +292,7 @@ sequenceDiagram
 6. **页面自主注册制（无本地账号导入）**：禁止 CSV/Excel 批量导入本地账号；员工统一通过 Web 注册页自主填写信息完成注册（Argon2id 密码哈希，支持配置允许注册的企业邮箱域名后缀），注册后默认进入“待归属部门”并获得基础创作权限，再由管理员在后台调整其所属部门树节点、跨部门项目组与角色（空库仅保留初始超级管理员引导）。
 7. **纯 PC 桌面大屏体验（移除 `antd-mobile` 与手机适配包袱）**：100% 面向企业设计师桌面显示器（`1280px` 至 `4K` 宽屏浏览器）设计面板比例、快捷键与画布/多轨时间轴交互，彻底移除 `antd-mobile` 依赖及手机 390px 窄屏双套弹窗与测试矩阵。
 8. **Skill 安全执行边界**：平台内的 `SKILL.md` 技能包采用“声明式指令 + JSON Schema 输入契约 + 已授权 Eino 领域工具 / MCP 工具 / ComfyUI 工作流模板组合”执行，禁止通过上传 Skill 包在 Go 核心宿主机上直接执行任意 Shell/Python 脚本。
+9. **2026-12 交付加固补充**：
+   - `0011_studio_v2_audit_fixes.sql` 新增 `studio_upload_sessions`、`studio_upload_parts`、`enterprise_asset_versions`、`drama_generation_runs` 与 `idx_ai_tasks_user_workspace_created` 索引。
+   - 漫剧异步生成与 240s 剧本/分镜生成：入队不写入占位 `s3://` 地址，轮询 `ai_tasks` 真实产物后支持人工 `select-candidate`；`generate-script`/`generate-storyboard` 使用 `WithoutCancel` + 240s 上下文并在 `drama_generation_runs` 持久化执行态与失败详情。
+   - 剪映草稿包（T-606）：`jianying.Builder` 通过 `BlobReader` 从对象存储流式打包真实图片/音视频字节，拒绝 `s3://` 占位路径，按实际媒体格式区分 `"photo"`/`"video"`/`"sound"` 并确定性排序 ZIP 条目。

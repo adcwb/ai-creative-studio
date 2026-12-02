@@ -83,3 +83,5 @@
 - **NFR-02 MUST（清洁架构边界测试）**：后端延续并收紧 `internal/architecture` 依赖方向自动测试：`cmd → bootstrap / api / worker → application (按领域拆分用例服务) → domain (纯业务规则零外部 SDK) / infrastructure (pg, s3, eino, mcp, compute)`；单包文件数控制在合理内聚规模，彻底消除原 `application/` 399 文件单体泥球。
 - **NFR-03 MUST（安全与密文治理）**：模型 API Key、MCP 凭据与 SSO 密钥使用部署注入的 KEK（AES-256-GCM）信封加密落库，API 响应、日志与审计记录永不回显明文；Cookie 会话强制 HttpOnly + CSRF 双重校验 + 严格可信 Origin 白名单（修复旧版回显任意非空 Origin 的隐患）。
 - **NFR-04 MUST（版权与许可证洁净）**：CI 增加第三方依赖许可证扫描检查，禁止引入 AGPL/GPL 库进入 Go/React 产物，Python `ai-workers` 严禁引入 `InsightFace` 等非商用限制包。
+- **FR-UPLOAD-01（T-601 分片上传与不可变版本登记）**：企业资产抽屉、声音实验室与数字人演播厅支持本地文件选择、分片 SHA-256 校验、断点续传（`POST/GET/PUT/POST-complete/DELETE /api/v1/assets/uploads*`），并在对象存储 `Stat` 校验可读后原子写入 `enterprise_assets` 与 `enterprise_asset_versions`；媒体流 `/api/v1/media/{key}` 执行工作空间/五级隔离校验并支持 `HTTP Range`（`206 Partial Content`）。
+- **FR-ERROR-01（语义错误区分）**：`401 authentication_failed`（凭证错误）、`401 authentication_required` / `403 csrf_denied`（会话失效）与 `403 permission_denied`（权限不足）各自呈现准确标题与恢复指引，并保留 `code` 与 `request_id`/`correlation_id`。

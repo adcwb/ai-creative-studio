@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
+import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
@@ -52,22 +53,25 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const modelLabel = String(raw.model_label ?? '')
   const latencyMs = typeof raw.latency_ms === 'number' ? raw.latency_ms : null
   const taskStatus = String(raw.status ?? '')
+  const errorMessage = String(raw.error_message ?? '')
   const assetName = String(raw.asset_name ?? '')
   const imageUrl = String(raw.asset_url ?? raw.image_url ?? '')
   const seedValue =
     raw.seed !== undefined && raw.seed !== null && String(raw.seed) !== '' ? String(raw.seed) : ''
-  const isRenderable = /^(https?:\/\/|blob:|data:image\/|\/)/i.test(imageUrl)
+  const isRenderable = isRenderableMediaUrl(imageUrl)
+  const statusTone =
+    taskStatus === 'succeeded' ? 'success' : taskStatus === 'failed' || taskStatus === 'cancelled' ? 'error' : 'warning'
 
   return (
     <div className="studio-canvas-node is-artboard">
       <Handle type="target" position={Position.Left} id="ref_in" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
-        {taskStatus ? <StudioTag tone="warning">{taskStatus}</StudioTag> : <StudioTag>{t('图像画板')}</StudioTag>}
+        {taskStatus ? <StudioTag tone={statusTone}>{taskStatus}</StudioTag> : <StudioTag>{t('图像画板')}</StudioTag>}
       </div>
       {isRenderable ? (
         <img
-          src={imageUrl}
+          src={resolveMediaUrl(imageUrl)}
           alt={data.title}
           style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, marginBottom: 6 }}
         />
@@ -88,6 +92,11 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
             {imageUrl}
           </div>
         )
+      )}
+      {errorMessage && (
+        <div style={{ fontSize: 11, color: 'var(--studio-danger, #ef4444)', marginBottom: 6 }}>
+          {errorMessage}
+        </div>
       )}
       {assetName && <div style={{ color: 'var(--studio-muted)' }}>{assetName}</div>}
       <div className="studio-canvas-node-meta">
@@ -118,6 +127,10 @@ export function PosterComposerNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const raw = data.rawData ?? {}
   const originalUrl = String(raw.original_asset_url ?? '')
   const layers = Array.isArray(raw.layers) ? (raw.layers as PosterLayer[]) : []
+  const [failedUrl, setFailedUrl] = useState('')
+  const imgError = Boolean(originalUrl) && failedUrl === originalUrl
+
+  const renderableBase = isRenderableMediaUrl(originalUrl) && !imgError
 
   return (
     <div className="studio-canvas-node is-poster">
@@ -127,12 +140,32 @@ export function PosterComposerNode({ id, data }: NodeProps<CanvasFlowNode>) {
         <StudioTag tone="success">{t('海报分层合成')}</StudioTag>
       </div>
       <div className="studio-canvas-poster-preview">
-        <div style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
-          {originalUrl ? `${t('原图底图')}: ${originalUrl}` : t('非破坏性文字与标志图层')}
-        </div>
+        {renderableBase ? (
+          <img
+            src={resolveMediaUrl(originalUrl)}
+            alt={data.title}
+            onError={() => setFailedUrl(originalUrl)}
+            style={{ width: '100%', height: 84, objectFit: 'cover', borderRadius: 6, marginBottom: 4 }}
+          />
+        ) : (
+          <div style={{ fontSize: 11, color: isLegacyS3Url(originalUrl) || imgError ? 'var(--studio-danger, #ef4444)' : 'var(--studio-muted)' }}>
+            {originalUrl
+              ? isLegacyS3Url(originalUrl) || imgError
+                ? `${t('底图不可读取')}: ${originalUrl}`
+                : `${t('原图底图')}: ${originalUrl}`
+              : t('尚未绑定底图，请在编辑弹窗选择画板或素材库图片')}
+          </div>
+        )}
         {layers.slice(0, 3).map((layer) => (
-          <div key={layer.id} style={{ fontSize: 12, fontWeight: 600, marginTop: 4 }}>
-            {layer.text || layer.asset_url || layer.kind}
+          <div key={layer.id} style={{ fontSize: 12, fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+            {layer.kind === 'logo' && isRenderableMediaUrl(layer.asset_url) ? (
+              <img
+                src={resolveMediaUrl(layer.asset_url)}
+                alt="logo"
+                style={{ width: 18, height: 18, objectFit: 'contain', borderRadius: 3 }}
+              />
+            ) : null}
+            <span>{layer.text || layer.asset_url || layer.kind}</span>
           </div>
         ))}
       </div>
@@ -141,6 +174,16 @@ export function PosterComposerNode({ id, data }: NodeProps<CanvasFlowNode>) {
           {t('编辑海报图层')}
         </StudioButton>
         <StudioTag>{`${layers.length} ${t('层')}`}</StudioTag>
+        {typeof data.onDeleteNode === 'function' && (
+          <StudioButton
+            size="small"
+            variant="text"
+            data-testid={`poster-delete-${id}`}
+            onClick={() => data.onDeleteNode?.(id)}
+          >
+            {t('删除')}
+          </StudioButton>
+        )}
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -177,11 +220,12 @@ export function StickyNoteNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const { t } = useI18n()
   const raw = data.rawData ?? {}
   const text = String(raw.text ?? '')
+  const [prevText, setPrevText] = useState(text)
   const [draft, setDraft] = useState(text)
-
-  useEffect(() => {
+  if (text !== prevText) {
+    setPrevText(text)
     setDraft(text)
-  }, [text])
+  }
 
   return (
     <div className="studio-canvas-node is-sticky">

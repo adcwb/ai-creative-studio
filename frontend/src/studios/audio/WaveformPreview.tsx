@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { useI18n } from '../../i18n'
 
@@ -90,14 +91,12 @@ export function WaveformPreview({ seed, audioUrl, durationMs = 2400 }: WaveformP
     }
     setPlaying(true)
 
-    const isDirectPlayableUrl =
-      Boolean(audioUrl) &&
-      (audioUrl!.startsWith('http://') ||
-        audioUrl!.startsWith('https://') ||
-        audioUrl!.startsWith('blob:'))
+    const resolvedUrl = resolveMediaUrl(audioUrl)
+    const isDirectPlayableUrl = isRenderableMediaUrl(audioUrl) && Boolean(resolvedUrl)
 
     if (isDirectPlayableUrl && typeof Audio !== 'undefined') {
-      const audio = new Audio(audioUrl)
+      const audio = new Audio(resolvedUrl)
+      audio.crossOrigin = 'use-credentials'
       audioRef.current = audio
       audio.onended = () => setPlaying(false)
       void audio.play().catch(() => {

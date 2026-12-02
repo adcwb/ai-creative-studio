@@ -244,4 +244,76 @@ describe('AudioStudioPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '字幕推入剪辑台' }))
     await waitFor(() => expect(screen.getByText(/已将字幕推入剪辑台: 春季快剪工程/)).toBeTruthy())
   }, 15000)
+
+  it('supports uploading a local audio sample in Voice Clone and renders /api/v1/media preview', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/audio/voices?workspace_id=ws_demo')) return Response.json({ items: [] })
+      if (url.endsWith('/api/v1/audio/dubbing?workspace_id=ws_demo')) return Response.json({ items: [] })
+      if (url.endsWith('/api/v1/audio/transcripts?workspace_id=ws_demo')) return Response.json({ items: [] })
+      if (url.endsWith('/api/v1/assets/uploads') && method === 'POST') {
+        return Response.json(
+          {
+            session: {
+              id: 'upl_aud_1',
+              workspace_id: 'ws_demo',
+              owner_user_id: 'u1',
+              scope_level: 1,
+              scope: 'self',
+              asset_kind: 'audio',
+              asset_name: 'voice-clip.wav',
+              filename: 'voice-clip.wav',
+              content_type: 'audio/wav',
+              total_size: 4,
+              chunk_size: 4,
+              total_parts: 1,
+              storage_key: 'uploads/ws_demo/upl_aud_1',
+              status: 'uploading',
+              created_at: '',
+              updated_at: '',
+            },
+            uploaded_parts: [],
+          },
+          { status: 201 },
+        )
+      }
+      if (url.endsWith('/api/v1/assets/uploads/upl_aud_1/parts/1') && method === 'PUT') {
+        return Response.json({ upload_id: 'upl_aud_1', part_number: 1, byte_offset: 0, size_bytes: 4, storage_key: 'k', created_at: '' })
+      }
+      if (url.endsWith('/api/v1/assets/uploads/upl_aud_1/complete') && method === 'POST') {
+        return Response.json(
+          {
+            id: 'ast_aud_1',
+            workspace_id: 'ws_demo',
+            owner_user_id: 'u1',
+            dept_id: 'd1',
+            scope_level: 1,
+            scope: 'self',
+            kind: 'audio',
+            name: 'voice-clip.wav',
+            media_url: '/api/v1/media/assets/ws_demo/ast_aud_1/v1.wav',
+            locked_version: 1,
+            created_at: '',
+            updated_at: '',
+          },
+          { status: 201 },
+        )
+      }
+      return Response.json({})
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+    renderAudioPage()
+    await waitFor(() => expect(screen.getByTestId('voice-audio-upload-input')).toBeTruthy())
+
+    const file = new File([new Uint8Array([82, 73, 70, 70])], 'voice-clip.wav', { type: 'audio/wav' })
+    fireEvent.change(screen.getByTestId('voice-audio-upload-input'), { target: { files: [file] } })
+
+    await waitFor(() => {
+      const addr = screen.getByLabelText(/参考干声地址/) as HTMLInputElement
+      expect(addr.value).toBe('/api/v1/media/assets/ws_demo/ast_aud_1/v1.wav')
+    })
+    expect(screen.getByTestId('audio-waveform-canvas')).toBeTruthy()
+  })
 })

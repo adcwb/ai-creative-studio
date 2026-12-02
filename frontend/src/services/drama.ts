@@ -70,9 +70,32 @@ export interface ShotCandidate {
   id: string
   task_id: string
   slot_code: string
+  kind?: 'image' | 'video' | string
+  status?: 'queued' | 'running' | 'succeeded' | 'failed' | string
+  error_message?: string
+  model_code?: string
   media_url: string
   seed?: number
   selected: boolean
+  created_at?: string
+}
+
+export interface DramaGenerationRun {
+  id: string
+  workspace_id: string
+  series_id: string
+  episode_id?: string
+  kind: 'script' | 'storyboard' | string
+  status: 'running' | 'succeeded' | 'failed' | string
+  prompt_summary?: string
+  model_code?: string
+  result_episode_id?: string
+  shot_count?: number
+  error_message?: string
+  created_by?: string
+  created_at: string
+  updated_at: string
+  completed_at?: string | null
 }
 
 export interface DramaShot {
@@ -305,4 +328,52 @@ export async function generateEpisodeStoryboard(
       timeoutMs: 240000,
     },
   )
+}
+
+export async function selectShotCandidate(
+  episodeId: string,
+  shotId: string,
+  candidateId: string,
+): Promise<DramaShot> {
+  return request<DramaShot>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/shots/${encodeURIComponent(shotId)}/select-candidate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidate_id: candidateId }),
+    },
+  )
+}
+
+export async function deleteDramaSeries(seriesId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/drama/series/${encodeURIComponent(seriesId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function deleteDramaAsset(seriesId: string, assetId: string): Promise<void> {
+  await request<{ deleted: boolean }>(
+    `/drama/series/${encodeURIComponent(seriesId)}/assets/${encodeURIComponent(assetId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function deleteDramaEpisode(episodeId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/drama/episodes/${encodeURIComponent(episodeId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function deleteDramaShot(episodeId: string, shotId: string): Promise<void> {
+  await request<{ deleted: boolean }>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/shots/${encodeURIComponent(shotId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function listDramaGenerationRuns(seriesId: string): Promise<DramaGenerationRun[]> {
+  const res = await request<{ items: DramaGenerationRun[] }>(
+    `/drama/series/${encodeURIComponent(seriesId)}/generation-runs`,
+  )
+  return res.items ?? []
 }

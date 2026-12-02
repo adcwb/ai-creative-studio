@@ -25,7 +25,7 @@ func handleListTasks(svc *catalogapp.Service, adminAll bool) http.HandlerFunc {
 				limit = n
 			}
 		}
-		items, err := svc.ListTasks(r.Context(), subj, adminAll, r.URL.Query().Get("status"), limit)
+		items, err := svc.ListTasks(r.Context(), subj, adminAll, r.URL.Query().Get("workspace_id"), r.URL.Query().Get("status"), limit)
 		if err != nil {
 			writeCatalogError(w, err)
 			return

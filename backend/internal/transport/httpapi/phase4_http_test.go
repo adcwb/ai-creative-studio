@@ -196,7 +196,7 @@ func (m *mockEditorStoreHTTP) UpdateProject(_ context.Context, p editor.Project)
 
 type stubZipExporter struct{}
 
-func (stubZipExporter) BuildZip(p editor.Project) ([]byte, error) {
+func (stubZipExporter) BuildZip(_ context.Context, p editor.Project) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	w1, _ := zw.Create("draft_content.json")

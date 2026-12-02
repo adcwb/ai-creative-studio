@@ -134,7 +134,7 @@ func WithDiagnostics(next http.Handler) http.Handler {
 
 		w.Header().Set("X-Request-ID", id)
 		w.Header().Set("X-Correlation-ID", diagnostics.Correlation(ctx))
-		w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, X-Correlation-ID")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, X-Correlation-ID, Content-Range, Accept-Ranges")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -237,20 +237,20 @@ func IsMutationMethod(method string) bool {
 func WithOrigin(_ map[string]bool, _ error) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Add("Vary", "Origin")
 			originHeaders := r.Header.Values("Origin")
 			if len(originHeaders) == 1 {
 				rawOrigin := strings.TrimSpace(originHeaders[0])
 				if rawOrigin != "" && !strings.ContainsAny(rawOrigin, "\r\n") {
 					w.Header().Set("Access-Control-Allow-Origin", rawOrigin)
 					w.Header().Set("Access-Control-Allow-Credentials", "true")
-					w.Header().Set("Vary", "Origin")
 				} else {
 					w.Header().Set("Access-Control-Allow-Origin", "*")
 				}
 			} else {
 				w.Header().Set("Access-Control-Allow-Origin", "*")
 			}
-			allowHeaders := "Content-Type, Authorization, Idempotency-Key, X-CSRF-Token"
+			allowHeaders := "Content-Type, Authorization, Idempotency-Key, X-CSRF-Token, X-Chunk-SHA256"
 			if reqHeaders := strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")); reqHeaders != "" && !strings.ContainsAny(reqHeaders, "\r\n") {
 				allowHeaders = reqHeaders
 			}

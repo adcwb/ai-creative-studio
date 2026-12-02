@@ -288,12 +288,18 @@ func (f *fakeStore) GetTask(_ context.Context, id string) (*catalog.Task, error)
 	}
 	return &t, nil
 }
-func (f *fakeStore) ListTasks(_ context.Context, userFilter, _ string, _ int) ([]catalog.Task, error) {
+func (f *fakeStore) ListTasks(_ context.Context, userFilter, workspaceFilter, statusFilter string, _ int) ([]catalog.Task, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []catalog.Task
 	for _, t := range f.tasks {
 		if userFilter != "" && t.UserID != userFilter {
+			continue
+		}
+		if workspaceFilter != "" && t.WorkspaceID != workspaceFilter {
+			continue
+		}
+		if statusFilter != "" && string(t.Status) != statusFilter {
 			continue
 		}
 		out = append(out, t)

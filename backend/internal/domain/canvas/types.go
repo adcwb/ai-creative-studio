@@ -96,11 +96,13 @@ type ModelTarget struct {
 }
 
 type MultiModelGenerateRequest struct {
+	IdempotencyKey      string        `json:"idempotency_key,omitempty"`
 	SourceNodeID        string        `json:"source_node_id,omitempty"`
 	Prompt              string        `json:"prompt"`
 	AspectRatio         string        `json:"aspect_ratio,omitempty"`
 	Resolution          string        `json:"resolution,omitempty"`
 	ReferenceImageCount int           `json:"reference_image_count,omitempty"`
+	ReferenceURLs       []string      `json:"reference_urls,omitempty"`
 	Targets             []ModelTarget `json:"targets"`
 }
 

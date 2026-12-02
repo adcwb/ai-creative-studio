@@ -83,7 +83,15 @@ func For(code string, status int) Detail {
 		d.Category, d.Suggestion = "conflict", "目标资源存在关联或冲突，请刷新核对当前状态后再操作。"
 	case code == "invalid_data_scope" || code == "capability_constraint_violation":
 		d.Category, d.Suggestion = "input", "请核对数据范围级别或能力约束参数后重试。"
-	case code == "registration_domain_denied" || code == "registration_disabled" || code == "permission_denied" || code == "avatar_admin_required" || code == "user_disabled":
+	case code == "authentication_failed":
+		d.Category, d.Suggestion = "authentication", "请核对账号/邮箱和密码后重试；如需重置密码请联系系统管理员。"
+	case code == "authentication_required":
+		d.Category, d.Suggestion = "session_expired", "当前登录会话已失效或未登录，请重新登录后继续操作。"
+	case code == "csrf_denied":
+		d.Category, d.Suggestion = "session_expired", "页面安全校验已失效，请刷新页面后重试。"
+	case code == "auth_rate_limit" || status == 429:
+		d.Category, d.Suggestion = "rate_limit", "登录或注册请求过于频繁，请稍后再试。"
+	case code == "registration_domain_denied" || code == "registration_disabled" || code == "permission_denied" || code == "avatar_admin_required" || code == "deployment_admin_required" || code == "user_disabled":
 		d.Category, d.Suggestion = "access", "当前操作受访问控制或账号策略限制，请核对登录身份、邮箱域名及角色权限。"
 	case code == "database_unavailable":
 		d.Category, d.Suggestion = "storage", "数据库暂不可用，请由管理员检查 PostgreSQL 连接及健康状态。"

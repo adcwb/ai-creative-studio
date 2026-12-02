@@ -64,6 +64,44 @@ type TaskDispatcher interface {
 	DispatchTask(ctx context.Context, actor iam.SubjectContext, req TaskDispatchRequest) (string, error)
 }
 
+// TaskValidator optionally validates a single task request without dispatching or mutating state.
+type TaskValidator interface {
+	ValidateTask(ctx context.Context, actor iam.SubjectContext, req TaskDispatchRequest) (normalizedResolution string, err error)
+}
+
+// TaskCanceller optionally cancels an already-dispatched task during batch rollback compensation.
+type TaskCanceller interface {
+	CancelTask(ctx context.Context, actor iam.SubjectContext, taskID string) error
+}
+
+// WorkspaceAccessChecker verifies workspace membership for canvas operations.
+type WorkspaceAccessChecker interface {
+	CanAccessWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID string) (bool, error)
+}
+
+// TaskStatusSnapshot represents the reconciled state of an async task for a canvas node.
+type TaskStatusSnapshot struct {
+	TaskID       string
+	Status       string
+	MediaURL     string
+	ModelCode    string
+	ErrorMessage string
+	LatencyMS    int
+}
+
+// TaskStatusReader reads async task status within an authorized workspace for board reconciliation.
+type TaskStatusReader interface {
+	GetTaskStatus(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) (*TaskStatusSnapshot, error)
+}
+
+// InpaintResult carries the queued task and created derived artboard node/edge.
+type InpaintResult struct {
+	TaskID   string       `json:"task_id"`
+	SlotCode string       `json:"slot_code"`
+	Node     *canvas.Node `json:"node,omitempty"`
+	Edge     *canvas.Edge `json:"edge,omitempty"`
+}
+
 type Store interface {
 	ListBoards(ctx context.Context, workspaceID string) ([]canvas.Board, error)
 	GetBoard(ctx context.Context, boardID string) (*canvas.Board, error)

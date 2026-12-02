@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -88,6 +89,14 @@ func run(parent context.Context) (resultErr error) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	component = "blob_storage"
+	blobStore, blobBackend, blobErr := blob.OpenFromEnv(filepath.Join(env("DATA_DIR", "./data"), "blobs"))
+	if blobErr != nil {
+		slog.Warn("server blob store unavailable; /api/v1/media disabled", "error", blobErr)
+	} else {
+		slog.Info("server blob storage ready", "backend", blobBackend)
+	}
+
 	var pinger healthapp.DBPinger
 	var iamService *iamapp.Service
 	var catalogService *catalogapp.Service
@@ -131,6 +140,7 @@ func run(parent context.Context) (resultErr error) {
 			httpapi.HashSessionToken,
 			iamCfg,
 		)
+		wsChecker := workspaceAccessAdapter{repo: iamRepo}
 
 		var catCipher catalogapp.SecretCipher
 		var agCipher agentapp.SecretCipher
@@ -150,6 +160,7 @@ func run(parent context.Context) (resultErr error) {
 			cryptoTokenGenerator{},
 		)
 		catalogService.SetAuditWriter(iamRepo)
+		catalogService.SetWorkspaceChecker(wsChecker)
 		mcpClient := mcpgw.NewClient(nil)
 		einoRuntime := einort.NewRuntime(catalogService, mcpClient, postgres.NewAgentCheckPointStore(pool))
 		agentService = agentapp.NewService(
@@ -162,20 +173,32 @@ func run(parent context.Context) (resultErr error) {
 		agentService.SetAuditWriter(iamRepo)
 
 		canvasService = canvasapp.NewService(postgres.NewCanvasRepo(pool), catalogTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
+		canvasService.SetWorkspaceChecker(wsChecker)
+		canvasService.SetTaskStatusReader(canvasTaskStatusAdapter{svc: catalogService})
 		audioService = audioapp.NewService(postgres.NewAudioRepo(pool), audioTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
-		editorService = editorapp.NewService(postgres.NewEditorRepo(pool), jianying.NewBuilder(), editorRenderBridge{svc: catalogService}, cryptoTokenGenerator{})
-		dramaService = dramaapp.NewService(postgres.NewDramaRepo(pool), dramaTaskBridge{svc: catalogService}, dramaEditorBridge{svc: editorService}, cryptoTokenGenerator{})
+		var zipExporter editorapp.DraftExporter = jianying.NewBuilder()
+		if blobStore != nil {
+			zipExporter = jianying.NewBuilderWithBlob(blobStore)
+		}
+		editorService = editorapp.NewService(postgres.NewEditorRepo(pool), zipExporter, editorRenderBridge{svc: catalogService}, cryptoTokenGenerator{})
+		editorService.SetWorkspaceChecker(wsChecker)
+		dramaTB := dramaTaskBridge{svc: catalogService}
+		dramaService = dramaapp.NewService(postgres.NewDramaRepo(pool), dramaTB, dramaEditorBridge{svc: editorService}, cryptoTokenGenerator{})
 		dramaService.SetScriptGenerator(einort.NewDramaScriptGenerator(catalogService, nil))
+		dramaService.SetWorkspaceChecker(wsChecker)
+		dramaService.SetTaskStatusReader(dramaTB)
 		avatarService = avatarapp.NewService(postgres.NewAvatarRepo(pool), avatarTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
 		assetService = assetapp.NewService(postgres.NewAssetRepo(pool), cryptoTokenGenerator{})
+		assetService.SetWorkspaceChecker(wsChecker)
+		if blobStore != nil {
+			assetService.SetBlobTransfer(assetBlobAdapter{store: blobStore})
+		}
 	}
 
 	component = "http"
-	blobStore, blobBackend, blobErr := blob.OpenFromEnv(filepath.Join(env("DATA_DIR", "./data"), "blobs"))
-	if blobErr != nil {
-		slog.Warn("server blob store unavailable; /api/v1/media disabled", "error", blobErr)
-	} else {
-		slog.Info("server blob storage ready", "backend", blobBackend)
+	var mediaStore httpapi.MediaStore
+	if blobStore != nil {
+		mediaStore = serverMediaStore{store: blobStore}
 	}
 	trustedOrigins, originErr := deployconfig.TrustedOrigins(
 		env("FRONTEND_ORIGIN", "http://localhost:5173"),
@@ -193,7 +216,7 @@ func run(parent context.Context) (resultErr error) {
 		EditorService:     editorService,
 		AvatarService:     avatarService,
 		AssetService:      assetService,
-		MediaStore:        blobStore,
+		MediaStore:        mediaStore,
 		ConfigStore:       configStore,
 		TrustedOrigins:    trustedOrigins,
 		OriginErr:         originErr,
@@ -275,8 +298,122 @@ func (cryptoTokenGenerator) NewToken() (string, error) {
 	return crypto.RandomToken(32)
 }
 
+type workspaceAccessAdapter struct {
+	repo *postgres.IAMRepo
+}
+
+func (a workspaceAccessAdapter) CanAccessWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID string) (bool, error) {
+	if actor.Access.IsSuperAdmin {
+		return true, nil
+	}
+	wsID := strings.TrimSpace(workspaceID)
+	if wsID == "" {
+		return true, nil
+	}
+	list, err := a.repo.ListWorkspacesForUser(ctx, actor.UserID)
+	if err != nil {
+		return false, err
+	}
+	for _, ws := range list {
+		if ws.ID == wsID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+type serverMediaStore struct {
+	store blob.Store
+}
+
+func (s serverMediaStore) GetStream(ctx context.Context, key string) (io.ReadCloser, error) {
+	return s.store.GetStream(ctx, key)
+}
+
+func (s serverMediaStore) Delete(ctx context.Context, key string) error {
+	return s.store.Delete(ctx, key)
+}
+
+func (s serverMediaStore) StatObject(ctx context.Context, key string) (int64, string, error) {
+	info, err := s.store.Stat(ctx, key)
+	if err != nil {
+		return 0, "", err
+	}
+	return info.SizeBytes, info.ContentType, nil
+}
+
+func (s serverMediaStore) GetRangeStream(ctx context.Context, key string, start, end int64) (io.ReadCloser, int64, string, error) {
+	rc, info, err := s.store.GetRange(ctx, key, start, end)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	return rc, info.SizeBytes, info.ContentType, nil
+}
+
+func (s serverMediaStore) PutObject(ctx context.Context, key string, r io.Reader, contentType string) (int64, error) {
+	info, err := s.store.PutStream(ctx, key, r, contentType)
+	if err != nil {
+		return 0, err
+	}
+	return info.SizeBytes, nil
+}
+
+type assetBlobAdapter struct {
+	store blob.Store
+}
+
+func (a assetBlobAdapter) PutStream(ctx context.Context, key string, r io.Reader, contentType string) (assetapp.BlobObjectInfo, error) {
+	info, err := a.store.PutStream(ctx, key, r, contentType)
+	if err != nil {
+		return assetapp.BlobObjectInfo{}, err
+	}
+	return assetapp.BlobObjectInfo{Key: info.Key, ContentType: info.ContentType, SizeBytes: info.SizeBytes}, nil
+}
+
+func (a assetBlobAdapter) GetStream(ctx context.Context, key string) (io.ReadCloser, error) {
+	return a.store.GetStream(ctx, key)
+}
+
+func (a assetBlobAdapter) Stat(ctx context.Context, key string) (assetapp.BlobObjectInfo, error) {
+	info, err := a.store.Stat(ctx, key)
+	if err != nil {
+		return assetapp.BlobObjectInfo{}, err
+	}
+	return assetapp.BlobObjectInfo{Key: info.Key, ContentType: info.ContentType, SizeBytes: info.SizeBytes}, nil
+}
+
+func (a assetBlobAdapter) Delete(ctx context.Context, key string) error {
+	return a.store.Delete(ctx, key)
+}
+
 type catalogTaskBridge struct {
 	svc *catalogapp.Service
+}
+
+func (b catalogTaskBridge) ValidateTask(ctx context.Context, actor iam.SubjectContext, req canvasapp.TaskDispatchRequest) (string, error) {
+	_, _, params, err := b.svc.ValidateTaskInput(ctx, actor, catalogapp.SubmitTaskInput{
+		IdempotencyKey: req.IdempotencyKey,
+		WorkspaceID:    req.WorkspaceID,
+		SlotCode:       req.SlotCode,
+		CapabilityID:   req.CapabilityID,
+		Params: catalog.TaskRequestParams{
+			Prompt:              req.Prompt,
+			AspectRatio:         req.AspectRatio,
+			Resolution:          req.Resolution,
+			ReferenceImageCount: req.ReferenceImageCount,
+			RequiresInpaintMask: req.RequiresInpaintMask,
+			Extra:               req.Extra,
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	return params.Resolution, nil
+}
+
+func (b catalogTaskBridge) CancelTask(ctx context.Context, actor iam.SubjectContext, taskID string) error {
+	_, err := b.svc.CancelTask(ctx, actor, taskID)
+	return err
 }
 
 func (b catalogTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectContext, req canvasapp.TaskDispatchRequest) (string, error) {
@@ -298,6 +435,36 @@ func (b catalogTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectCo
 		return "", err
 	}
 	return t.ID, nil
+}
+
+type canvasTaskStatusAdapter struct {
+	svc *catalogapp.Service
+}
+
+func (a canvasTaskStatusAdapter) GetTaskStatus(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) (*canvasapp.TaskStatusSnapshot, error) {
+	t, err := a.svc.GetTaskForWorkspace(ctx, actor, workspaceID, taskID)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	snap := &canvasapp.TaskStatusSnapshot{
+		TaskID:       t.ID,
+		Status:       string(t.Status),
+		ErrorMessage: t.ErrorMessage,
+	}
+	if t.Result != nil {
+		if u, ok := t.Result["media_url"].(string); ok && strings.TrimSpace(u) != "" {
+			snap.MediaURL = strings.TrimSpace(u)
+		} else if u, ok := t.Result["output_url"].(string); ok && strings.TrimSpace(u) != "" {
+			snap.MediaURL = strings.TrimSpace(u)
+		}
+		if mc, ok := t.Result["model_code"].(string); ok {
+			snap.ModelCode = strings.TrimSpace(mc)
+		}
+		if lms, ok := t.Result["latency_ms"].(float64); ok {
+			snap.LatencyMS = int(lms)
+		}
+	}
+	return snap, nil
 }
 
 type audioTaskBridge struct {
@@ -340,6 +507,29 @@ func (b dramaTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectCont
 		return "", err
 	}
 	return t.ID, nil
+}
+
+func (b dramaTaskBridge) GetTaskStatus(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) (*dramaapp.TaskStatusSnapshot, error) {
+	t, err := b.svc.GetTaskForWorkspace(ctx, actor, workspaceID, taskID)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	snap := &dramaapp.TaskStatusSnapshot{
+		TaskID:       t.ID,
+		Status:       string(t.Status),
+		ErrorMessage: t.ErrorMessage,
+	}
+	if t.Result != nil {
+		if u, ok := t.Result["media_url"].(string); ok && strings.TrimSpace(u) != "" {
+			snap.MediaURL = strings.TrimSpace(u)
+		} else if u, ok := t.Result["output_url"].(string); ok && strings.TrimSpace(u) != "" {
+			snap.MediaURL = strings.TrimSpace(u)
+		}
+		if mc, ok := t.Result["model_code"].(string); ok {
+			snap.ModelCode = strings.TrimSpace(mc)
+		}
+	}
+	return snap, nil
 }
 
 type editorRenderBridge struct {

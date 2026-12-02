@@ -961,9 +961,19 @@ paths:
       tags: [Tasks]
       operationId: listOwnTasks
       security: [{ SessionCookie: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: workspace_id
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200 }
       responses:
         "200":
-          description: Caller async tasks
+          description: Caller async tasks (workspace-isolated and owner/dept-scoped)
     post:
       tags: [Tasks]
       operationId: submitTask
@@ -978,16 +988,27 @@ paths:
     get:
       tags: [Assets]
       operationId: getMediaObject
-      summary: Stream persisted image/media object from S3 or local blob store
+      summary: Stream persisted image/audio/video object with authorization and HTTP Range support
       security: [{ SessionCookie: [] }]
       parameters:
         - name: key
           in: path
           required: true
           schema: { type: string }
+        - name: Range
+          in: header
+          required: false
+          description: "Byte range header (e.g. bytes=0-1048575)"
+          schema: { type: string }
       responses:
         "200":
-          description: Binary media stream
+          description: "Full binary media stream (Accept-Ranges: bytes)"
+        "206":
+          description: Partial Content byte range stream
+        "403":
+          description: Caller lacks asset scope or workspace access permission
+        "416":
+          description: Requested Range Not Satisfiable
 
   /api/v1/tasks/{id}:
     get:
@@ -1411,11 +1432,15 @@ paths:
               type: object
               required: [prompt, targets]
               properties:
+                idempotency_key: { type: string }
                 source_node_id: { type: string }
                 prompt: { type: string }
                 aspect_ratio: { type: string }
                 resolution: { type: string }
                 reference_image_count: { type: integer }
+                reference_urls:
+                  type: array
+                  items: { type: string }
                 targets:
                   type: array
                   minItems: 1
@@ -1762,6 +1787,15 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DramaSeries" }
+    delete:
+      tags: [Drama]
+      operationId: deleteDramaSeries
+      summary: Delete a drama series and cascade its assets, episodes, shots, and generation runs
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Series deleted
 
   /api/v1/drama/series/{id}/assets:
     put:
@@ -1779,6 +1813,22 @@ paths:
         "200":
           description: Saved asset with incremented locked_version
 
+  /api/v1/drama/series/{id}/assets/{assetId}:
+    delete:
+      tags: [Drama]
+      operationId: deleteDramaBibleAsset
+      summary: Delete a Story Bible asset and remove dangling pins from series shots
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: assetId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Asset deleted and shot pins cleaned up
+
   /api/v1/drama/series/{id}/episodes:
     post:
       tags: [Drama]
@@ -1790,22 +1840,44 @@ paths:
         "201":
           description: Created episode
 
+  /api/v1/drama/episodes/{id}:
+    delete:
+      tags: [Drama]
+      operationId: deleteDramaEpisode
+      summary: Delete a drama episode and its shots
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Episode deleted
+
   /api/v1/drama/series/{id}/generate-script:
     post:
       tags: [Drama]
       operationId: generateDramaEpisodeFromScene
-      summary: Generate episode screenplay, Story Bible assets, and optional storyboard via LLM
+      summary: Generate episode screenplay, Story Bible assets, and optional storyboard via LLM (240s server persistence)
       security: [{ SessionCookie: [], CsrfHeader: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceId" }]
       responses:
         "201":
           description: Generated episode script, assets, and storyboard shots
 
+  /api/v1/drama/series/{id}/generation-runs:
+    get:
+      tags: [Drama]
+      operationId: listDramaGenerationRuns
+      summary: Query persisted synchronous LLM generation runs (running/succeeded/failed) for navigation recovery
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Recent generation run statuses
+
   /api/v1/drama/episodes/{id}/generate-storyboard:
     post:
       tags: [Drama]
       operationId: generateDramaStoryboard
-      summary: Decompose episode script paragraphs into 10-element storyboard shots via LLM
+      summary: Decompose episode script paragraphs into 10-element storyboard shots via LLM (240s server persistence)
       security: [{ SessionCookie: [], CsrfHeader: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceId" }]
       responses:
@@ -1816,7 +1888,7 @@ paths:
     get:
       tags: [Drama]
       operationId: listDramaShots
-      summary: List ordered 10-element storyboard shots for an episode
+      summary: List ordered 10-element storyboard shots with live task candidate reconciliation
       security: [{ SessionCookie: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceId" }]
       responses:
@@ -1831,6 +1903,47 @@ paths:
       responses:
         "200":
           description: Saved shot
+
+  /api/v1/drama/episodes/{id}/shots/{shotId}:
+    delete:
+      tags: [Drama]
+      operationId: deleteDramaShot
+      summary: Delete a storyboard shot
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: shotId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shot deleted
+
+  /api/v1/drama/episodes/{id}/shots/{shotId}/select-candidate:
+    post:
+      tags: [Drama]
+      operationId: selectDramaShotCandidate
+      summary: Manually select a completed shot candidate with verified media artifact
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: shotId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidate_id]
+              properties:
+                candidate_id: { type: string }
+      responses:
+        "200":
+          description: Updated shot with selected candidate
 
   /api/v1/drama/episodes/{id}/continuity:
     get:
@@ -2100,6 +2213,81 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EnterpriseAsset" }
 
+  /api/v1/assets/{id}:
+    delete:
+      tags: [Assets]
+      operationId: deleteEnterpriseAsset
+      summary: Delete an owned enterprise asset and its backing object
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Asset deleted
+
+  /api/v1/assets/uploads:
+    post:
+      tags: [Assets]
+      operationId: initAssetUpload
+      summary: Initialize a resumable chunked upload session
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "201":
+          description: Created upload session
+
+  /api/v1/assets/uploads/{id}:
+    get:
+      tags: [Assets]
+      operationId: getAssetUpload
+      summary: Inspect upload session and uploaded parts for resume
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Upload session detail
+    delete:
+      tags: [Assets]
+      operationId: cancelAssetUpload
+      summary: Cancel an incomplete upload session and clean temporary parts
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Upload session cancelled
+
+  /api/v1/assets/uploads/{id}/parts/{partNumber}:
+    put:
+      tags: [Assets]
+      operationId: uploadAssetPart
+      summary: Upload a binary chunk with optional X-Chunk-SHA256 verification
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceId" }
+        - name: partNumber
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: X-Chunk-SHA256
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Uploaded part metadata
+
+  /api/v1/assets/uploads/{id}/complete:
+    post:
+      tags: [Assets]
+      operationId: completeAssetUpload
+      summary: Assemble verified chunks, verify object readability via Stat, and register immutable asset v1
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Finalized EnterpriseAsset
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnterpriseAsset" }
+
 components:
   securitySchemes:
     SessionCookie:
@@ -2174,6 +2362,7 @@ components:
           type: string
         category:
           type: string
+          description: Error category (input, authentication, session_expired, rate_limit, access, conflict, upstream, configuration, storage, interrupted, internal)
         suggestion:
           type: string
         cause_known:

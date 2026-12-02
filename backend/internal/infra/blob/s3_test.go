@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,12 +38,43 @@ func TestS3StorePutGetDeleteAndSigV4(t *testing.T) {
 			objects[key] = body
 			mu.Unlock()
 			w.WriteHeader(http.StatusOK)
+		case http.MethodHead:
+			mu.Lock()
+			body, ok := objects[key]
+			mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.Header().Set("Content-Type", "image/png")
+			w.WriteHeader(http.StatusOK)
 		case http.MethodGet:
 			mu.Lock()
 			body, ok := objects[key]
 			mu.Unlock()
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
+				spec := strings.TrimPrefix(rng, "bytes=")
+				parts := strings.SplitN(spec, "-", 2)
+				start, _ := strconv.ParseInt(parts[0], 10, 64)
+				end := int64(len(body) - 1)
+				if parts[1] != "" {
+					end, _ = strconv.ParseInt(parts[1], 10, 64)
+				}
+				if start < 0 || start >= int64(len(body)) || end < start {
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					return
+				}
+				if end >= int64(len(body)) {
+					end = int64(len(body) - 1)
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(body)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(body[start : end+1])
 				return
 			}
 			_, _ = w.Write(body)
@@ -91,6 +124,20 @@ func TestS3StorePutGetDeleteAndSigV4(t *testing.T) {
 	_ = rc.Close()
 	if !bytes.Equal(got, payload) {
 		t.Fatalf("GetStream payload mismatch: got %q", got)
+	}
+
+	st, err := store.Stat(ctx, "outputs/ws_demo/tsk_1.png")
+	if err != nil || st.SizeBytes != int64(len(payload)) {
+		t.Fatalf("Stat failed: %v %+v", err, st)
+	}
+	rrc, rinfo, err := store.GetRange(ctx, "outputs/ws_demo/tsk_1.png", 8, 15)
+	if err != nil {
+		t.Fatalf("GetRange failed: %v", err)
+	}
+	part, _ := io.ReadAll(rrc)
+	_ = rrc.Close()
+	if string(part) != "hello-s3" || rinfo.SizeBytes != int64(len(payload)) {
+		t.Fatalf("GetRange mismatch: got %q info=%+v", string(part), rinfo)
 	}
 
 	if err := store.Delete(ctx, "outputs/ws_demo/tsk_1.png"); err != nil {

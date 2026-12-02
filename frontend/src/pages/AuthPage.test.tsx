@@ -122,4 +122,55 @@ describe('AuthPage self-registration and login', () => {
     fireEvent.click(screen.getByRole('tab', { name: '数字人演播厅' }))
     expect(screen.getByTestId('landing-stage-avatar')).toBeTruthy()
   })
+
+  it('displays distinct session-expired banner and credential failure guidance without permission wording', async () => {
+    useSessionStore.setState({
+      status: 'ready',
+      expiredReason: '当前账号登录会话已过期，请重新登录以继续工作。',
+      session: {
+        authenticated: false,
+        permissions: [],
+        data_scope: 0,
+        is_super_admin: false,
+        csrf_token: 'csrf_anon',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: [],
+      },
+      error: undefined,
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'authentication_failed',
+            message: '邮箱或密码错误',
+            category: 'authentication',
+            request_id: 'req_auth_123',
+            correlation_id: 'corr_auth_456',
+          },
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    render(
+      <StudioTheme appearance="dark">
+        <AuthPage />
+      </StudioTheme>,
+    )
+
+    expect(screen.getByTestId('auth-session-expired-banner')).toBeTruthy()
+    expect(screen.getByText('登录会话已失效')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText(/企业邮箱/), { target: { value: 'u@studio.corp' } })
+    fireEvent.change(screen.getByLabelText(/密码/), { target: { value: 'wrong-password-12345' } })
+    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+
+    await waitFor(() => expect(screen.getByText('账号或密码错误')).toBeTruthy())
+    expect(screen.queryByText('没有权限')).toBeNull()
+    expect(screen.getByText('authentication_failed')).toBeTruthy()
+    expect(screen.getByText(/req_auth_123/)).toBeTruthy()
+  })
 })

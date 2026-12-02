@@ -72,6 +72,22 @@ type EditorPusher interface {
 	ImportDramaEpisode(ctx context.Context, actor iam.SubjectContext, workspaceID, title string, clips []drama.PushTimelineClip) (string, error)
 }
 
+type WorkspaceAccessChecker interface {
+	CanAccessWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID string) (bool, error)
+}
+
+type TaskStatusSnapshot struct {
+	TaskID       string
+	Status       string
+	MediaURL     string
+	ModelCode    string
+	ErrorMessage string
+}
+
+type TaskStatusReader interface {
+	GetTaskStatus(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) (*TaskStatusSnapshot, error)
+}
+
 type IDGenerator interface {
 	NewToken() (string, error)
 }
@@ -93,6 +109,19 @@ type Store interface {
 	ListShots(ctx context.Context, episodeID string) ([]drama.Shot, error)
 	GetShot(ctx context.Context, episodeID, shotID string) (*drama.Shot, error)
 	UpsertShot(ctx context.Context, sh drama.Shot) (*drama.Shot, error)
+}
+
+type DeleteStore interface {
+	DeleteSeries(ctx context.Context, seriesID string) error
+	DeleteAsset(ctx context.Context, seriesID, assetID string) error
+	DeleteEpisode(ctx context.Context, episodeID string) error
+	DeleteShot(ctx context.Context, episodeID, shotID string) error
+}
+
+type GenerationRunStore interface {
+	CreateGenerationRun(ctx context.Context, run drama.GenerationRun) (*drama.GenerationRun, error)
+	UpdateGenerationRun(ctx context.Context, run drama.GenerationRun) error
+	ListGenerationRuns(ctx context.Context, seriesID string, limit int) ([]drama.GenerationRun, error)
 }
 
 type GeneratedAssetSpec struct {

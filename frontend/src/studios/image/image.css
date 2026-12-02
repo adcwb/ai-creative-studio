@@ -8,9 +8,32 @@
 
 .studio-image-grid {
   display: grid;
-  grid-template-columns: minmax(420px, 1fr) minmax(440px, 1.08fr);
+  grid-template-columns: minmax(360px, 1fr) minmax(380px, 1.08fr);
   gap: 16px;
   align-items: start;
+}
+
+.studio-image-params-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: end;
+}
+
+.studio-image-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-image-card-actions-primary,
+.studio-image-card-actions-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 
 .studio-image-right-col {

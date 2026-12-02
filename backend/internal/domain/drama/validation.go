@@ -253,11 +253,11 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 
 	clips := make([]PushTimelineClip, 0, len(ordered))
 	for _, s := range ordered {
-		mediaURL := fmt.Sprintf("s3://studio/drama/shots/%s.mp4", s.ID)
+		mediaURL := ""
 		for _, c := range s.Candidates {
 			if c.ID == s.SelectedCandidateID || c.Selected {
 				if strings.TrimSpace(c.MediaURL) != "" {
-					mediaURL = c.MediaURL
+					mediaURL = strings.TrimSpace(c.MediaURL)
 				}
 				break
 			}

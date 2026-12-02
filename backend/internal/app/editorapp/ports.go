@@ -27,13 +27,14 @@ type UpdateProjectInput struct {
 }
 
 type DramaClipImport struct {
-	ShotID      string `json:"shot_id"`
-	Title       string `json:"title"`
-	MediaURL    string `json:"media_url"`
-	DurationMS  int    `json:"duration_ms"`
-	Dialogue    string `json:"dialogue,omitempty"`
-	VoiceID     string `json:"voice_id,omitempty"`
-	AspectRatio string `json:"aspect_ratio,omitempty"`
+	ShotID        string `json:"shot_id"`
+	Title         string `json:"title"`
+	MediaURL      string `json:"media_url"`
+	DurationMS    int    `json:"duration_ms"`
+	Dialogue      string `json:"dialogue,omitempty"`
+	VoiceID       string `json:"voice_id,omitempty"`
+	VoiceAudioURL string `json:"voice_audio_url,omitempty"`
+	AspectRatio   string `json:"aspect_ratio,omitempty"`
 }
 
 type RenderDispatchRequest struct {
@@ -49,8 +50,12 @@ type RenderDispatcher interface {
 	DispatchRenderTask(ctx context.Context, actor iam.SubjectContext, req RenderDispatchRequest) (string, error)
 }
 
+type WorkspaceAccessChecker interface {
+	CanAccessWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID string) (bool, error)
+}
+
 type DraftExporter interface {
-	BuildZip(project editor.Project) ([]byte, error)
+	BuildZip(ctx context.Context, project editor.Project) ([]byte, error)
 }
 
 type IDGenerator interface {

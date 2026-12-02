@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
+import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
+import { MediaUploadButton } from '../../components/MediaUploadButton'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
@@ -332,22 +334,73 @@ export function AvatarStudioPage() {
               </StudioField>
               <StudioField label={t('正脸参考图地址')}>
                 {(props) => (
-                  <StudioInput
-                    {...props}
-                    value={portraitUrl}
-                    onChange={setPortraitUrl}
-                    placeholder="s3://studio/avatars/host-front.png"
-                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <StudioInput
+                      {...props}
+                      value={portraitUrl}
+                      onChange={setPortraitUrl}
+                      placeholder="/api/v1/media/assets/..."
+                    />
+                    <MediaUploadButton
+                      workspaceId={workspaceId}
+                      kind="image"
+                      accept="image/*"
+                      testId="avatar-portrait-upload"
+                      onError={setError}
+                      onUploaded={(asset) => setPortraitUrl(asset.media_url)}
+                    />
+                    {isLegacyS3Url(portraitUrl) && (
+                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                        {t('旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件')}
+                      </div>
+                    )}
+                    {isRenderableMediaUrl(portraitUrl) && (
+                      <img
+                        src={resolveMediaUrl(portraitUrl)}
+                        alt={t('媒体预览')}
+                        style={{
+                          maxWidth: 160,
+                          maxHeight: 120,
+                          objectFit: 'cover',
+                          borderRadius: 6,
+                          border: '1px solid var(--studio-hairline)',
+                        }}
+                      />
+                    )}
+                  </div>
                 )}
               </StudioField>
               <StudioField label={t('30s 坐姿底板视频（MuseTalk 用）')}>
                 {(props) => (
-                  <StudioInput
-                    {...props}
-                    value={baseVideoUrl}
-                    onChange={setBaseVideoUrl}
-                    placeholder="s3://studio/avatars/base-30s.mp4"
-                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <StudioInput
+                      {...props}
+                      value={baseVideoUrl}
+                      onChange={setBaseVideoUrl}
+                      placeholder="/api/v1/media/assets/..."
+                    />
+                    <MediaUploadButton
+                      workspaceId={workspaceId}
+                      kind="video"
+                      accept="video/*"
+                      testId="avatar-video-upload"
+                      onError={setError}
+                      onUploaded={(asset) => setBaseVideoUrl(asset.media_url)}
+                    />
+                    {isLegacyS3Url(baseVideoUrl) && (
+                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                        {t('旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件')}
+                      </div>
+                    )}
+                    {isRenderableMediaUrl(baseVideoUrl) && (
+                      <video
+                        controls
+                        crossOrigin="use-credentials"
+                        src={resolveMediaUrl(baseVideoUrl)}
+                        style={{ maxWidth: 240, maxHeight: 140, borderRadius: 6 }}
+                      />
+                    )}
+                  </div>
                 )}
               </StudioField>
               <StudioField label={t('绑定声纹 ID')} required>

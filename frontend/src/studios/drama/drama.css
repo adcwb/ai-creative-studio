@@ -123,7 +123,7 @@
 
 .studio-drama-columns {
   display: grid;
-  grid-template-columns: 310px minmax(420px, 1fr) 340px;
+  grid-template-columns: minmax(240px, 280px) minmax(360px, 1fr) minmax(260px, 310px);
   gap: 14px;
   align-items: start;
 }

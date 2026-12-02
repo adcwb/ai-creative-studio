@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -314,7 +315,9 @@ func handleGenerateDramaFromScene(svc *dramaapp.Service) http.HandlerFunc {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		res, err := svc.GenerateEpisodeFromScene(r.Context(), subj, r.PathValue("id"), body)
+		genCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 240*time.Second)
+		defer cancel()
+		res, err := svc.GenerateEpisodeFromScene(genCtx, subj, r.PathValue("id"), body)
 		if err != nil {
 			writeDramaError(w, err)
 			return
@@ -334,11 +337,129 @@ func handleGenerateDramaStoryboard(svc *dramaapp.Service) http.HandlerFunc {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		res, err := svc.GenerateStoryboardFromEpisode(r.Context(), subj, r.PathValue("id"))
+		genCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 240*time.Second)
+		defer cancel()
+		res, err := svc.GenerateStoryboardFromEpisode(genCtx, subj, r.PathValue("id"))
 		if err != nil {
 			writeDramaError(w, err)
 			return
 		}
 		WriteJSON(w, http.StatusCreated, res)
+	}
+}
+
+func handleListDramaGenerationRuns(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListGenerationRuns(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleSelectDramaShotCandidate(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			CandidateID string `json:"candidate_id"`
+		}
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		sh, err := svc.SelectShotCandidate(r.Context(), subj, r.PathValue("id"), r.PathValue("shotId"), body.CandidateID)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, sh)
+	}
+}
+
+func handleDeleteDramaSeries(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteSeries(r.Context(), subj, r.PathValue("id")); err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("id")})
+	}
+}
+
+func handleDeleteDramaAsset(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteAsset(r.Context(), subj, r.PathValue("id"), r.PathValue("assetId")); err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("assetId")})
+	}
+}
+
+func handleDeleteDramaEpisode(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteEpisode(r.Context(), subj, r.PathValue("id")); err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("id")})
+	}
+}
+
+func handleDeleteDramaShot(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteShot(r.Context(), subj, r.PathValue("id"), r.PathValue("shotId")); err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("shotId")})
 	}
 }

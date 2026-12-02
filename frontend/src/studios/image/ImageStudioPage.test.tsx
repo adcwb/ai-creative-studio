@@ -65,7 +65,7 @@ describe('ImageStudioPage', () => {
           ],
         })
       }
-      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+      if (url.includes('/api/v1/tasks') && !url.includes('/tsk_enh_1') && method === 'GET') {
         return Response.json({ items: [] })
       }
       if (url.endsWith('/api/v1/tasks') && method === 'POST') {
@@ -158,7 +158,7 @@ describe('ImageStudioPage', () => {
       if (url.endsWith('/api/v1/catalog/slots') && method === 'GET') {
         return Response.json({ items: [] })
       }
-      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+      if (url.includes('/api/v1/tasks') && method === 'GET') {
         return Response.json({
           items: [
             {
@@ -270,7 +270,7 @@ describe('ImageStudioPage', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/tasks')) {
+      if (url.includes('/api/v1/tasks')) {
         return Response.json({ items: sampleTasks })
       }
       return Response.json({ items: [] })
@@ -306,7 +306,7 @@ describe('ImageStudioPage', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+      if (url.includes('/api/v1/tasks') && method === 'GET') {
         return Response.json({
           items: [
             {
@@ -376,7 +376,7 @@ describe('ImageStudioPage', () => {
           ],
         })
       }
-      if (url.endsWith('/api/v1/tasks') && method === 'GET') {
+      if (url.includes('/api/v1/tasks') && !url.includes('/tsk_enh_1') && method === 'GET') {
         return Response.json({ items: [] })
       }
       if (url.endsWith('/api/v1/tasks') && method === 'POST') {
@@ -439,5 +439,345 @@ describe('ImageStudioPage', () => {
 
     fireEvent.click(screen.getByTestId('image-undo-enhance-btn'))
     expect(promptBox.value).toBe('极简钛金属音响')
+  })
+
+  it('isolates history by workspace, ignores stale responses, and avoids refetching history on model switch (BUG-04)', async () => {
+    let taskFetchCount = 0
+    let resolveSlowWs1: ((res: Response) => void) | null = null
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/catalog/slots') && method === 'GET') {
+        return Promise.resolve(
+          Response.json({
+            items: [
+              {
+                binding: { slot_code: 'canvas.image_fast', display_name: 'Fast', modality: 'image_generation', candidate_capability_ids: [], updated_at: '' },
+                model_code: 'model-fast',
+                primary: { id: 'cap_f', model_id: 'mf', modality: 'image_generation', enabled: true, capability_spec: { modality: 'image', aspectRatios: ['16:9'], resolutions: ['1K'] }, created_at: '', updated_at: '' },
+              },
+              {
+                binding: { slot_code: 'canvas.image_hq', display_name: 'HQ', modality: 'image_generation', candidate_capability_ids: [], updated_at: '' },
+                model_code: 'model-hq',
+                primary: { id: 'cap_h', model_id: 'mh', modality: 'image_generation', enabled: true, capability_spec: { modality: 'image', aspectRatios: ['16:9'], resolutions: ['1K', '2K'] }, created_at: '', updated_at: '' },
+              },
+            ],
+          }),
+        )
+      }
+      if (url.includes('/api/v1/tasks?workspace_id=ws_1')) {
+        taskFetchCount += 1
+        return new Promise<Response>((resolve) => {
+          resolveSlowWs1 = resolve
+        })
+      }
+      if (url.includes('/api/v1/tasks?workspace_id=ws_2')) {
+        taskFetchCount += 1
+        return Promise.resolve(
+          Response.json({
+            items: [
+              {
+                id: 'tsk_ws2_only',
+                idempotency_key: 'i2',
+                user_id: 'u1',
+                dept_id: 'd1',
+                workspace_id: 'ws_2',
+                slot_code: 'canvas.image_hq',
+                status: 'succeeded',
+                priority: 0,
+                payload_json: { prompt: '空间二专属作品', aspect_ratio: '16:9', resolution: '1K' },
+                result_json: { media_url: '/api/v1/media/outputs/ws_2/tsk_ws2_only.png' },
+                attempt: 1,
+                max_attempts: 3,
+                created_at: '',
+                updated_at: '',
+              },
+            ],
+          }),
+        )
+      }
+      if (url.includes('/api/v1/tasks?workspace_id=ws_empty')) {
+        taskFetchCount += 1
+        return Promise.resolve(Response.json({ items: [] }))
+      }
+      return Promise.resolve(Response.json({ items: [] }))
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    function WorkspaceHarness({ wsId }: { wsId: string }) {
+      return (
+        <StudioTheme>
+          <MemoryRouter initialEntries={['/studio/image']}>
+            <Routes>
+              <Route element={<Outlet context={{ activeWorkspace: { id: wsId, name: wsId } }} />}>
+                <Route path="/studio/image" element={<ImageStudioPage />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </StudioTheme>
+      )
+    }
+
+    const { rerender } = render(<WorkspaceHarness wsId="ws_1" />)
+    await waitFor(() => expect(resolveSlowWs1).not.toBeNull())
+
+    // Rapid switch to ws_2 before ws_1 settles
+    rerender(<WorkspaceHarness wsId="ws_2" />)
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_ws2_only')).toBeTruthy())
+
+    // Late ws_1 response must NOT overwrite ws_2
+    resolveSlowWs1!(
+      Response.json({
+        items: [
+          {
+            id: 'tsk_ws1_stale',
+            idempotency_key: 'i1',
+            user_id: 'u1',
+            dept_id: 'd1',
+            workspace_id: 'ws_1',
+            slot_code: 'canvas.image_fast',
+            status: 'succeeded',
+            priority: 0,
+            payload_json: { prompt: '旧空间晚返回', aspect_ratio: '16:9', resolution: '1K' },
+            attempt: 1,
+            max_attempts: 3,
+            created_at: '',
+            updated_at: '',
+          },
+        ],
+      }),
+    )
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByTestId('image-history-card-tsk_ws1_stale')).toBeNull()
+    expect(screen.getByTestId('image-history-card-tsk_ws2_only')).toBeTruthy()
+
+    // Changing model slot dropdown must NOT refetch history tasks
+    const countBeforeModelSwitch = taskFetchCount
+    const slotSelect = screen.getByLabelText('生成模型槽位')
+    fireEvent.mouseDown(slotSelect)
+    const hqOption = await screen.findByText(/model-hq/)
+    fireEvent.click(hqOption)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(taskFetchCount).toBe(countBeforeModelSwitch)
+
+    // Switch to empty workspace clears history and shows empty state
+    rerender(<WorkspaceHarness wsId="ws_empty" />)
+    await waitFor(() => expect(screen.getByText('暂无图像探索记录')).toBeTruthy())
+    expect(screen.queryByTestId('image-history-card-tsk_ws2_only')).toBeNull()
+  })
+
+  it('reuses full params, clears optional fields, and warns on incompatible params (BUG-08)', async () => {
+    const tasks = [
+      {
+        id: 'tsk_full',
+        idempotency_key: 'i_full',
+        user_id: 'u1',
+        dept_id: 'd1',
+        workspace_id: 'ws_demo',
+        slot_code: 'canvas.image_hq',
+        status: 'succeeded',
+        priority: 0,
+        payload_json: {
+          prompt: '完整参数主图',
+          aspect_ratio: '16:9',
+          resolution: '1k',
+          extra: {
+            negative_prompt: '禁止水印与模糊',
+            seed: 9527,
+            reference_urls: ['/api/v1/media/assets/ref1.png'],
+            reference_versions: [2],
+          },
+        },
+        result_json: { media_url: 'https://cdn.example.com/full.png' },
+        attempt: 1,
+        max_attempts: 3,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 'tsk_bad_ratio',
+        idempotency_key: 'i_bad',
+        user_id: 'u1',
+        dept_id: 'd1',
+        workspace_id: 'ws_demo',
+        slot_code: 'canvas.image_hq',
+        status: 'succeeded',
+        priority: 0,
+        payload_json: {
+          params: {
+            prompt: '旧比例任务',
+            aspect_ratio: '21:9',
+            resolution: '4K',
+          },
+        },
+        result_json: { media_url: 'https://cdn.example.com/bad.png' },
+        attempt: 1,
+        max_attempts: 3,
+        created_at: '',
+        updated_at: '',
+      },
+    ]
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/catalog/slots')) {
+        return Response.json({
+          items: [
+            {
+              binding: { slot_code: 'canvas.image_hq', display_name: 'HQ', modality: 'image_generation', candidate_capability_ids: [], updated_at: '' },
+              model_code: 'qwen-image-3.0-pro',
+              primary: {
+                id: 'cap_hq',
+                model_id: 'm_hq',
+                modality: 'image_generation',
+                enabled: true,
+                capability_spec: { modality: 'image', aspectRatios: ['1:1', '16:9'], resolutions: ['1K', '2K'], maxReferenceImages: 2 },
+                created_at: '',
+                updated_at: '',
+              },
+            },
+          ],
+        })
+      }
+      if (url.includes('/api/v1/tasks')) {
+        return Response.json({ items: tasks })
+      }
+      return Response.json({ items: [] })
+    }) as typeof fetch
+
+    renderImagePage()
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_full')).toBeTruthy())
+
+    const reuseButtons = screen.getAllByRole('button', { name: '复用参数' })
+    // Index 0 is preview card (tsk_full), index 1 is tsk_full card, index 2 is tsk_bad_ratio card
+    fireEvent.click(reuseButtons[1])
+
+    expect((screen.getByLabelText(/画面提示词/) as HTMLTextAreaElement).value).toBe('完整参数主图')
+    expect((screen.getByLabelText(/反向提示词/) as HTMLInputElement).value).toBe('禁止水印与模糊')
+    expect((screen.getByLabelText(/随机种子/) as HTMLInputElement).value).toBe('9527')
+    expect(screen.getByText('ref1.png ×')).toBeTruthy()
+
+    // Reuse record without optional fields and with unsupported ratio/resolution
+    fireEvent.click(reuseButtons[2])
+    expect((screen.getByLabelText(/画面提示词/) as HTMLTextAreaElement).value).toBe('旧比例任务')
+    expect((screen.getByLabelText(/反向提示词/) as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText(/随机种子/) as HTMLInputElement).value).toBe('')
+    expect(screen.queryByText('ref1.png ×')).toBeNull()
+    expect(screen.getByTestId('image-reuse-warnings').textContent).toContain('21:9')
+    expect(screen.getByTestId('image-reuse-warnings').textContent).toContain('4K')
+    expect((screen.getByRole('button', { name: '生成图像' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('preserves user prompt edits when enhance finishes late and surfaces enhance failures', async () => {
+    let resolvePoll: ((res: Response) => void) | null = null
+    let mode: 'edit_race' | 'fail' = 'edit_race'
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/catalog/slots')) {
+        return Promise.resolve(
+          Response.json({
+            items: [
+              {
+                binding: { slot_code: 'image.prompt_enhance', display_name: '增强', modality: 'text_chat', candidate_capability_ids: [], updated_at: '' },
+                model_code: 'qwen-plus',
+                primary: { id: 'cap_e', model_id: 'me', modality: 'text_chat', enabled: true, capability_spec: { modality: 'text_chat' }, created_at: '', updated_at: '' },
+              },
+            ],
+          }),
+        )
+      }
+      if (url.endsWith('/api/v1/tasks') && method === 'POST') {
+        return Promise.resolve(
+          Response.json(
+            {
+              id: mode === 'edit_race' ? 'tsk_enh_race' : 'tsk_enh_fail',
+              idempotency_key: 'k',
+              user_id: 'u1',
+              dept_id: 'd1',
+              workspace_id: 'ws_demo',
+              slot_code: 'image.prompt_enhance',
+              status: 'queued',
+              priority: 0,
+              payload_json: {},
+              attempt: 0,
+              max_attempts: 3,
+              created_at: '',
+              updated_at: '',
+            },
+            { status: 201 },
+          ),
+        )
+      }
+      if (url.endsWith('/api/v1/tasks/tsk_enh_race')) {
+        return new Promise<Response>((resolve) => {
+          resolvePoll = resolve
+        })
+      }
+      if (url.endsWith('/api/v1/tasks/tsk_enh_fail')) {
+        return Promise.resolve(
+          Response.json({
+            id: 'tsk_enh_fail',
+            idempotency_key: 'k',
+            user_id: 'u1',
+            dept_id: 'd1',
+            workspace_id: 'ws_demo',
+            slot_code: 'image.prompt_enhance',
+            status: 'failed',
+            error_message: '上游文本模型超时',
+            priority: 0,
+            payload_json: {},
+            attempt: 1,
+            max_attempts: 3,
+            created_at: '',
+            updated_at: '',
+          }),
+        )
+      }
+      return Promise.resolve(Response.json({ items: [] }))
+    }) as typeof fetch
+
+    renderImagePage()
+    await waitFor(() => expect(screen.getByRole('button', { name: '增强描述词' })).toBeTruthy())
+
+    const promptBox = screen.getByLabelText(/画面提示词/) as HTMLTextAreaElement
+    fireEvent.change(promptBox, { target: { value: '初始草稿' } })
+    fireEvent.click(screen.getByRole('button', { name: '增强描述词' }))
+
+    await waitFor(() => expect(resolvePoll).not.toBeNull(), { timeout: 2500 })
+    // User edits prompt while enhance is still running
+    fireEvent.change(promptBox, { target: { value: '用户手动补充后的提示词' } })
+
+    resolvePoll!(
+      Response.json({
+        id: 'tsk_enh_race',
+        idempotency_key: 'k',
+        user_id: 'u1',
+        dept_id: 'd1',
+        workspace_id: 'ws_demo',
+        slot_code: 'image.prompt_enhance',
+        status: 'succeeded',
+        priority: 0,
+        payload_json: {},
+        result_json: { enhanced_prompt: 'AI扩写版本' },
+        attempt: 1,
+        max_attempts: 3,
+        created_at: '',
+        updated_at: '',
+      }),
+    )
+
+    await waitFor(() => expect(screen.getByTestId('image-pending-enhance-banner')).toBeTruthy())
+    expect(promptBox.value).toBe('用户手动补充后的提示词')
+    fireEvent.click(screen.getByRole('button', { name: '应用增强结果' }))
+    expect(promptBox.value).toBe('AI扩写版本')
+
+    // Failure case
+    mode = 'fail'
+    fireEvent.click(screen.getByRole('button', { name: /增强描述词/ }))
+    await waitFor(() => expect(screen.getByText(/上游文本模型超时/)).toBeTruthy(), { timeout: 2500 })
+    expect(promptBox.value).toBe('AI扩写版本')
   })
 })

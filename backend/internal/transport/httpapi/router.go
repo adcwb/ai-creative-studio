@@ -30,6 +30,17 @@ type MediaStore interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// MediaRangeStore is an optional extension on MediaStore supporting stat and byte-range streaming.
+type MediaRangeStore interface {
+	StatObject(ctx context.Context, key string) (sizeBytes int64, contentType string, err error)
+	GetRangeStream(ctx context.Context, key string, start, end int64) (rc io.ReadCloser, totalSize int64, contentType string, err error)
+}
+
+// MediaWriteStore is an optional extension on MediaStore supporting object writes (for chunked upload assembly).
+type MediaWriteStore interface {
+	PutObject(ctx context.Context, key string, r io.Reader, contentType string) (sizeBytes int64, err error)
+}
+
 // RouterConfig provides dependencies and security settings for the HTTP router.
 type RouterConfig struct {
 	HealthService     *healthapp.Service
@@ -71,7 +82,13 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/workspaces", handleListWorkspaces(cfg.IAMService))
 	mux.HandleFunc("GET /api/v1/assets", handleListAssets(cfg.AssetService))
 	mux.HandleFunc("POST /api/v1/assets", handleCreateAsset(cfg.AssetService))
-	mux.HandleFunc("GET /api/v1/media/{key...}", handleGetMedia(cfg.MediaStore))
+	mux.HandleFunc("DELETE /api/v1/assets/{id}", handleDeleteAsset(cfg.AssetService))
+	mux.HandleFunc("POST /api/v1/assets/uploads", handleInitUpload(cfg.AssetService))
+	mux.HandleFunc("GET /api/v1/assets/uploads/{id}", handleGetUpload(cfg.AssetService))
+	mux.HandleFunc("PUT /api/v1/assets/uploads/{id}/parts/{partNumber}", handleUploadPart(cfg.AssetService))
+	mux.HandleFunc("POST /api/v1/assets/uploads/{id}/complete", handleCompleteUpload(cfg.AssetService))
+	mux.HandleFunc("DELETE /api/v1/assets/uploads/{id}", handleCancelUpload(cfg.AssetService))
+	mux.HandleFunc("GET /api/v1/media/{key...}", handleGetMedia(cfg.MediaStore, cfg.AssetService, cfg.CatalogService))
 
 	// Admin IAM routes (self-registration only: NO POST /users, NO /users/import)
 	mux.HandleFunc("GET /api/v1/admin/iam/departments", handleListDepartments(cfg.IAMService))
@@ -184,15 +201,21 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/drama/series", handleCreateDramaSeries(cfg.DramaService))
 	mux.HandleFunc("GET /api/v1/drama/series/{id}", handleGetDramaSeriesDetail(cfg.DramaService))
 	mux.HandleFunc("PATCH /api/v1/drama/series/{id}", handleUpdateDramaSeries(cfg.DramaService))
+	mux.HandleFunc("DELETE /api/v1/drama/series/{id}", handleDeleteDramaSeries(cfg.DramaService))
 	mux.HandleFunc("PUT /api/v1/drama/series/{id}/assets", handleUpsertDramaAsset(cfg.DramaService))
+	mux.HandleFunc("DELETE /api/v1/drama/series/{id}/assets/{assetId}", handleDeleteDramaAsset(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series/{id}/episodes", handleCreateDramaEpisode(cfg.DramaService))
+	mux.HandleFunc("DELETE /api/v1/drama/episodes/{id}", handleDeleteDramaEpisode(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series/{id}/generate-script", handleGenerateDramaFromScene(cfg.DramaService))
+	mux.HandleFunc("GET /api/v1/drama/series/{id}/generation-runs", handleListDramaGenerationRuns(cfg.DramaService))
 	mux.HandleFunc("GET /api/v1/drama/episodes/{id}/shots", handleListDramaShots(cfg.DramaService))
 	mux.HandleFunc("PUT /api/v1/drama/episodes/{id}/shots", handleUpsertDramaShot(cfg.DramaService))
+	mux.HandleFunc("DELETE /api/v1/drama/episodes/{id}/shots/{shotId}", handleDeleteDramaShot(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/generate-storyboard", handleGenerateDramaStoryboard(cfg.DramaService))
 	mux.HandleFunc("GET /api/v1/drama/episodes/{id}/continuity", handleCheckDramaContinuity(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/continuity/repair", handleRepairDramaContinuity(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/shots/{shotId}/generate", handleGenerateDramaShotCandidate(cfg.DramaService))
+	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/shots/{shotId}/select-candidate", handleSelectDramaShotCandidate(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/push-editor", handlePushDramaEpisodeToEditor(cfg.DramaService))
 
 	mux.HandleFunc("GET /api/v1/editor/projects", handleListEditorProjects(cfg.EditorService))

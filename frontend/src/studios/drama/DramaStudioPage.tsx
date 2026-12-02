@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
+import { Select } from 'antd'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
+import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
@@ -14,14 +16,20 @@ import {
   checkDramaContinuity,
   createDramaEpisode,
   createDramaSeries,
+  deleteDramaAsset,
+  deleteDramaEpisode,
+  deleteDramaSeries,
+  deleteDramaShot,
   generateDramaFromScene,
   generateEpisodeStoryboard,
   generateShotCandidate,
   getDramaSeriesDetail,
+  listDramaGenerationRuns,
   listDramaSeries,
   listDramaShots,
   pushEpisodeToEditor,
   repairDramaContinuity,
+  selectShotCandidate,
   updateDramaSeries,
   upsertBibleAsset,
   upsertDramaShot,
@@ -29,6 +37,7 @@ import {
   type BibleAsset,
   type ContinuityConflict,
   type DramaEpisode,
+  type DramaGenerationRun,
   type DramaSeries,
   type DramaShot,
   type TenElements,
@@ -85,6 +94,8 @@ export function DramaStudioPage() {
   const [editingShotId, setEditingShotId] = useState<string | null>(null)
   const [shotTitle, setShotTitle] = useState('')
   const [shotTen, setShotTen] = useState<TenElements>({ ...EMPTY_TEN })
+  const [shotPinnedAssetIds, setShotPinnedAssetIds] = useState<string[]>([])
+  const [showExtraTenFields, setShowExtraTenFields] = useState(false)
 
   // LLM scene-to-script & auto-storyboard state
   const [sceneIdea, setSceneIdea] = useState('')
@@ -92,72 +103,152 @@ export function DramaStudioPage() {
   const [targetShots, setTargetShots] = useState('4')
   const [generatingLLM, setGeneratingLLM] = useState(false)
   const [engineNotice, setEngineNotice] = useState('')
+  const [generationRuns, setGenerationRuns] = useState<DramaGenerationRun[]>([])
 
-  const loadEpisodeShots = useCallback(async (episodeId: string) => {
+  const workspaceSeqRef = useRef(0)
+
+  const loadEpisodeShots = useCallback(async (episodeId: string, seq = workspaceSeqRef.current) => {
     if (!episodeId) {
       setShots([])
       return
     }
     try {
       const items = await listDramaShots(episodeId)
+      if (workspaceSeqRef.current !== seq) return
       setShots(items)
     } catch (err) {
-      setError(err)
+      if (workspaceSeqRef.current === seq) setError(err)
     }
   }, [])
 
+  const refreshGenerationRuns = useCallback(
+    async (seriesId: string, seq = workspaceSeqRef.current) => {
+      if (!seriesId) {
+        setGenerationRuns([])
+        return []
+      }
+      try {
+        const runs = await listDramaGenerationRuns(seriesId)
+        if (workspaceSeqRef.current !== seq) return []
+        setGenerationRuns(Array.isArray(runs) ? runs : [])
+        return Array.isArray(runs) ? runs : []
+      } catch {
+        return []
+      }
+    },
+    [],
+  )
+
   const loadSeriesDetail = useCallback(
-    async (seriesId: string) => {
+    async (seriesId: string, seq = workspaceSeqRef.current) => {
       if (!seriesId) {
         setWorldSettingInput('')
         setStyleGuideInput('')
         setAssets([])
         setEpisodes([])
         setActiveEpisodeId('')
+        setActiveParagraphId('')
         setShots([])
+        setGenerationRuns([])
         return
       }
       setError(null)
       try {
-        const detail = await getDramaSeriesDetail(seriesId)
+        const [detail, runs] = await Promise.all([
+          getDramaSeriesDetail(seriesId),
+          listDramaGenerationRuns(seriesId).catch(() => []),
+        ])
+        if (workspaceSeqRef.current !== seq) return
         setWorldSettingInput(detail.series.world_setting ?? '')
         setStyleGuideInput(detail.series.style_guide ?? '')
         setAssets(detail.assets ?? [])
         setEpisodes(detail.episodes ?? [])
+        setGenerationRuns(Array.isArray(runs) ? runs : [])
         const firstEp = detail.episodes?.[0]?.id ?? ''
         setActiveEpisodeId(firstEp)
         setActiveParagraphId(detail.episodes?.[0]?.paragraphs_json?.[0]?.id ?? '')
         if (firstEp) {
-          await loadEpisodeShots(firstEp)
+          await loadEpisodeShots(firstEp, seq)
         } else {
           setShots([])
         }
       } catch (err) {
-        setError(err)
+        if (workspaceSeqRef.current === seq) setError(err)
       }
     },
     [loadEpisodeShots],
   )
 
   useEffect(() => {
-    let active = true
+    const seq = ++workspaceSeqRef.current
+    // Clear stale previous-workspace state immediately on switch.
+    setSeriesList([])
+    setActiveSeriesId('')
+    setWorldSettingInput('')
+    setStyleGuideInput('')
+    setAssets([])
+    setEpisodes([])
+    setActiveEpisodeId('')
+    setActiveParagraphId('')
+    setShots([])
+    setGenerationRuns([])
+    setConflicts(null)
+    setPushedProjectId('')
+    setEditingShotId(null)
+    setShotPinnedAssetIds([])
+    setEngineNotice('')
+    setError(null)
+
     listDramaSeries(workspaceId)
       .then((items) => {
-        if (!active) return
+        if (workspaceSeqRef.current !== seq) return
         setSeriesList(items)
         const firstId = items[0]?.id ?? ''
         setActiveSeriesId(firstId)
         if (firstId) {
-          void loadSeriesDetail(firstId)
+          void loadSeriesDetail(firstId, seq)
         }
       })
       .catch((err) => {
-        if (active) setError(err)
+        if (workspaceSeqRef.current === seq) setError(err)
       })
-    return () => {
-      active = false
-    }
   }, [loadSeriesDetail, workspaceId])
+
+  const hasPendingCandidates = useMemo(
+    () =>
+      shots.some((sh) =>
+        sh.candidates_json.some((c) => c.status === 'queued' || c.status === 'running'),
+      ),
+    [shots],
+  )
+
+  useEffect(() => {
+    if (!activeEpisodeId || !hasPendingCandidates || typeof window === 'undefined') return
+    const seq = workspaceSeqRef.current
+    const timer = window.setInterval(() => {
+      void loadEpisodeShots(activeEpisodeId, seq)
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [activeEpisodeId, hasPendingCandidates, loadEpisodeShots])
+
+  const hasRunningGen = useMemo(
+    () => generatingLLM || generationRuns.some((r) => r.status === 'running'),
+    [generatingLLM, generationRuns],
+  )
+
+  useEffect(() => {
+    if (!activeSeriesId || !hasRunningGen || typeof window === 'undefined') return
+    const seq = workspaceSeqRef.current
+    const hadRunning = generationRuns.some((r) => r.status === 'running')
+    const timer = window.setInterval(() => {
+      void refreshGenerationRuns(activeSeriesId, seq).then((latest) => {
+        if (hadRunning && latest.some((r) => r.status === 'succeeded')) {
+          void loadSeriesDetail(activeSeriesId, seq)
+        }
+      })
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [activeSeriesId, generationRuns, hasRunningGen, loadSeriesDetail, refreshGenerationRuns])
 
   const activeEpisode = useMemo(
     () => episodes.find((e) => e.id === activeEpisodeId) ?? null,
@@ -253,12 +344,15 @@ export function DramaStudioPage() {
     setEditingShotId(sh.id)
     setShotTitle(sh.title)
     setShotTen({ ...EMPTY_TEN, ...sh.ten_elements_json })
+    setShotPinnedAssetIds(sh.pinned_assets_json.map((p) => p.asset_id))
+    setShowExtraTenFields(true)
   }
 
   const handleCancelEditShot = () => {
     setEditingShotId(null)
     setShotTitle('')
     setShotTen({ ...EMPTY_TEN })
+    setShotPinnedAssetIds([])
   }
 
   const handleAddShot = async () => {
@@ -267,10 +361,34 @@ export function DramaStudioPage() {
     setError(null)
     try {
       const existing = editingShotId ? shots.find((s) => s.id === editingShotId) : undefined
-      const firstChar = assets.find((a) => a.kind === 'character')
+      const selectedPins = shotPinnedAssetIds
+        .map((id) => assets.find((a) => a.id === id))
+        .filter((a): a is BibleAsset => Boolean(a))
+        .map((a) => ({
+          asset_id: a.id,
+          asset_kind: a.kind,
+          pinned_version: a.locked_version,
+          voice_id: a.voice_id,
+        }))
+      const resolvedPins =
+        selectedPins.length > 0
+          ? selectedPins
+          : existing
+            ? []
+            : assets.find((a) => a.kind === 'character')
+              ? [
+                  {
+                    asset_id: assets.find((a) => a.kind === 'character')!.id,
+                    asset_kind: assets.find((a) => a.kind === 'character')!.kind,
+                    pinned_version: assets.find((a) => a.kind === 'character')!.locked_version,
+                    voice_id: assets.find((a) => a.kind === 'character')!.voice_id,
+                  },
+                ]
+              : []
+      const maxSeq = shots.reduce((acc, s) => Math.max(acc, s.sequence_no), 0)
       const saved = await upsertDramaShot(activeEpisodeId, {
         id: existing?.id,
-        sequence_no: existing?.sequence_no ?? shots.length + 1,
+        sequence_no: existing?.sequence_no ?? maxSeq + 1,
         source_paragraph_id: existing?.source_paragraph_id ?? activeParagraphId,
         title: shotTitle.trim() || shotTen.subject_action.trim(),
         ten_elements_json: {
@@ -278,18 +396,7 @@ export function DramaStudioPage() {
           subject_action: shotTen.subject_action.trim() || shotTitle.trim(),
           duration_sec: Number(shotTen.duration_sec) || 4,
         },
-        pinned_assets_json:
-          existing?.pinned_assets_json ??
-          (firstChar
-            ? [
-                {
-                  asset_id: firstChar.id,
-                  asset_kind: firstChar.kind,
-                  pinned_version: firstChar.locked_version,
-                  voice_id: firstChar.voice_id,
-                },
-              ]
-            : []),
+        pinned_assets_json: resolvedPins,
         candidates_json: existing?.candidates_json,
         selected_candidate_id: existing?.selected_candidate_id,
         status: existing?.status,
@@ -300,6 +407,7 @@ export function DramaStudioPage() {
       setEditingShotId(null)
       setShotTitle('')
       setShotTen({ ...EMPTY_TEN })
+      setShotPinnedAssetIds([])
     } catch (err) {
       setError(err)
     } finally {
@@ -341,6 +449,98 @@ export function DramaStudioPage() {
     try {
       const res = await generateShotCandidate(activeEpisodeId, shotId, { kind })
       setShots((prev) => prev.map((s) => (s.id === res.shot.id ? res.shot : s)))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSelectCandidate = async (shotId: string, candidateId: string) => {
+    if (!activeEpisodeId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await selectShotCandidate(activeEpisodeId, shotId, candidateId)
+      setShots((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteSeries = async () => {
+    if (!activeSeriesId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteDramaSeries(activeSeriesId)
+      const remaining = seriesList.filter((s) => s.id !== activeSeriesId)
+      setSeriesList(remaining)
+      const nextId = remaining[0]?.id ?? ''
+      setActiveSeriesId(nextId)
+      await loadSeriesDetail(nextId)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteAsset = async (assetId: string) => {
+    if (!activeSeriesId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteDramaAsset(activeSeriesId, assetId)
+      setAssets((prev) => prev.filter((a) => a.id !== assetId))
+      setShots((prev) =>
+        prev.map((sh) => ({
+          ...sh,
+          pinned_assets_json: sh.pinned_assets_json.filter((p) => p.asset_id !== assetId),
+        })),
+      )
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteEpisode = async () => {
+    if (!activeEpisodeId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteDramaEpisode(activeEpisodeId)
+      const remaining = episodes.filter((ep) => ep.id !== activeEpisodeId)
+      setEpisodes(remaining)
+      const nextEpId = remaining[0]?.id ?? ''
+      setActiveEpisodeId(nextEpId)
+      setActiveParagraphId(remaining[0]?.paragraphs_json?.[0]?.id ?? '')
+      if (nextEpId) {
+        await loadEpisodeShots(nextEpId)
+      } else {
+        setShots([])
+      }
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteShot = async (shotId: string) => {
+    if (!activeEpisodeId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteDramaShot(activeEpisodeId, shotId)
+      setShots((prev) => prev.filter((s) => s.id !== shotId))
+      if (editingShotId === shotId) {
+        handleCancelEditShot()
+      }
     } catch (err) {
       setError(err)
     } finally {
@@ -390,8 +590,10 @@ export function DramaStudioPage() {
       setEngineNotice(
         `${t('AI 漫剧生成完成')} · ${res.engine_source === 'builtin_planner' || res.engine_source === 'eino_planner_fallback' ? t('内建编剧规划引擎') : `${t('LLM 大模型生成')} (${res.engine_source})`}`,
       )
+      void refreshGenerationRuns(activeSeriesId)
     } catch (err) {
       setError(err)
+      void refreshGenerationRuns(activeSeriesId)
     } finally {
       setGeneratingLLM(false)
     }
@@ -407,8 +609,10 @@ export function DramaStudioPage() {
       setEngineNotice(
         `${t('已自动拆解十要素分镜')}: ${(res.shots ?? []).length} · ${res.engine_source}`,
       )
+      if (activeSeriesId) void refreshGenerationRuns(activeSeriesId)
     } catch (err) {
       setError(err)
+      if (activeSeriesId) void refreshGenerationRuns(activeSeriesId)
     } finally {
       setBusy(false)
     }
@@ -470,6 +674,11 @@ export function DramaStudioPage() {
           <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateSeries()}>
             {t('新建漫剧系列')}
           </StudioButton>
+          {activeSeriesId && (
+            <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteSeries()}>
+              {t('删除系列')}
+            </StudioButton>
+          )}
         </div>
 
         <div className="studio-drama-group">
@@ -483,6 +692,11 @@ export function DramaStudioPage() {
               void loadEpisodeShots(id)
             }}
           />
+          {activeEpisodeId && (
+            <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteEpisode()}>
+              {t('删除分集')}
+            </StudioButton>
+          )}
           <StudioButton disabled={!activeEpisodeId} onClick={() => void handleCheckContinuity()}>
             {t('连续性冲突检查')}
           </StudioButton>
@@ -625,23 +839,57 @@ export function DramaStudioPage() {
               onChange={setSceneIdea}
               placeholder={t('输入一个简单场景或故事梗概（如：空间站深夜能源警报响起），自动通过 LLM 生成多段剧本、固定角色场景设定与十要素分镜')}
             />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <StudioButton
-                disabled={!sceneIdea.trim()}
-                loading={generatingLLM}
-                onClick={() => void handleGenerateFromScene(false)}
-              >
-                {t('仅生成剧本与角色设定')}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <StudioButton size="small" onClick={() => void refreshGenerationRuns(activeSeriesId)}>
+                {t('查询最新生成状态')}
               </StudioButton>
-              <StudioButton
-                variant="primary"
-                disabled={!sceneIdea.trim()}
-                loading={generatingLLM}
-                onClick={() => void handleGenerateFromScene(true)}
-              >
-                {t('LLM 一键生成剧本与全套分镜')}
-              </StudioButton>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <StudioButton
+                  disabled={!sceneIdea.trim()}
+                  loading={generatingLLM}
+                  onClick={() => void handleGenerateFromScene(false)}
+                >
+                  {t('仅生成剧本与角色设定')}
+                </StudioButton>
+                <StudioButton
+                  variant="primary"
+                  disabled={!sceneIdea.trim()}
+                  loading={generatingLLM}
+                  onClick={() => void handleGenerateFromScene(true)}
+                >
+                  {t('LLM 一键生成剧本与全套分镜')}
+                </StudioButton>
+              </div>
             </div>
+            {hasRunningGen && (
+              <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <progress style={{ width: '100%', height: 6 }} />
+                <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                  {t('剧本生成正在执行（最长 240s），可切换页面后返回查询结果')}
+                </span>
+              </div>
+            )}
+            {generationRuns.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <strong>{t('最近生成记录')}</strong>
+                {generationRuns.slice(0, 3).map((run) => (
+                  <div
+                    key={run.id}
+                    data-testid={`drama-run-${run.id}`}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+                  >
+                    <StudioTag
+                      tone={run.status === 'succeeded' ? 'success' : run.status === 'failed' ? 'warning' : 'default'}
+                    >
+                      {run.status === 'running' ? t('生成中') : run.status === 'failed' ? t('已失败') : t('已成功')}
+                    </StudioTag>
+                    <span>{run.kind}</span>
+                    {run.prompt_summary && <span style={{ color: 'var(--studio-muted)' }}>{run.prompt_summary}</span>}
+                    {run.error_message && <span style={{ color: '#f87171' }}>{run.error_message}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
           <div className="studio-drama-columns">
@@ -732,48 +980,12 @@ export function DramaStudioPage() {
                       />
                     )}
                   </StudioField>
-                  <StudioField label={t('机位角度')}>
-                    {(props) => (
-                      <StudioInput
-                        {...props}
-                        value={shotTen.camera_angle}
-                        onChange={(val) => setShotTen((prev) => ({ ...prev, camera_angle: val }))}
-                      />
-                    )}
-                  </StudioField>
-                  <StudioField label={t('运镜方式')}>
-                    {(props) => (
-                      <StudioInput
-                        {...props}
-                        value={shotTen.camera_movement}
-                        onChange={(val) => setShotTen((prev) => ({ ...prev, camera_movement: val }))}
-                      />
-                    )}
-                  </StudioField>
                   <StudioField label={t('光影风格')}>
                     {(props) => (
                       <StudioInput
                         {...props}
                         value={shotTen.lighting}
                         onChange={(val) => setShotTen((prev) => ({ ...prev, lighting: val }))}
-                      />
-                    )}
-                  </StudioField>
-                  <StudioField label={t('场景氛围')}>
-                    {(props) => (
-                      <StudioInput
-                        {...props}
-                        value={shotTen.atmosphere}
-                        onChange={(val) => setShotTen((prev) => ({ ...prev, atmosphere: val }))}
-                      />
-                    )}
-                  </StudioField>
-                  <StudioField label={t('环境音效')}>
-                    {(props) => (
-                      <StudioInput
-                        {...props}
-                        value={shotTen.sound_fx}
-                        onChange={(val) => setShotTen((prev) => ({ ...prev, sound_fx: val }))}
                       />
                     )}
                   </StudioField>
@@ -787,7 +999,66 @@ export function DramaStudioPage() {
                       />
                     )}
                   </StudioField>
+                  {showExtraTenFields && (
+                    <>
+                      <StudioField label={t('机位角度')}>
+                        {(props) => (
+                          <StudioInput
+                            {...props}
+                            value={shotTen.camera_angle}
+                            onChange={(val) => setShotTen((prev) => ({ ...prev, camera_angle: val }))}
+                          />
+                        )}
+                      </StudioField>
+                      <StudioField label={t('运镜方式')}>
+                        {(props) => (
+                          <StudioInput
+                            {...props}
+                            value={shotTen.camera_movement}
+                            onChange={(val) => setShotTen((prev) => ({ ...prev, camera_movement: val }))}
+                          />
+                        )}
+                      </StudioField>
+                      <StudioField label={t('场景氛围')}>
+                        {(props) => (
+                          <StudioInput
+                            {...props}
+                            value={shotTen.atmosphere}
+                            onChange={(val) => setShotTen((prev) => ({ ...prev, atmosphere: val }))}
+                          />
+                        )}
+                      </StudioField>
+                      <StudioField label={t('环境音效')}>
+                        {(props) => (
+                          <StudioInput
+                            {...props}
+                            value={shotTen.sound_fx}
+                            onChange={(val) => setShotTen((prev) => ({ ...prev, sound_fx: val }))}
+                          />
+                        )}
+                      </StudioField>
+                    </>
+                  )}
                 </div>
+                <StudioField label={t('绑定角色/场景资产')}>
+                  {(props) => (
+                    <Select<string[]>
+                      id={props.id}
+                      mode="multiple"
+                      allowClear
+                      maxTagCount="responsive"
+                      popupMatchSelectWidth={false}
+                      style={{ width: '100%' }}
+                      aria-label={t('绑定角色/场景资产')}
+                      value={shotPinnedAssetIds}
+                      options={assets.map((a) => ({
+                        label: `${a.name} (${a.kind} v${a.locked_version})`,
+                        value: a.id,
+                      }))}
+                      onChange={setShotPinnedAssetIds}
+                    />
+                  )}
+                </StudioField>
                 <StudioField label={t('主体动作与画面调度')}>
                   {(props) => (
                     <StudioInput
@@ -806,7 +1077,7 @@ export function DramaStudioPage() {
                     />
                   )}
                 </StudioField>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <StudioButton
                     variant="primary"
                     disabled={!activeEpisodeId}
@@ -818,6 +1089,9 @@ export function DramaStudioPage() {
                   {editingShotId && (
                     <StudioButton onClick={handleCancelEditShot}>{t('取消编辑')}</StudioButton>
                   )}
+                  <StudioButton size="small" onClick={() => setShowExtraTenFields((v) => !v)}>
+                    {showExtraTenFields ? t('收起更多导演参数') : t('展开更多导演参数')}
+                  </StudioButton>
                 </div>
 
                 {shots.map((sh) => {
@@ -860,6 +1134,9 @@ export function DramaStudioPage() {
                         <StudioButton size="small" onClick={() => handleStartEditShot(sh)}>
                           {t('编辑')}
                         </StudioButton>
+                        <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteShot(sh.id)}>
+                          {t('删除分镜')}
+                        </StudioButton>
                         <StudioButton
                           size="small"
                           onClick={() => void handleGenerateCandidate(sh.id, 'image')}
@@ -873,6 +1150,82 @@ export function DramaStudioPage() {
                           {t('生成镜头视频')}
                         </StudioButton>
                       </div>
+                      {sh.candidates_json.length > 0 && (
+                        <div
+                          style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {sh.candidates_json.map((cand) => {
+                            const statusLabel =
+                              cand.status === 'succeeded'
+                                ? t('已完成')
+                                : cand.status === 'failed'
+                                  ? t('已失败')
+                                  : cand.status === 'running'
+                                    ? t('执行中')
+                                    : t('排队中')
+                            const isSelected = cand.selected || sh.selected_candidate_id === cand.id
+                            const canPreview = isRenderableMediaUrl(cand.media_url)
+                            return (
+                              <div
+                                key={cand.id}
+                                data-testid={`drama-candidate-${cand.id}`}
+                                style={{
+                                  padding: 6,
+                                  borderRadius: 6,
+                                  border: '1px solid var(--studio-hairline)',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 4,
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <StudioTag tone={cand.status === 'succeeded' ? 'success' : cand.status === 'failed' ? 'warning' : 'default'}>
+                                      {statusLabel}
+                                    </StudioTag>
+                                    <code style={{ fontSize: 11 }}>{cand.slot_code}</code>
+                                    {cand.model_code && <span style={{ fontSize: 11 }}>{cand.model_code}</span>}
+                                  </div>
+                                  {cand.status === 'succeeded' && cand.media_url && (
+                                    <StudioButton
+                                      size="small"
+                                      variant={isSelected ? 'primary' : 'default'}
+                                      disabled={busy}
+                                      onClick={() => void handleSelectCandidate(sh.id, cand.id)}
+                                    >
+                                      {isSelected ? t('已选用') : t('选用此候选')}
+                                    </StudioButton>
+                                  )}
+                                </div>
+                                {cand.error_message && (
+                                  <div style={{ fontSize: 12, color: '#f87171' }}>{cand.error_message}</div>
+                                )}
+                                {cand.media_url && isLegacyS3Url(cand.media_url) && (
+                                  <div style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
+                                    {t('旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件')}
+                                  </div>
+                                )}
+                                {canPreview &&
+                                  (cand.kind === 'video' ? (
+                                    <video
+                                      controls
+                                      crossOrigin="use-credentials"
+                                      src={resolveMediaUrl(cand.media_url)}
+                                      style={{ maxWidth: '100%', maxHeight: 160, borderRadius: 4 }}
+                                    />
+                                  ) : (
+                                    <img
+                                      src={resolveMediaUrl(cand.media_url)}
+                                      alt={sh.title}
+                                      style={{ maxWidth: '100%', maxHeight: 160, objectFit: 'contain', borderRadius: 4 }}
+                                    />
+                                  ))}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -948,9 +1301,19 @@ export function DramaStudioPage() {
 
                 {assets.map((asset) => (
                   <div key={asset.id} className="studio-shot-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                       <strong>{asset.name}</strong>
-                      <StudioTag tone="success">{`v${asset.locked_version}`}</StudioTag>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <StudioTag tone="success">{`v${asset.locked_version}`}</StudioTag>
+                        <StudioButton
+                          size="small"
+                          disabled={busy}
+                          ariaLabel={`${t('删除设定')} ${asset.name}`}
+                          onClick={() => void handleDeleteAsset(asset.id)}
+                        >
+                          {t('删除')}
+                        </StudioButton>
+                      </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <StudioTag>{asset.kind}</StudioTag>

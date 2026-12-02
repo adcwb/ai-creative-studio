@@ -8,11 +8,16 @@ export interface LibraryAssetRecord {
   workspace_id: string
   owner_user_id: string
   dept_id: string
+  group_id?: string | null
   scope_level: number
   scope: LibraryAssetScope
   kind: LibraryAssetKind
   name: string
   media_url: string
+  storage_key?: string
+  sha256?: string
+  size_bytes?: number
+  content_type?: string
   meta?: string
   locked_version: number
   created_at: string
@@ -28,6 +33,7 @@ export async function listLibraryAssets(workspaceId: string): Promise<LibraryAss
 
 export async function createLibraryAsset(input: {
   workspace_id: string
+  group_id?: string
   scope: LibraryAssetScope
   kind: LibraryAssetKind
   name: string
@@ -38,5 +44,11 @@ export async function createLibraryAsset(input: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
+  })
+}
+
+export async function deleteLibraryAsset(id: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/assets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   })
 }

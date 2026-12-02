@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useOutletContext } from 'react-router-dom'
+import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
+import { StudioField } from '../../design-system/components/StudioField'
 import { StudioInput } from '../../design-system/components/StudioInput'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
@@ -16,6 +18,7 @@ import {
   triggerEditorRender,
   updateEditorProject,
   type EditorProject,
+  type TimelineClip,
   type TimelineTrack,
 } from '../../services/editor'
 import { useShellStore } from '../../stores/shell'
@@ -26,6 +29,11 @@ import {
   computeTotalDurationMS,
   findActivePreviewAtTime,
 } from './audioEngine'
+
+function isImageMediaUrl(url?: string): boolean {
+  if (!url) return false
+  return /\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(url)
+}
 
 export function EditorStudioPage() {
   const { t } = useI18n()
@@ -43,40 +51,70 @@ export function EditorStudioPage() {
   const [busy, setBusy] = useState(false)
   const [rendering, setRendering] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const audioEngineRef = useRef<TimelinePreviewAudioEngine | null>(null)
+  const [mediaDecodeError, setMediaDecodeError] = useState('')
 
-  const selectProject = useCallback(async (id: string) => {
-    if (!id) {
-      setActiveProject(null)
-      return
-    }
-    setError(null)
-    try {
-      const p = await getEditorProject(id)
-      setActiveProject(p)
-      setPlayheadMs(0)
-    } catch (err) {
-      setError(err)
-    }
-  }, [])
+  // Selected clip & inspector fields (BUG-05)
+  const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null)
+  const [clipLabel, setClipLabel] = useState('')
+  const [clipStartMs, setClipStartMs] = useState('0')
+  const [clipDurationMs, setClipDurationMs] = useState('3000')
+  const [clipTrimInMs, setClipTrimInMs] = useState('0')
+  const [clipTrimOutMs, setClipTrimOutMs] = useState('3000')
+  const [clipVolume, setClipVolume] = useState('1')
+  const [clipText, setClipText] = useState('')
+
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const videoPreviewRef = useRef<HTMLVideoElement | null>(null)
+  const audioEngineRef = useRef<TimelinePreviewAudioEngine | null>(null)
+  const workspaceSeqRef = useRef(0)
+
+  const selectProject = useCallback(
+    async (id: string, seq = workspaceSeqRef.current) => {
+      if (!id) {
+        setActiveProject(null)
+        setSelectedClipRef(null)
+        return
+      }
+      setError(null)
+      try {
+        const p = await getEditorProject(id)
+        if (workspaceSeqRef.current !== seq) return
+        setActiveProject(p)
+        setSelectedClipRef(null)
+        setPlayheadMs(0)
+        setPlaying(false)
+        setMediaDecodeError('')
+      } catch (err) {
+        if (workspaceSeqRef.current === seq) setError(err)
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
-    let active = true
+    const seq = ++workspaceSeqRef.current
+    // Immediately clear stale previous-workspace project & playback state (BUG-03)
+    setProjects([])
+    setActiveProject(null)
+    setSelectedClipRef(null)
+    setPlaying(false)
+    setPlayheadMs(0)
+    setNotice('')
+    setError(null)
+    setMediaDecodeError('')
+    audioEngineRef.current?.stop()
+
     listEditorProjects(workspaceId)
       .then((items) => {
-        if (!active) return
+        if (workspaceSeqRef.current !== seq) return
         setProjects(items)
         if (items[0]?.id) {
-          void selectProject(items[0].id)
+          void selectProject(items[0].id, seq)
         }
       })
       .catch((err) => {
-        if (active) setError(err)
+        if (workspaceSeqRef.current === seq) setError(err)
       })
-    return () => {
-      active = false
-    }
   }, [selectProject, workspaceId])
 
   const totalMS = useMemo(
@@ -85,11 +123,20 @@ export function EditorStudioPage() {
   )
 
   useEffect(() => {
-    if (!playing || totalMS <= 0) return
-    const timer = window.setInterval(() => {
-      setPlayheadMs((prev) => (prev + 200 > totalMS ? 0 : prev + 200))
-    }, 200)
-    return () => window.clearInterval(timer)
+    if (!playing || totalMS <= 0 || typeof window === 'undefined') return
+    let lastTs = performance.now()
+    let rafId = 0
+    const tick = (now: number) => {
+      const delta = Math.max(16, Math.min(100, now - lastTs))
+      lastTs = now
+      setPlayheadMs((prev) => {
+        const next = prev + delta
+        return next > totalMS ? 0 : Math.round(next)
+      })
+      rafId = window.requestAnimationFrame(tick)
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
   }, [playing, totalMS])
 
   const preview = useMemo(() => {
@@ -104,11 +151,32 @@ export function EditorStudioPage() {
     const engine = audioEngineRef.current
     if (playing) {
       engine.start()
-      engine.updateMix(preview)
+      engine.updateMix(preview, playheadMs)
     } else {
       engine.stop()
     }
-  }, [playing, preview])
+  }, [playheadMs, playing, preview])
+
+  useEffect(() => {
+    const v = videoPreviewRef.current
+    const vClip = preview?.videoClip
+    if (!v || !vClip || !isRenderableMediaUrl(vClip.media_url) || isImageMediaUrl(vClip.media_url)) {
+      return
+    }
+    const targetSec = Math.max(0, (playheadMs - vClip.start_ms + (vClip.trim_in_ms ?? 0)) / 1000)
+    if (Number.isFinite(v.currentTime) && Math.abs(v.currentTime - targetSec) > 0.35) {
+      try {
+        v.currentTime = targetSec
+      } catch {
+        // ignore seek before metadata
+      }
+    }
+    if (playing && v.paused) {
+      void v.play().catch(() => {})
+    } else if (!playing && !v.paused) {
+      v.pause()
+    }
+  }, [playheadMs, playing, preview?.videoClip])
 
   useEffect(() => {
     return () => {
@@ -154,6 +222,32 @@ export function EditorStudioPage() {
     ctx.fillRect(20, canvas.height - 46, gainWidth, 20)
   }, [activeProject, playheadMs, preview, totalMS])
 
+  const syncInspectorFromClip = (trackId: string, clip: TimelineClip) => {
+    setSelectedClipRef({ trackId, clipId: clip.id })
+    setClipLabel(clip.label)
+    setClipStartMs(String(clip.start_ms))
+    setClipDurationMs(String(clip.duration_ms))
+    setClipTrimInMs(String(clip.trim_in_ms ?? 0))
+    setClipTrimOutMs(String(clip.trim_out_ms ?? clip.duration_ms))
+    setClipVolume(String(clip.volume ?? 1))
+    setClipText(clip.text ?? '')
+  }
+
+  const persistTracks = async (nextTracks: TimelineTrack[], successNotice?: string) => {
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await updateEditorProject(activeProject.id, { tracks_json: nextTracks })
+      setActiveProject(updated)
+      if (successNotice) setNotice(successNotice)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleCreateProject = async () => {
     if (!newTitle.trim()) return
     setBusy(true)
@@ -165,6 +259,7 @@ export function EditorStudioPage() {
       })
       setProjects((prev) => [created, ...prev])
       setActiveProject(created)
+      setSelectedClipRef(null)
       setNewTitle('')
     } catch (err) {
       setError(err)
@@ -174,7 +269,7 @@ export function EditorStudioPage() {
   }
 
   const handleAddSampleClip = async (trackId: string, kind: TimelineTrack['kind']) => {
-    if (!activeProject) return
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
     const nextTracks = activeProject.tracks_json.map((tr) => {
       if (tr.id !== trackId) return tr
       const start = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
@@ -186,7 +281,7 @@ export function EditorStudioPage() {
           {
             id: clipId,
             label: kind === 'bgm' ? '品牌环境音乐' : `${kind}_${tr.clips.length + 1}`,
-            media_url: kind === 'subtitle' ? undefined : `s3://studio/media/${clipId}`,
+            media_url: kind === 'subtitle' ? undefined : '',
             start_ms: start,
             duration_ms: 3000,
             trim_in_ms: 0,
@@ -197,20 +292,60 @@ export function EditorStudioPage() {
         ],
       }
     })
-    setBusy(true)
-    setError(null)
-    try {
-      const updated = await updateEditorProject(activeProject.id, { tracks_json: nextTracks })
-      setActiveProject(updated)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setBusy(false)
-    }
+    await persistTracks(nextTracks)
+  }
+
+  const handleToggleTrackMute = async (trackId: string) => {
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    const nextTracks = activeProject.tracks_json.map((tr) =>
+      tr.id === trackId ? { ...tr, muted: !tr.muted } : tr,
+    )
+    await persistTracks(nextTracks)
+  }
+
+  const handleSaveSelectedClip = async () => {
+    if (!activeProject || !selectedClipRef) return
+    const nextStart = Math.max(0, Number(clipStartMs) || 0)
+    const nextDur = Math.max(100, Number(clipDurationMs) || 1000)
+    const nextTrimIn = Math.max(0, Number(clipTrimInMs) || 0)
+    const nextTrimOut = Math.max(nextTrimIn + 100, Number(clipTrimOutMs) || nextTrimIn + nextDur)
+    const nextVol = Math.max(0, Math.min(2, Number(clipVolume) || 0))
+    const nextTracks = activeProject.tracks_json.map((tr) => {
+      if (tr.id !== selectedClipRef.trackId) return tr
+      return {
+        ...tr,
+        clips: tr.clips.map((c) =>
+          c.id === selectedClipRef.clipId
+            ? {
+                ...c,
+                label: clipLabel.trim() || c.label,
+                start_ms: nextStart,
+                duration_ms: nextDur,
+                trim_in_ms: nextTrimIn,
+                trim_out_ms: nextTrimOut,
+                volume: nextVol,
+                text: tr.kind === 'subtitle' || c.text !== undefined ? clipText : c.text,
+              }
+            : c,
+        ),
+      }
+    })
+    await persistTracks(nextTracks)
+  }
+
+  const handleDeleteSelectedClip = async () => {
+    if (!activeProject || !selectedClipRef) return
+    const nextTracks = activeProject.tracks_json.map((tr) =>
+      tr.id === selectedClipRef.trackId
+        ? { ...tr, clips: tr.clips.filter((c) => c.id !== selectedClipRef.clipId) }
+        : tr,
+    )
+    setSelectedClipRef(null)
+    await persistTracks(nextTracks)
   }
 
   const handleToggleDucking = async () => {
-    if (!activeProject) return
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
     setBusy(true)
     setError(null)
     try {
@@ -230,7 +365,7 @@ export function EditorStudioPage() {
   }
 
   const handleRenderMP4 = async () => {
-    if (!activeProject) return
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
     setRendering(true)
     setError(null)
     try {
@@ -245,7 +380,7 @@ export function EditorStudioPage() {
   }
 
   const handleExportJianYing = async () => {
-    if (!activeProject) return
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
     setExporting(true)
     setError(null)
     try {
@@ -260,7 +395,49 @@ export function EditorStudioPage() {
     }
   }
 
-  const handleAssetDrop = async (event: DragEvent<HTMLDivElement>) => {
+  const appendDroppedAssetToTrack = async (dropped: StudioAssetItem, targetTrackId: string) => {
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    const nextTracks = activeProject.tracks_json.map((tr) => {
+      if (tr.id !== targetTrackId) return tr
+      const start = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
+      return {
+        ...tr,
+        clips: [
+          ...tr.clips,
+          {
+            id: `ast_${dropped.id}_${Date.now()}`,
+            label: dropped.name,
+            media_url: dropped.media_url,
+            start_ms: start,
+            duration_ms: 3000,
+            trim_in_ms: 0,
+            trim_out_ms: 3000,
+            volume: 1,
+          },
+        ],
+      }
+    })
+    await persistTracks(nextTracks, `${t('已从资产抽屉拖入时间轴')}: ${dropped.name}`)
+  }
+
+  const handleDropOnTrack = async (event: DragEvent<HTMLDivElement>, trackId: string) => {
+    const raw = event.dataTransfer?.getData(STUDIO_ASSET_DRAG_MIME)
+    if (!raw || !activeProject) return
+    event.preventDefault()
+    event.stopPropagation()
+    try {
+      const dropped = JSON.parse(raw) as StudioAssetItem
+      if (!dropped.media_url) {
+        setNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
+      await appendDroppedAssetToTrack(dropped, trackId)
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  const handleRootDrop = async (event: DragEvent<HTMLDivElement>) => {
     const raw = event.dataTransfer?.getData(STUDIO_ASSET_DRAG_MIME)
     if (!raw || !activeProject) return
     event.preventDefault()
@@ -271,33 +448,18 @@ export function EditorStudioPage() {
         return
       }
       const targetKind: TimelineTrack['kind'] = dropped.kind === 'audio' ? 'voice' : 'video'
-      const nextTracks = activeProject.tracks_json.map((tr) => {
-        if (tr.kind !== targetKind) return tr
-        const start = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
-        return {
-          ...tr,
-          clips: [
-            ...tr.clips,
-            {
-              id: `ast_${dropped.id}_${Date.now()}`,
-              label: dropped.name,
-              media_url: dropped.media_url,
-              start_ms: start,
-              duration_ms: 3000,
-              trim_in_ms: 0,
-              trim_out_ms: 3000,
-              volume: 1,
-            },
-          ],
-        }
-      })
-      const updated = await updateEditorProject(activeProject.id, { tracks_json: nextTracks })
-      setActiveProject(updated)
-      setNotice(`${t('已从资产抽屉拖入时间轴')}: ${dropped.name}`)
+      const firstTrack = activeProject.tracks_json.find((tr) => tr.kind === targetKind)
+      if (!firstTrack) return
+      await appendDroppedAssetToTrack(dropped, firstTrack.id)
     } catch (err) {
       setError(err)
     }
   }
+
+  const activeVideoClip = preview?.videoClip ?? null
+  const activeVideoUrl = activeVideoClip?.media_url
+  const activeVideoRenderable = isRenderableMediaUrl(activeVideoUrl)
+  const activeVideoIsLegacy = isLegacyS3Url(activeVideoUrl)
 
   return (
     <div
@@ -308,7 +470,7 @@ export function EditorStudioPage() {
           e.preventDefault()
         }
       }}
-      onDrop={(e) => void handleAssetDrop(e)}
+      onDrop={(e) => void handleRootDrop(e)}
     >
       <div className="studio-editor-topbar">
         <div className="studio-editor-group">
@@ -372,6 +534,33 @@ export function EditorStudioPage() {
                 <StudioTag>{`${activeProject.width}x${activeProject.height} @ ${activeProject.fps}fps`}</StudioTag>
                 <span className="studio-mono">{`${playheadMs} / ${totalMS} ms`}</span>
               </div>
+              {activeVideoRenderable && (
+                <div style={{ marginTop: 8 }}>
+                  {isImageMediaUrl(activeVideoUrl) ? (
+                    <img
+                      src={resolveMediaUrl(activeVideoUrl)}
+                      alt={activeVideoClip?.label ?? t('媒体预览')}
+                      onError={() => setMediaDecodeError(t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频'))}
+                      style={{ width: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 8, background: '#0b1220' }}
+                    />
+                  ) : (
+                    <video
+                      ref={videoPreviewRef}
+                      crossOrigin="use-credentials"
+                      src={resolveMediaUrl(activeVideoUrl)}
+                      muted
+                      playsInline
+                      onError={() => setMediaDecodeError(t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频'))}
+                      style={{ width: '100%', maxHeight: 220, borderRadius: 8, background: '#0b1220' }}
+                    />
+                  )}
+                </div>
+              )}
+              {(activeVideoIsLegacy || mediaDecodeError) && (
+                <div style={{ fontSize: 12, color: '#f59e0b', marginTop: 6 }}>
+                  {mediaDecodeError || t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频')}
+                </div>
+              )}
               <canvas
                 ref={previewCanvasRef}
                 data-testid="editor-preview-canvas"
@@ -379,7 +568,7 @@ export function EditorStudioPage() {
                 height={360}
                 style={{
                   width: '100%',
-                  maxHeight: 220,
+                  maxHeight: activeVideoRenderable ? 120 : 220,
                   borderRadius: 8,
                   marginTop: 8,
                   background: '#0b1220',
@@ -425,29 +614,118 @@ export function EditorStudioPage() {
                   {`${t('最近成片导出地址')}: ${activeProject.last_render_url}`}
                 </div>
               )}
+
+              <div
+                data-testid="editor-clip-inspector"
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  border: '1px solid var(--studio-hairline)',
+                  background: 'var(--studio-surface-1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <strong style={{ fontSize: 13 }}>{t('片段属性检查器')}</strong>
+                {!selectedClipRef ? (
+                  <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                    {t('点击轨道中片段以编辑属性')}
+                  </span>
+                ) : (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <StudioField label={t('名称')}>
+                        {(props) => <StudioInput {...props} value={clipLabel} onChange={setClipLabel} />}
+                      </StudioField>
+                      <StudioField label={t('开始时间 (ms)')}>
+                        {(props) => <StudioInput {...props} type="number" value={clipStartMs} onChange={setClipStartMs} />}
+                      </StudioField>
+                      <StudioField label={t('时长 (ms)')}>
+                        {(props) => <StudioInput {...props} type="number" value={clipDurationMs} onChange={setClipDurationMs} />}
+                      </StudioField>
+                      <StudioField label={t('入点裁剪 (ms)')}>
+                        {(props) => <StudioInput {...props} type="number" value={clipTrimInMs} onChange={setClipTrimInMs} />}
+                      </StudioField>
+                      <StudioField label={t('出点裁剪 (ms)')}>
+                        {(props) => <StudioInput {...props} type="number" value={clipTrimOutMs} onChange={setClipTrimOutMs} />}
+                      </StudioField>
+                      <StudioField label={t('音量 (0-2)')}>
+                        {(props) => <StudioInput {...props} type="number" value={clipVolume} onChange={setClipVolume} />}
+                      </StudioField>
+                    </div>
+                    <StudioField label={t('字幕文本')}>
+                      {(props) => <StudioInput {...props} value={clipText} onChange={setClipText} />}
+                    </StudioField>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleSaveSelectedClip()}>
+                        {t('保存片段修改')}
+                      </StudioButton>
+                      <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteSelectedClip()}>
+                        {t('删除片段')}
+                      </StudioButton>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
           <div className="studio-editor-tracks">
             {activeProject.tracks_json.map((track) => (
-              <div key={track.id} className="studio-track-row">
+              <div
+                key={track.id}
+                className="studio-track-row"
+                data-testid={`editor-track-${track.id}`}
+                onDragOver={(e) => {
+                  if (e.dataTransfer?.types?.includes(STUDIO_ASSET_DRAG_MIME)) {
+                    e.preventDefault()
+                  }
+                }}
+                onDrop={(e) => void handleDropOnTrack(e, track.id)}
+              >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <strong>{track.name}</strong>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <StudioTag>{track.kind}</StudioTag>
+                    <StudioButton size="small" onClick={() => void handleToggleTrackMute(track.id)}>
+                      {track.muted ? t('取消静音') : t('静音')}
+                    </StudioButton>
                     <StudioButton size="small" onClick={() => void handleAddSampleClip(track.id, track.kind)}>
                       {t('添加片段')}
                     </StudioButton>
                   </div>
                 </div>
                 <div className="studio-track-clips">
-                  {track.clips.map((clip) => (
-                    <div key={clip.id} className="studio-track-clip">
-                      <strong>{clip.label}</strong>
-                      <span className="studio-mono">{`${clip.start_ms}-${clip.start_ms + clip.duration_ms}ms`}</span>
-                      {clip.text && <span>{clip.text}</span>}
-                    </div>
-                  ))}
+                  {track.clips.map((clip) => {
+                    const isSelected =
+                      selectedClipRef?.trackId === track.id && selectedClipRef.clipId === clip.id
+                    return (
+                      <div
+                        key={clip.id}
+                        role="button"
+                        tabIndex={0}
+                        data-testid={`editor-clip-${clip.id}`}
+                        className="studio-track-clip"
+                        style={
+                          isSelected
+                            ? { outline: '2px solid var(--studio-accent)', background: 'var(--studio-surface-2)' }
+                            : undefined
+                        }
+                        onClick={() => syncInspectorFromClip(track.id, clip)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            syncInspectorFromClip(track.id, clip)
+                          }
+                        }}
+                      >
+                        <strong>{clip.label}</strong>
+                        <span className="studio-mono">{`${clip.start_ms}-${clip.start_ms + clip.duration_ms}ms`}</span>
+                        {clip.text && <span>{clip.text}</span>}
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             ))}

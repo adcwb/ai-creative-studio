@@ -41,7 +41,9 @@ export function StudioError({
           <div className="studio-error-detail">
             {guidance && <p className="studio-error-next">{guidance.next}</p>}
             {guidance && <p className="studio-error-message">{text}</p>}
-            {diagnostic.suggestion && <p className="studio-error-next">{diagnostic.suggestion}</p>}
+            {diagnostic.suggestion && diagnostic.suggestion !== guidance?.next && (
+              <p className="studio-error-next">{diagnostic.suggestion}</p>
+            )}
             {guidance?.mayBill && (
               <p className="studio-error-billing">
                 {t('上游可能已接收本次请求，重试前请先核对记录。')}

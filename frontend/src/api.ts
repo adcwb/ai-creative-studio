@@ -5,6 +5,24 @@ export const baseURL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8
   '',
 )
 
+export function isLegacyS3Url(rawUrl?: string | null): boolean {
+  return /^s3:\/\//i.test((rawUrl ?? '').trim())
+}
+
+export function resolveMediaUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim()
+  if (!trimmed) return ''
+  if (/^(https?:\/\/|blob:|data:)/i.test(trimmed)) return trimmed
+  if (trimmed.startsWith('/')) return `${baseURL}${trimmed}`
+  return trimmed
+}
+
+export function isRenderableMediaUrl(rawUrl?: string | null): boolean {
+  const trimmed = (rawUrl ?? '').trim()
+  if (!trimmed || isLegacyS3Url(trimmed)) return false
+  return /^(https?:\/\/|blob:|data:|\/)/i.test(trimmed)
+}
+
 export interface ErrorDiagnostic {
   category?: string
   suggestion?: string
@@ -88,8 +106,9 @@ export async function request<T>(
       {
         category: detail?.category,
         suggestion: detail?.suggestion,
-        requestId: detail?.request_id,
-        correlationId: detail?.correlation_id,
+        requestId: detail?.request_id || response.headers.get('X-Request-ID') || undefined,
+        correlationId:
+          detail?.correlation_id || response.headers.get('X-Correlation-ID') || undefined,
         causeKnown: detail?.cause_known,
         upstream: detail?.upstream,
       },

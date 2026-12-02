@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
+import { isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
@@ -14,6 +15,7 @@ import { useI18n } from '../../i18n'
 import { createLibraryAsset } from '../../services/assets'
 import { createCanvasBoard, createCanvasNode, listCanvasBoards } from '../../services/canvas'
 import {
+  cancelTask,
   deleteTask,
   getTask,
   listOwnTasks,
@@ -35,10 +37,6 @@ function extractTaskMediaUrl(task: TaskItem): string {
     }
   }
   return ''
-}
-
-function isRenderableMediaUrl(url: string): boolean {
-  return /^(https?:\/\/|blob:|data:image\/|\/)/i.test(url)
 }
 
 function extractStorageLabel(task: TaskItem, mediaUrl: string): string {
@@ -120,7 +118,74 @@ function extractTaskMeta(task: TaskItem) {
   return {
     prompt: String(params.prompt ?? task.slot_code),
     ratio: String(params.aspect_ratio ?? '16:9'),
-    resolution: String(params.resolution ?? '1k'),
+    resolution: String(params.resolution ?? '1K'),
+  }
+}
+
+interface ExtractedReuseParams {
+  prompt: string
+  negativePrompt: string
+  seed: string
+  aspectRatio: string
+  resolution: string
+  referenceUrls: string[]
+  referenceVersions: number[]
+}
+
+function extractTaskReuseParams(task: TaskItem): ExtractedReuseParams {
+  const payload = (task.payload_json ?? {}) as Record<string, unknown>
+  const params =
+    payload.params && typeof payload.params === 'object'
+      ? (payload.params as Record<string, unknown>)
+      : payload
+  const extra =
+    params.extra && typeof params.extra === 'object'
+      ? (params.extra as Record<string, unknown>)
+      : payload.extra && typeof payload.extra === 'object'
+        ? (payload.extra as Record<string, unknown>)
+        : {}
+
+  const promptVal =
+    typeof params.prompt === 'string'
+      ? params.prompt
+      : typeof payload.prompt === 'string'
+        ? payload.prompt
+        : ''
+  const rawNeg = extra.negative_prompt ?? params.negative_prompt ?? payload.negative_prompt
+  const negativePrompt = typeof rawNeg === 'string' ? rawNeg : ''
+
+  const rawSeed = extra.seed ?? params.seed ?? payload.seed
+  const seed =
+    typeof rawSeed === 'number' && Number.isFinite(rawSeed)
+      ? String(rawSeed)
+      : typeof rawSeed === 'string'
+        ? rawSeed.trim()
+        : ''
+
+  const rawRatio = params.aspect_ratio ?? payload.aspect_ratio
+  const aspectRatio = typeof rawRatio === 'string' ? rawRatio.trim() : ''
+
+  const rawResolution = params.resolution ?? payload.resolution
+  const resolution = typeof rawResolution === 'string' ? rawResolution.trim() : ''
+
+  const rawRefs = extra.reference_urls ?? params.reference_urls ?? payload.reference_urls
+  const referenceUrls = Array.isArray(rawRefs)
+    ? rawRefs.filter((u): u is string => typeof u === 'string' && u.trim() !== '').map((u) => u.trim())
+    : []
+
+  const rawVers = extra.reference_versions ?? params.reference_versions ?? payload.reference_versions
+  const referenceVersions = Array.isArray(rawVers)
+    ? rawVers.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    : []
+
+  return {
+    prompt: promptVal,
+    negativePrompt,
+    seed,
+    aspectRatio,
+    resolution,
+    referenceUrls,
+    referenceVersions,
   }
 }
 
@@ -142,7 +207,7 @@ export function ImageStudioPage() {
   const [prompt, setPrompt] = useState('')
   const [negativePrompt, setNegativePrompt] = useState('')
   const [aspectRatio, setAspectRatio] = useState('16:9')
-  const [resolution, setResolution] = useState('1k')
+  const [resolution, setResolution] = useState('1K')
   const [batchCount, setBatchCount] = useState('1')
   const [seed, setSeed] = useState('')
   const [refInputUrl, setRefInputUrl] = useState('')
@@ -151,6 +216,11 @@ export function ImageStudioPage() {
   const [busy, setBusy] = useState(false)
   const [enhancing, setEnhancing] = useState(false)
   const [previousPromptBeforeEnhance, setPreviousPromptBeforeEnhance] = useState<string | null>(null)
+  const [pendingEnhancedPrompt, setPendingEnhancedPrompt] = useState<{
+    enhanced: string
+    base: string
+  } | null>(null)
+  const [reuseWarnings, setReuseWarnings] = useState<string[]>([])
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
@@ -162,48 +232,95 @@ export function ImageStudioPage() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState<unknown>(null)
   const mountedRef = useRef(true)
+  const workspaceSeqRef = useRef(0)
+  const promptVersionRef = useRef(0)
+  const activeEnhanceTaskIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (activeEnhanceTaskIdRef.current) {
+        void cancelTask(activeEnhanceTaskIdRef.current).catch(() => {})
+        activeEnhanceTaskIdRef.current = null
+      }
     }
   }, [])
 
-  const refreshAll = useCallback(async () => {
-    setError(null)
+  const loadSlots = useCallback(async () => {
     try {
-      const [slotList, taskList] = await Promise.all([listPublicSlots(), listOwnTasks()])
+      const slotList = await listPublicSlots()
+      if (!mountedRef.current) return
       const imageSlots = slotList.filter(
         (item) =>
           (item.binding.modality === 'image_generation' ||
             item.binding.modality === 'image_inpaint') &&
-          Boolean(item.primary?.id),
+          Boolean(item.primary?.id) &&
+          item.primary?.enabled !== false,
       )
       setSlots(imageSlots)
       setEnhanceSlotBound(
         slotList.some(
-          (item) => item.binding.slot_code === 'image.prompt_enhance' && Boolean(item.primary?.id),
+          (item) =>
+            item.binding.slot_code === 'image.prompt_enhance' &&
+            Boolean(item.primary?.id) &&
+            item.primary?.enabled !== false,
         ),
       )
-      if (imageSlots[0]) {
-        if (!imageSlots.some((s) => s.binding.slot_code === slotCode)) {
-          setSlotCode(imageSlots[0].binding.slot_code)
+      setSlotCode((prev) => {
+        if (prev && imageSlots.some((s) => s.binding.slot_code === prev)) {
+          return prev
         }
-      } else {
-        setSlotCode('')
-      }
-      setTasks(taskList.filter(isImageGalleryTask))
+        return imageSlots[0]?.binding.slot_code ?? ''
+      })
       setSlotsLoaded(true)
     } catch (err) {
+      if (!mountedRef.current) return
       setError(err)
       setSlotsLoaded(true)
     }
-  }, [slotCode])
+  }, [])
+
+  const loadTasksForWorkspace = useCallback(async (targetWorkspaceId: string, seq: number) => {
+    try {
+      const taskList = await listOwnTasks({ workspaceId: targetWorkspaceId })
+      if (!mountedRef.current || seq !== workspaceSeqRef.current) return
+      setTasks(taskList.filter(isImageGalleryTask))
+    } catch (err) {
+      if (!mountedRef.current || seq !== workspaceSeqRef.current) return
+      setError(err)
+    }
+  }, [])
 
   useEffect(() => {
-    void refreshAll()
-  }, [refreshAll])
+    void loadSlots()
+  }, [loadSlots])
+
+  useEffect(() => {
+    workspaceSeqRef.current += 1
+    const seq = workspaceSeqRef.current
+    if (activeEnhanceTaskIdRef.current) {
+      void cancelTask(activeEnhanceTaskIdRef.current).catch(() => {})
+      activeEnhanceTaskIdRef.current = null
+    }
+    setTasks([])
+    setSelectedTaskId(null)
+    setPreviewTask(null)
+    setHistoryPage(1)
+    setNotice('')
+    setError(null)
+    setEnhancing(false)
+    setPreviousPromptBeforeEnhance(null)
+    setPendingEnhancedPrompt(null)
+    setReuseWarnings([])
+    void loadTasksForWorkspace(workspaceId, seq)
+  }, [loadTasksForWorkspace, workspaceId])
+
+  const refreshAll = useCallback(async () => {
+    const seq = workspaceSeqRef.current
+    setError(null)
+    await Promise.all([loadSlots(), loadTasksForWorkspace(workspaceId, seq)])
+  }, [loadSlots, loadTasksForWorkspace, workspaceId])
 
   const hasActiveTasks = useMemo(
     () => tasks.some((tk) => tk.status === 'queued' || tk.status === 'leased' || tk.status === 'running'),
@@ -212,9 +329,12 @@ export function ImageStudioPage() {
 
   useEffect(() => {
     if (!hasActiveTasks) return undefined
+    const seq = workspaceSeqRef.current
+    const targetWs = workspaceId
     const timer = window.setInterval(() => {
-      void listOwnTasks()
+      void listOwnTasks({ workspaceId: targetWs })
         .then((taskList) => {
+          if (!mountedRef.current || seq !== workspaceSeqRef.current) return
           setTasks(taskList.filter(isImageGalleryTask))
         })
         .catch(() => {
@@ -222,7 +342,7 @@ export function ImageStudioPage() {
         })
     }, 3000)
     return () => window.clearInterval(timer)
-  }, [hasActiveTasks])
+  }, [hasActiveTasks, workspaceId])
 
   const activeSlot = useMemo(
     () => slots.find((s) => s.binding.slot_code === slotCode) ?? null,
@@ -238,22 +358,31 @@ export function ImageStudioPage() {
   const allowedResolutions = useMemo(() => {
     const specRes = activeSlot?.primary?.capability_spec.resolutions
     if (specRes && specRes.length > 0) return specRes
-    return ['1k', '2k']
+    return ['1K', '2K']
   }, [activeSlot])
 
   const maxRefImages = activeSlot?.primary?.capability_spec.maxReferenceImages ?? 4
 
   useEffect(() => {
-    if (!allowedRatios.includes(aspectRatio)) {
+    if (reuseWarnings.length > 0) return
+    if (aspectRatio && !allowedRatios.includes(aspectRatio)) {
       setAspectRatio(allowedRatios[0] ?? '16:9')
+    } else if (!aspectRatio && allowedRatios[0]) {
+      setAspectRatio(allowedRatios[0])
     }
-  }, [allowedRatios, aspectRatio])
+  }, [allowedRatios, aspectRatio, reuseWarnings.length])
 
   useEffect(() => {
-    if (!allowedResolutions.includes(resolution)) {
-      setResolution(allowedResolutions[0] ?? '1k')
+    if (reuseWarnings.length > 0) return
+    const matched = allowedResolutions.find((r) => r.toLowerCase() === resolution.toLowerCase())
+    if (resolution && !matched) {
+      setResolution(allowedResolutions[0] ?? '1K')
+    } else if (matched && matched !== resolution) {
+      setResolution(matched)
+    } else if (!resolution && allowedResolutions[0]) {
+      setResolution(allowedResolutions[0])
     }
-  }, [allowedResolutions, resolution])
+  }, [allowedResolutions, resolution, reuseWarnings.length])
 
   const slotOptions = useMemo(() => {
     if (slots.length > 0) {
@@ -266,6 +395,10 @@ export function ImageStudioPage() {
   }, [slots, t])
 
   const handleApplyPreset = (preset: StylePreset) => {
+    promptVersionRef.current += 1
+    setPreviousPromptBeforeEnhance(null)
+    setPendingEnhancedPrompt(null)
+    setReuseWarnings([])
     setPrompt(t(preset.prompt))
     setNegativePrompt(t(preset.negativePrompt))
     if (allowedRatios.includes(preset.aspectRatio)) {
@@ -277,44 +410,79 @@ export function ImageStudioPage() {
   const handleEnhancePrompt = async () => {
     const base = prompt.trim()
     if (!base || !enhanceSlotBound || enhancing) return
+    const startSeq = workspaceSeqRef.current
+    const startPromptVersion = promptVersionRef.current
+    const startWorkspaceId = workspaceId
     setEnhancing(true)
+    setPendingEnhancedPrompt(null)
     setError(null)
     setNotice('')
     try {
       let current = await submitTask({
         idempotency_key: `img_enh_${Date.now()}`,
-        workspace_id: workspaceId,
+        workspace_id: startWorkspaceId,
         slot_code: 'image.prompt_enhance',
         params: { prompt: base },
       })
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        if (!mountedRef.current) return
+      activeEnhanceTaskIdRef.current = current.id
+      let pollErrors = 0
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        if (!mountedRef.current || startSeq !== workspaceSeqRef.current) {
+          if (current.status === 'queued' || current.status === 'leased' || current.status === 'running') {
+            void cancelTask(current.id).catch(() => {})
+          }
+          return
+        }
         if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'cancelled') {
           break
         }
         await new Promise((resolve) => window.setTimeout(resolve, 1000))
-        if (!mountedRef.current) return
-        current = await getTask(current.id)
+        if (!mountedRef.current || startSeq !== workspaceSeqRef.current) {
+          void cancelTask(current.id).catch(() => {})
+          return
+        }
+        try {
+          current = await getTask(current.id)
+          pollErrors = 0
+        } catch (pollErr) {
+          pollErrors += 1
+          if (pollErrors >= 3) {
+            throw pollErr
+          }
+        }
       }
-      if (!mountedRef.current) return
+      activeEnhanceTaskIdRef.current = null
+      if (!mountedRef.current || startSeq !== workspaceSeqRef.current) return
       if (current.status === 'succeeded') {
         const enhanced = extractEnhancedPrompt(current)
-        if (enhanced) {
+        if (!enhanced) {
+          setError(new Error(t('提示词增强未返回有效内容，请检查模型槽位配置')))
+          return
+        }
+        if (promptVersionRef.current !== startPromptVersion) {
+          setPendingEnhancedPrompt({ enhanced, base })
+          setNotice(t('提示词增强已完成，因您期间修改了提示词，请选择是否应用增强结果'))
+        } else {
           setPreviousPromptBeforeEnhance(base)
           setPrompt(enhanced)
           setNotice(t('已优化画面提示词，可直接微调或点击“生成图像”'))
-        } else {
-          setError(new Error(t('提示词增强未返回有效内容，请检查模型槽位配置')))
         }
       } else if (current.status === 'failed' || current.status === 'cancelled') {
         setError(new Error(current.error_message || t('提示词增强失败，请稍后重试')))
       } else {
+        void cancelTask(current.id).catch(() => {})
         setError(new Error(t('提示词增强超时，请检查 Worker 与模型服务状态')))
       }
     } catch (err) {
-      if (mountedRef.current) setError(err)
+      activeEnhanceTaskIdRef.current = null
+      if (mountedRef.current && startSeq === workspaceSeqRef.current) {
+        setError(err)
+      }
     } finally {
-      if (mountedRef.current) setEnhancing(false)
+      activeEnhanceTaskIdRef.current = null
+      if (mountedRef.current && startSeq === workspaceSeqRef.current) {
+        setEnhancing(false)
+      }
     }
   }
 
@@ -355,7 +523,9 @@ export function ImageStudioPage() {
   }
 
   const handleSubmit = async () => {
-    if (!prompt.trim() || !slotCode) return
+    if (!prompt.trim() || !slotCode || !aspectRatio || !resolution) return
+    const submitSeq = workspaceSeqRef.current
+    const submitWs = workspaceId
     const count = Math.min(4, Math.max(1, Number(batchCount) || 1))
     setBusy(true)
     setError(null)
@@ -365,7 +535,7 @@ export function ImageStudioPage() {
       for (let i = 0; i < count; i += 1) {
         const task = await submitTask({
           idempotency_key: `img_${Date.now()}_${i}`,
-          workspace_id: workspaceId,
+          workspace_id: submitWs,
           slot_code: slotCode,
           capability_id: activeSlot?.primary?.id ?? undefined,
           params: {
@@ -385,6 +555,7 @@ export function ImageStudioPage() {
         })
         created.push(task)
       }
+      if (!mountedRef.current || submitSeq !== workspaceSeqRef.current) return
       setTasks((prev) => [...created, ...prev])
       if (created[0]) {
         setSelectedTaskId(created[0].id)
@@ -392,24 +563,108 @@ export function ImageStudioPage() {
       setHistoryPage(1)
       setNotice(`${t('已提交图像生成任务')}: ${created.length}`)
     } catch (err) {
-      setError(err)
+      if (mountedRef.current && submitSeq === workspaceSeqRef.current) setError(err)
     } finally {
-      setBusy(false)
+      if (mountedRef.current && submitSeq === workspaceSeqRef.current) setBusy(false)
     }
   }
 
   const handleReuseTask = (task: TaskItem) => {
-    const payload = (task.payload_json ?? {}) as Record<string, unknown>
-    const params = (payload.params as Record<string, unknown> | undefined) ?? payload
-    if (typeof params.prompt === 'string') setPrompt(params.prompt)
-    if (typeof params.aspect_ratio === 'string' && allowedRatios.includes(params.aspect_ratio)) {
-      setAspectRatio(params.aspect_ratio)
+    const extracted = extractTaskReuseParams(task)
+    const warnings: string[] = []
+    promptVersionRef.current += 1
+    setPreviousPromptBeforeEnhance(null)
+    setPendingEnhancedPrompt(null)
+    setError(null)
+
+    // Clear all optional fields first so previous record values never leak
+    setPrompt(extracted.prompt)
+    setNegativePrompt(extracted.negativePrompt)
+    setSeed(extracted.seed)
+    setRefImages([])
+
+    const targetSlot = slots.find((s) => s.binding.slot_code === task.slot_code) ?? null
+    if (targetSlot) {
+      setSlotCode(targetSlot.binding.slot_code)
+    } else if (slots.length > 0) {
+      warnings.push(
+        `${t('原模型槽位不再可用')}: ${task.slot_code}，${t('已切换至当前可用模型，请确认兼容参数')}`,
+      )
+    } else {
+      warnings.push(`${t('原模型槽位不再可用')}: ${task.slot_code}`)
     }
-    if (typeof params.resolution === 'string' && allowedResolutions.includes(params.resolution)) {
-      setResolution(params.resolution)
+
+    const effectiveSlot = targetSlot ?? activeSlot
+    const targetRatios =
+      effectiveSlot?.primary?.capability_spec.aspectRatios &&
+      effectiveSlot.primary.capability_spec.aspectRatios.length > 0
+        ? effectiveSlot.primary.capability_spec.aspectRatios
+        : ['1:1', '16:9', '9:16', '4:3', '3:4']
+    const targetResolutions =
+      effectiveSlot?.primary?.capability_spec.resolutions &&
+      effectiveSlot.primary.capability_spec.resolutions.length > 0
+        ? effectiveSlot.primary.capability_spec.resolutions
+        : ['1K', '2K']
+    const targetMaxRefs = effectiveSlot?.primary?.capability_spec.maxReferenceImages ?? 4
+
+    if (extracted.aspectRatio) {
+      if (targetRatios.includes(extracted.aspectRatio)) {
+        setAspectRatio(extracted.aspectRatio)
+      } else {
+        setAspectRatio('')
+        warnings.push(
+          `${t('历史画幅比例不受当前模型支持')}: ${extracted.aspectRatio}（${t('请重新选择有效画幅')}）`,
+        )
+      }
+    } else {
+      setAspectRatio(targetRatios[0] ?? '16:9')
     }
-    setSlotCode(task.slot_code)
-    setNotice(t('已回填该任务创作参数'))
+
+    if (extracted.resolution) {
+      const matchedRes = targetResolutions.find(
+        (r) => r.toLowerCase() === extracted.resolution.toLowerCase(),
+      )
+      if (matchedRes) {
+        setResolution(matchedRes)
+      } else {
+        setResolution('')
+        warnings.push(
+          `${t('历史分辨率不受当前模型支持')}: ${extracted.resolution}（${t('请重新选择有效分辨率')}）`,
+        )
+      }
+    } else {
+      setResolution(targetResolutions[0] ?? '1K')
+    }
+
+    if (extracted.referenceUrls.length > 0) {
+      if (targetMaxRefs <= 0) {
+        warnings.push(
+          `${t('当前模型不支持参考图输入，已忽略历史参考图')}: ${extracted.referenceUrls.length} ${t('张')}`,
+        )
+      } else {
+        const sliced = extracted.referenceUrls.slice(0, targetMaxRefs)
+        if (extracted.referenceUrls.length > targetMaxRefs) {
+          warnings.push(
+            `${t('历史参考图数量超出当前模型上限')} (${targetMaxRefs})，${t('已截取前')} ${targetMaxRefs} ${t('张')}`,
+          )
+        }
+        setRefImages(
+          sliced.map((url, idx) => ({
+            id: `reuse_ref_${Date.now()}_${idx}`,
+            name: url.split('/').pop() || url,
+            url,
+            version: extracted.referenceVersions[idx],
+          })),
+        )
+      }
+    }
+
+    setReuseWarnings(warnings)
+    if (warnings.length > 0) {
+      setNotice(t('已恢复兼容参数，请处理不兼容项后再生成'))
+    } else {
+      setNotice(t('已回填该任务创作参数'))
+    }
   }
 
   const handleSaveToAssets = async (task: TaskItem) => {
@@ -440,11 +695,12 @@ export function ImageStudioPage() {
   }
 
   const handleSendToCanvas = async (task: TaskItem) => {
+    const startSeq = workspaceSeqRef.current
     const payload = (task.payload_json ?? {}) as Record<string, unknown>
     const params = (payload.params as Record<string, unknown> | undefined) ?? payload
     const taskPrompt = String(params.prompt ?? task.slot_code)
     const ratio = String(params.aspect_ratio ?? '16:9')
-    const res = String(params.resolution ?? '1k')
+    const res = String(params.resolution ?? '1K')
     const resultUrl = extractTaskMediaUrl(task)
     const taskIdx = Math.max(0, tasks.findIndex((item) => item.id === task.id))
 
@@ -473,6 +729,7 @@ export function ImageStudioPage() {
           ...(resultUrl ? { asset_url: resultUrl, image_url: resultUrl } : {}),
         },
       })
+      if (!mountedRef.current || startSeq !== workspaceSeqRef.current) return
       setPreviewTask(null)
       navigate(`/studio/canvas?boardId=${encodeURIComponent(targetBoard.id)}`)
     } catch (err) {
@@ -601,7 +858,7 @@ export function ImageStudioPage() {
                 loading={enhancing}
                 disabled={!prompt.trim() || !enhanceSlotBound || busy || enhancing}
                 title={
-                  enhanceSlotBound
+                  enhanceSlotBound || !slotsLoaded
                     ? t('调用大模型将简短描述扩写为包含光影、构图与材质细节的画面提示词并自动回填')
                     : t('提示词增强能力未配置')
                 }
@@ -609,7 +866,7 @@ export function ImageStudioPage() {
               >
                 {enhancing
                   ? t('增强中…')
-                  : enhanceSlotBound
+                  : !slotsLoaded || enhanceSlotBound
                     ? t('增强描述词')
                     : t('提示词增强能力未配置')}
               </StudioButton>
@@ -658,11 +915,75 @@ export function ImageStudioPage() {
                   {...props}
                   rows={3}
                   value={prompt}
-                  onChange={setPrompt}
+                  onChange={(val) => {
+                    promptVersionRef.current += 1
+                    setPrompt(val)
+                  }}
                   placeholder={t('描述画面主体、场景材质、光线构图与摄影风格')}
                 />
               )}
             </StudioField>
+
+            {pendingEnhancedPrompt && (
+              <div
+                data-testid="image-pending-enhance-banner"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--studio-accent)',
+                  background: 'var(--studio-surface-2)',
+                }}
+              >
+                <span style={{ fontSize: 12 }}>
+                  {t('增强结果已就绪（保留了您中途编辑的内容）：')}
+                  <strong style={{ marginLeft: 4 }}>
+                    {pendingEnhancedPrompt.enhanced.slice(0, 48)}
+                    {pendingEnhancedPrompt.enhanced.length > 48 ? '…' : ''}
+                  </strong>
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <StudioButton
+                    size="small"
+                    variant="primary"
+                    onClick={() => {
+                      setPreviousPromptBeforeEnhance(prompt)
+                      setPrompt(pendingEnhancedPrompt.enhanced)
+                      setPendingEnhancedPrompt(null)
+                      setNotice(t('已应用增强后的画面提示词'))
+                    }}
+                  >
+                    {t('应用增强结果')}
+                  </StudioButton>
+                  <StudioButton size="small" onClick={() => setPendingEnhancedPrompt(null)}>
+                    {t('忽略')}
+                  </StudioButton>
+                </div>
+              </div>
+            )}
+
+            {reuseWarnings.length > 0 && (
+              <div
+                data-testid="image-reuse-warnings"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--studio-warn, #d97706)',
+                  background: 'var(--studio-surface-2)',
+                  fontSize: 12,
+                }}
+              >
+                {reuseWarnings.map((w, idx) => (
+                  <div key={idx}>{w}</div>
+                ))}
+              </div>
+            )}
 
             <StudioField label={t('反向提示词（排除元素）')}>
               {(props) => (
@@ -675,14 +996,18 @@ export function ImageStudioPage() {
               )}
             </StudioField>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+            <div className="studio-image-params-grid">
               <StudioField label={t('画幅比例')}>
                 {(props) => (
                   <StudioSelect
                     id={props.id}
                     value={aspectRatio}
+                    placeholder={t('请选择有效画幅')}
                     options={allowedRatios.map((r) => ({ label: r, value: r }))}
-                    onChange={setAspectRatio}
+                    onChange={(val) => {
+                      setAspectRatio(val)
+                      setReuseWarnings((prev) => prev.filter((w) => !w.includes('画幅')))
+                    }}
                   />
                 )}
               </StudioField>
@@ -691,8 +1016,12 @@ export function ImageStudioPage() {
                   <StudioSelect
                     id={props.id}
                     value={resolution}
+                    placeholder={t('请选择有效分辨率')}
                     options={allowedResolutions.map((r) => ({ label: r.toUpperCase(), value: r }))}
-                    onChange={setResolution}
+                    onChange={(val) => {
+                      setResolution(val)
+                      setReuseWarnings((prev) => prev.filter((w) => !w.includes('分辨率')))
+                    }}
                   />
                 )}
               </StudioField>
@@ -766,7 +1095,7 @@ export function ImageStudioPage() {
               variant="primary"
               block
               loading={busy}
-              disabled={!prompt.trim() || !slotCode}
+              disabled={!prompt.trim() || !slotCode || !aspectRatio || !resolution}
               onClick={() => void handleSubmit()}
             >
               {t('生成图像')}
@@ -803,7 +1132,7 @@ export function ImageStudioPage() {
                         onClick={() => setPreviewTask(activePreviewTask)}
                       >
                         <img
-                          src={activePreviewUrl}
+                          src={resolveMediaUrl(activePreviewUrl)}
                           alt={activePreviewMeta?.prompt ?? activePreviewTask.id}
                           className="studio-image-stage-img"
                         />
@@ -866,43 +1195,47 @@ export function ImageStudioPage() {
                     })()}
                   </div>
                   <div style={{ fontSize: 13 }}>{activePreviewMeta?.prompt}</div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <StudioButton size="small" onClick={() => handleReuseTask(activePreviewTask)}>
-                      {t('复用参数')}
-                    </StudioButton>
-                    <StudioButton
-                      size="small"
-                      disabled={!activePreviewUrl}
-                      onClick={() => void handleSaveToAssets(activePreviewTask)}
-                    >
-                      {t('保存至素材库')}
-                    </StudioButton>
-                    {activePreviewUrl && (
-                      <a href={activePreviewUrl} download={`${activePreviewTask.id}.png`}>
-                        <StudioButton size="small">{t('下载结果')}</StudioButton>
-                      </a>
-                    )}
-                    <StudioButton
-                      size="small"
-                      variant="primary"
-                      loading={sendingTaskId === activePreviewTask.id}
-                      disabled={sendingTaskId !== null && sendingTaskId !== activePreviewTask.id}
-                      onClick={() => void handleSendToCanvas(activePreviewTask)}
-                    >
-                      {sendingTaskId === activePreviewTask.id
-                        ? t('正在送入画布…')
-                        : t('送入无限画布')}
-                    </StudioButton>
-                    <StudioButton
-                      size="small"
-                      variant="danger"
-                      data-testid="image-active-preview-delete"
-                      loading={deletingTaskId === activePreviewTask.id}
-                      disabled={deletingTaskId !== null && deletingTaskId !== activePreviewTask.id}
-                      onClick={() => void handleDeleteTask(activePreviewTask)}
-                    >
-                      {t('删除')}
-                    </StudioButton>
+                  <div className="studio-image-card-actions">
+                    <div className="studio-image-card-actions-primary">
+                      <StudioButton
+                        size="small"
+                        variant="primary"
+                        loading={sendingTaskId === activePreviewTask.id}
+                        disabled={sendingTaskId !== null && sendingTaskId !== activePreviewTask.id}
+                        onClick={() => void handleSendToCanvas(activePreviewTask)}
+                      >
+                        {sendingTaskId === activePreviewTask.id
+                          ? t('正在送入画布…')
+                          : t('送入无限画布')}
+                      </StudioButton>
+                      {activePreviewUrl && (
+                        <a href={resolveMediaUrl(activePreviewUrl)} download={`${activePreviewTask.id}.png`}>
+                          <StudioButton size="small">{t('下载结果')}</StudioButton>
+                        </a>
+                      )}
+                      <StudioButton size="small" onClick={() => handleReuseTask(activePreviewTask)}>
+                        {t('复用参数')}
+                      </StudioButton>
+                    </div>
+                    <div className="studio-image-card-actions-secondary">
+                      <StudioButton
+                        size="small"
+                        disabled={!activePreviewUrl}
+                        onClick={() => void handleSaveToAssets(activePreviewTask)}
+                      >
+                        {t('保存至素材库')}
+                      </StudioButton>
+                      <StudioButton
+                        size="small"
+                        variant="danger"
+                        data-testid="image-active-preview-delete"
+                        loading={deletingTaskId === activePreviewTask.id}
+                        disabled={deletingTaskId !== null && deletingTaskId !== activePreviewTask.id}
+                        onClick={() => void handleDeleteTask(activePreviewTask)}
+                      >
+                        {t('删除')}
+                      </StudioButton>
+                    </div>
                   </div>
                 </>
               )}
@@ -1033,7 +1366,7 @@ export function ImageStudioPage() {
                               setPreviewTask(task)
                             }}
                           >
-                            <img src={resultUrl} alt={taskPrompt} className="studio-image-thumb-img" />
+                            <img src={resolveMediaUrl(resultUrl)} alt={taskPrompt} className="studio-image-thumb-img" />
                             <span className="studio-image-thumb-badge">{t('查看大图')}</span>
                           </button>
                         ) : (
@@ -1054,52 +1387,56 @@ export function ImageStudioPage() {
                           </div>
                         )}
                         <div style={{ fontSize: 13 }}>{taskPrompt}</div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                          <StudioButton
-                            size="small"
-                            data-testid={`image-select-preview-${task.id}`}
-                            onClick={() => setSelectedTaskId(task.id)}
-                          >
-                            {isSelected ? t('正在预览') : t('在预览区查看')}
-                          </StudioButton>
-                          <StudioButton size="small" onClick={() => handleReuseTask(task)}>
-                            {t('复用参数')}
-                          </StudioButton>
-                          {isRenderable && (
-                            <StudioButton size="small" onClick={() => setPreviewTask(task)}>
-                              {t('预览大图')}
+                        <div className="studio-image-card-actions">
+                          <div className="studio-image-card-actions-primary">
+                            <StudioButton
+                              size="small"
+                              data-testid={`image-select-preview-${task.id}`}
+                              onClick={() => setSelectedTaskId(task.id)}
+                            >
+                              {isSelected ? t('正在预览') : t('在预览区查看')}
                             </StudioButton>
-                          )}
-                          <StudioButton
-                            size="small"
-                            disabled={!resultUrl}
-                            onClick={() => void handleSaveToAssets(task)}
-                          >
-                            {t('保存至素材库')}
-                          </StudioButton>
-                          {resultUrl && (
-                            <a href={resultUrl} download={`${task.id}.png`}>
-                              <StudioButton size="small">{t('下载结果')}</StudioButton>
-                            </a>
-                          )}
-                          <StudioButton
-                            size="small"
-                            loading={sendingTaskId === task.id}
-                            disabled={sendingTaskId !== null && sendingTaskId !== task.id}
-                            onClick={() => void handleSendToCanvas(task)}
-                          >
-                            {sendingTaskId === task.id ? t('正在送入画布…') : t('送入无限画布')}
-                          </StudioButton>
-                          <StudioButton
-                            size="small"
-                            variant="danger"
-                            data-testid={`image-delete-task-${task.id}`}
-                            loading={deletingTaskId === task.id}
-                            disabled={deletingTaskId !== null && deletingTaskId !== task.id}
-                            onClick={() => void handleDeleteTask(task)}
-                          >
-                            {t('删除')}
-                          </StudioButton>
+                            <StudioButton size="small" onClick={() => handleReuseTask(task)}>
+                              {t('复用参数')}
+                            </StudioButton>
+                            <StudioButton
+                              size="small"
+                              loading={sendingTaskId === task.id}
+                              disabled={sendingTaskId !== null && sendingTaskId !== task.id}
+                              onClick={() => void handleSendToCanvas(task)}
+                            >
+                              {sendingTaskId === task.id ? t('正在送入画布…') : t('送入无限画布')}
+                            </StudioButton>
+                          </div>
+                          <div className="studio-image-card-actions-secondary">
+                            {isRenderable && (
+                              <StudioButton size="small" onClick={() => setPreviewTask(task)}>
+                                {t('预览大图')}
+                              </StudioButton>
+                            )}
+                            <StudioButton
+                              size="small"
+                              disabled={!resultUrl}
+                              onClick={() => void handleSaveToAssets(task)}
+                            >
+                              {t('保存至素材库')}
+                            </StudioButton>
+                            {resultUrl && (
+                              <a href={resolveMediaUrl(resultUrl)} download={`${task.id}.png`}>
+                                <StudioButton size="small">{t('下载结果')}</StudioButton>
+                              </a>
+                            )}
+                            <StudioButton
+                              size="small"
+                              variant="danger"
+                              data-testid={`image-delete-task-${task.id}`}
+                              loading={deletingTaskId === task.id}
+                              disabled={deletingTaskId !== null && deletingTaskId !== task.id}
+                              onClick={() => void handleDeleteTask(task)}
+                            >
+                              {t('删除')}
+                            </StudioButton>
+                          </div>
                         </div>
                       </div>
                     )
@@ -1163,7 +1500,11 @@ export function ImageStudioPage() {
             return (
               <div className="studio-dialog-body studio-image-lightbox" data-testid="image-preview-dialog">
                 {isRenderableMediaUrl(previewUrl) && (
-                  <img src={previewUrl} alt={taskPrompt} className="studio-image-lightbox-img" />
+                  <img
+                    src={resolveMediaUrl(previewUrl)}
+                    alt={taskPrompt}
+                    className="studio-image-lightbox-img"
+                  />
                 )}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   <StudioTag>{previewTask.slot_code}</StudioTag>
@@ -1214,7 +1555,7 @@ export function ImageStudioPage() {
                       {t('保存至素材库')}
                     </StudioButton>
                     {previewUrl && (
-                      <a href={previewUrl} download={`${previewTask.id}.png`}>
+                      <a href={resolveMediaUrl(previewUrl)} download={`${previewTask.id}.png`}>
                         <StudioButton size="small">{t('下载结果')}</StudioButton>
                       </a>
                     )}

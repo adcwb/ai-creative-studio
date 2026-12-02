@@ -39,13 +39,14 @@ type ResolvedSlotExecution struct {
 
 // Service implements T-201 four-layer catalog, compute pool, slot routing, and task lease orchestration.
 type Service struct {
-	store          Store
-	cipher         SecretCipher
-	providerProber ProviderProber
-	nodeProber     NodeProber
-	idGen          IDGenerator
-	audit          AuditWriter
-	now            func() time.Time
+	store            Store
+	cipher           SecretCipher
+	providerProber   ProviderProber
+	nodeProber       NodeProber
+	idGen            IDGenerator
+	audit            AuditWriter
+	workspaceChecker WorkspaceAccessChecker
+	now              func() time.Time
 }
 
 func NewService(store Store, cipher SecretCipher, providerProber ProviderProber, nodeProber NodeProber, idGen IDGenerator) *Service {
@@ -57,6 +58,28 @@ func NewService(store Store, cipher SecretCipher, providerProber ProviderProber,
 		idGen:          idGen,
 		now:            func() time.Time { return time.Now().UTC() },
 	}
+}
+
+func (s *Service) SetWorkspaceChecker(checker WorkspaceAccessChecker) {
+	s.workspaceChecker = checker
+}
+
+func (s *Service) checkWorkspaceAccess(ctx context.Context, actor iam.SubjectContext, workspaceID string) error {
+	if s.workspaceChecker == nil || actor.Access.IsSuperAdmin {
+		return nil
+	}
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return nil
+	}
+	ok, err := s.workspaceChecker.CanAccessWorkspace(ctx, actor, ws)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return iam.NewError(403, "permission_denied", "当前账号无权访问目标工作空间")
+	}
+	return nil
 }
 
 // SetAuditWriter attaches an optional audit log sink for catalog governance actions.
@@ -969,20 +992,21 @@ func (s *Service) resolveCapabilityExecution(ctx context.Context, slotCode, capa
 
 // --- Tasks (Single-Tx Enqueue + Lease Dispatch + Reclaim + Usage) ---
 
-func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in SubmitTaskInput) (*catalog.Task, bool, error) {
+// ValidateTaskInput performs pre-flight authorization, slot resolution, and capability validation without writing any task.
+func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContext, in SubmitTaskInput) (*catalog.ModelCapability, *string, catalog.TaskRequestParams, error) {
 	if err := canExecuteSlot(actor, in.SlotCode); err != nil {
-		return nil, false, err
-	}
-	if strings.TrimSpace(in.IdempotencyKey) == "" {
-		return nil, false, catalog.ErrInvalidInput("idempotency_key", "必须提供幂等键 Idempotency-Key")
+		return nil, nil, in.Params, err
 	}
 	if strings.TrimSpace(in.WorkspaceID) == "" {
-		return nil, false, catalog.ErrInvalidInput("workspace_id", "必须提供所属工作空间 ID")
+		return nil, nil, in.Params, catalog.ErrInvalidInput("workspace_id", "必须提供所属工作空间 ID")
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, in.WorkspaceID); err != nil {
+		return nil, nil, in.Params, err
 	}
 
 	binding, err := s.store.GetSlotBinding(ctx, in.SlotCode)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, in.Params, err
 	}
 	targetCapID := ""
 	if in.CapabilityID != nil && strings.TrimSpace(*in.CapabilityID) != "" {
@@ -991,50 +1015,63 @@ func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in S
 			slices.Contains(binding.CandidateCapabilityIDs, requested) ||
 			(binding.FallbackCapabilityID != nil && *binding.FallbackCapabilityID == requested)
 		if !allowed {
-			return nil, false, catalog.ErrInvalidInput("capability_id", "指定模型能力未绑定到当前业务槽位")
+			return nil, nil, in.Params, catalog.ErrInvalidInput("capability_id", "指定模型能力未绑定到当前业务槽位")
 		}
 		targetCapID = requested
 	} else if binding.PrimaryCapabilityID != nil && *binding.PrimaryCapabilityID != "" {
 		targetCapID = *binding.PrimaryCapabilityID
 	} else {
-		return nil, false, catalog.ErrSlotUnbound(in.SlotCode)
+		return nil, nil, in.Params, catalog.ErrSlotUnbound(in.SlotCode)
 	}
 
 	capObj, err := s.store.GetCapability(ctx, targetCapID)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, in.Params, err
 	}
 	if !capObj.Enabled {
-		return nil, false, catalog.NewError(503, "provider_not_ready", "该模型能力当前已被停用")
+		return nil, nil, in.Params, catalog.NewError(503, "provider_not_ready", "该模型能力当前已被停用")
 	}
-
 	if err := checkModelGrant(ctx, s.store, actor, capObj.ModelID); err != nil {
-		return nil, false, err
+		return nil, nil, in.Params, err
 	}
 
-	// Strict pre-flight physical capability validation before queueing
-	if err := catalog.ValidateRequestAgainstSpec(capObj.Spec, in.Params); err != nil {
-		return nil, false, err
+	params := in.Params
+	if canonicalRes, ok := catalog.CanonicalizeResolution(capObj.Spec, params.Resolution); ok {
+		params.Resolution = canonicalRes
+	}
+	if err := catalog.ValidateRequestAgainstSpec(capObj.Spec, params); err != nil {
+		return nil, nil, params, err
 	}
 
 	var pickedNodeID *string
 	if capObj.Spec.RequiredEngine != "" {
 		nodes, err := s.store.ListComputeNodes(ctx)
 		if err != nil {
-			return nil, false, err
+			return nil, nil, params, err
 		}
 		node, err := catalog.SelectHealthyNode(nodes, capObj.Spec.RequiredEngine, s.now())
 		if err != nil {
-			return nil, false, err
+			return nil, nil, params, err
 		}
 		pickedNodeID = &node.ID
+	}
+	return capObj, pickedNodeID, params, nil
+}
+
+func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in SubmitTaskInput) (*catalog.Task, bool, error) {
+	if strings.TrimSpace(in.IdempotencyKey) == "" {
+		return nil, false, catalog.ErrInvalidInput("idempotency_key", "必须提供幂等键 Idempotency-Key")
+	}
+	capObj, pickedNodeID, params, err := s.ValidateTaskInput(ctx, actor, in)
+	if err != nil {
+		return nil, false, err
 	}
 
 	id, err := s.newID("tsk_")
 	if err != nil {
 		return nil, false, err
 	}
-	payloadRaw, _ := json.Marshal(in.Params)
+	payloadRaw, _ := json.Marshal(params)
 	var payloadMap map[string]any
 	_ = json.Unmarshal(payloadRaw, &payloadMap)
 	if payloadMap == nil {
@@ -1054,7 +1091,7 @@ func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in S
 		GroupID:        in.GroupID,
 		WorkspaceID:    strings.TrimSpace(in.WorkspaceID),
 		SlotCode:       in.SlotCode,
-		CapabilityID:   targetCapID,
+		CapabilityID:   capObj.ID,
 		NodeID:         pickedNodeID,
 		Priority:       in.Priority,
 		Payload:        payloadMap,
@@ -1117,7 +1154,7 @@ func (s *Service) SubmitLocalTask(ctx context.Context, actor iam.SubjectContext,
 	})
 }
 
-func (s *Service) ListTasks(ctx context.Context, actor iam.SubjectContext, adminAll bool, statusFilter string, limit int) ([]catalog.Task, error) {
+func (s *Service) ListTasks(ctx context.Context, actor iam.SubjectContext, adminAll bool, workspaceIDFilter, statusFilter string, limit int) ([]catalog.Task, error) {
 	if actor.UserID == "" {
 		return nil, iam.NewError(401, "authentication_required", "需要登录")
 	}
@@ -1128,10 +1165,66 @@ func (s *Service) ListTasks(ctx context.Context, actor iam.SubjectContext, admin
 		}
 		userFilter = ""
 	}
+	wsFilter := strings.TrimSpace(workspaceIDFilter)
+	if wsFilter != "" {
+		if err := s.checkWorkspaceAccess(ctx, actor, wsFilter); err != nil {
+			return nil, err
+		}
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	return s.store.ListTasks(ctx, userFilter, strings.TrimSpace(statusFilter), limit)
+	return s.store.ListTasks(ctx, userFilter, wsFilter, strings.TrimSpace(statusFilter), limit)
+}
+
+// GetTaskForWorkspace fetches task state for callers that already authorized the workspace resource (canvas/drama reconciliation).
+func (s *Service) GetTaskForWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) (*catalog.Task, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, workspaceID); err != nil {
+		return nil, err
+	}
+	t, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if !actor.Access.IsSuperAdmin && !iam.HasPermission(actor.Access, PermissionCatalogManage) &&
+		t.WorkspaceID != "" && workspaceID != "" && t.WorkspaceID != workspaceID {
+		return nil, iam.NewError(403, "permission_denied", "任务不属于当前工作空间")
+	}
+	return t, nil
+}
+
+// AuthorizeOutputMedia verifies whether actor can read outputs/<workspaceID>/<taskID>.* media objects.
+func (s *Service) AuthorizeOutputMedia(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) error {
+	if actor.UserID == "" {
+		return iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if actor.Access.IsSuperAdmin {
+		return nil
+	}
+	if strings.Contains(strings.ToLower(workspaceID), "avatar") {
+		return iam.NewError(403, "avatar_admin_required", "数字人媒体仅限超级管理员访问")
+	}
+	if taskID != "" {
+		t, err := s.store.GetTask(ctx, taskID)
+		if err == nil && t != nil {
+			if catalog.IsAvatarSlot(t.SlotCode) {
+				return iam.NewError(403, "avatar_admin_required", "数字人媒体仅限超级管理员访问")
+			}
+			if t.UserID == actor.UserID || iam.HasPermission(actor.Access, PermissionCatalogManage) {
+				return nil
+			}
+			if t.WorkspaceID != "" {
+				return s.checkWorkspaceAccess(ctx, actor, t.WorkspaceID)
+			}
+		}
+	}
+	if workspaceID != "" {
+		return s.checkWorkspaceAccess(ctx, actor, workspaceID)
+	}
+	return nil
 }
 
 func (s *Service) GetTask(ctx context.Context, actor iam.SubjectContext, taskID string) (*catalog.Task, error) {
