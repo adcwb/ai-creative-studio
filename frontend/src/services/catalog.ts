@@ -216,6 +216,21 @@ export async function discoverProviderModels(providerId: string): Promise<Upstre
   return res.items ?? []
 }
 
+export interface SyncProviderModelsResult {
+  provider_id: string
+  provider_name: string
+  total: number
+  created: number
+  skipped: number
+  models: ModelItem[]
+}
+
+export function syncProviderModels(providerId: string): Promise<SyncProviderModelsResult> {
+  return request<SyncProviderModelsResult>(`/admin/catalog/providers/${providerId}/sync-models`, {
+    method: 'POST',
+  })
+}
+
 export async function listComputeNodes(): Promise<ComputeNodeItem[]> {
   const res = await request<{ items: ComputeNodeItem[] }>('/admin/catalog/nodes')
   return res.items

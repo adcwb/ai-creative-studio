@@ -101,6 +101,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/admin/catalog/providers/{id}", handleDeleteProvider(cfg.CatalogService))
 	mux.HandleFunc("POST /api/v1/admin/catalog/providers/{id}/probe", handleProbeProvider(cfg.CatalogService))
 	mux.HandleFunc("GET /api/v1/admin/catalog/providers/{id}/models", handleDiscoverProviderModels(cfg.CatalogService))
+	mux.HandleFunc("POST /api/v1/admin/catalog/providers/{id}/sync-models", handleSyncProviderModels(cfg.CatalogService))
 
 	mux.HandleFunc("GET /api/v1/admin/catalog/nodes", handleListComputeNodes(cfg.CatalogService))
 	mux.HandleFunc("POST /api/v1/admin/catalog/nodes", handleCreateComputeNode(cfg.CatalogService))

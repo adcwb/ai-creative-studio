@@ -259,6 +259,14 @@ const messages: Record<string, string> = {
   '只读部署安全项。': 'Read-only deployment setting.',
   '模型凭据加密密钥 (MODEL_CONFIG_KEK_BASE64)': 'Model KEK (MODEL_CONFIG_KEK_BASE64)',
   '模型密钥文件路径 (MODEL_CONFIG_KEK_FILE)': 'Model KEK File (MODEL_CONFIG_KEK_FILE)',
+  '同步模型': 'Sync Models',
+  '同步上游模型': 'Sync Upstream Models',
+  '立即同步': 'Sync Now',
+  '上游模型同步完成': 'Upstream models synced',
+  '共发现': 'Discovered',
+  '新增': 'Added',
+  '跳过': 'Skipped',
+  '请选择所属供应商，一键从上游接口拉取全部可用模型并自动生成默认能力契约（已存在的模型将自动跳过）。': 'Select a provider to import all available upstream models with inferred default capability specs (existing models are skipped).',
 }
 
 export default messages

@@ -19,6 +19,7 @@ import {
   listProviders,
   probeComputeNode,
   probeProvider,
+  syncProviderModels,
   updateComputeNode,
   updateProvider,
   type ComputeNodeItem,
@@ -55,6 +56,7 @@ export function ProvidersPage() {
   const [nodeStatus, setNodeStatus] = useState<ComputeNodeStatus>('online')
 
   const [busy, setBusy] = useState(false)
+  const [syncingProviderID, setSyncingProviderID] = useState<string | null>(null)
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [notice, setNotice] = useState('')
 
@@ -210,6 +212,25 @@ export function ProvidersPage() {
     }
   }
 
+  async function onSyncProviderModels(id: string) {
+    setBusy(true)
+    setSyncingProviderID(id)
+    setNotice('')
+    setActionError(undefined)
+    try {
+      const res = await syncProviderModels(id)
+      setNotice(
+        `${t('上游模型同步完成')} · ${res.provider_name}（${t('共发现')} ${res.total}，${t('新增')} ${res.created}，${t('跳过')} ${res.skipped}）`,
+      )
+      await reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setBusy(false)
+      setSyncingProviderID(null)
+    }
+  }
+
   return (
     <div className="studio-admin-grid" style={{ maxWidth: 1360, margin: '0 auto' }}>
       <header className="studio-page-header">
@@ -276,6 +297,15 @@ export function ProvidersPage() {
                       </StudioButton>
                       <StudioButton size="small" disabled={busy} onClick={() => void onProbeProvider(r.id)}>
                         {t('连通测试')}
+                      </StudioButton>
+                      <StudioButton
+                        size="small"
+                        variant="primary"
+                        loading={syncingProviderID === r.id}
+                        disabled={busy}
+                        onClick={() => void onSyncProviderModels(r.id)}
+                      >
+                        {t('同步模型')}
                       </StudioButton>
                       <StudioButton size="small" disabled={busy} onClick={() => void onDeleteProvider(r.id)}>
                         {t('删除')}

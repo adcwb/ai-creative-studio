@@ -174,6 +174,25 @@ func handleDiscoverProviderModels(svc *catalogapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleSyncProviderModels(svc *catalogapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCatalogService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		res, err := svc.SyncProviderModels(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeCatalogError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
 func handleListComputeNodes(svc *catalogapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireCatalogService(w, svc) {

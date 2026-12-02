@@ -3,6 +3,7 @@ package catalogapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -347,6 +348,175 @@ func (s *Service) DiscoverProviderModels(ctx context.Context, actor iam.SubjectC
 		items = []catalog.UpstreamModel{}
 	}
 	return items, nil
+}
+
+// SyncProviderModelsResult summarizes an automated upstream-to-catalog model sync run.
+type SyncProviderModelsResult struct {
+	ProviderID   string          `json:"provider_id"`
+	ProviderName string          `json:"provider_name"`
+	Total        int             `json:"total"`
+	Created      int             `json:"created"`
+	Skipped      int             `json:"skipped"`
+	Models       []catalog.Model `json:"models"`
+}
+
+// SyncProviderModels queries a provider's upstream model list and imports missing models with inferred default capabilities.
+func (s *Service) SyncProviderModels(ctx context.Context, actor iam.SubjectContext, id string) (*SyncProviderModelsResult, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	rec, err := s.store.GetProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.providerProber == nil {
+		return nil, catalog.NewError(503, "provider_unavailable", "上游模型探测器未启用")
+	}
+	apiKey := ""
+	if rec.EncryptedCredential != "" {
+		if s.cipher == nil {
+			return nil, catalog.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法解密供应商凭据")
+		}
+		apiKey, err = s.cipher.Decrypt("ai_provider:"+rec.ID, rec.EncryptedCredential)
+		if err != nil {
+			return nil, catalog.NewError(500, "envelope_error", "解密供应商凭据失败")
+		}
+	}
+
+	upstream, err := s.providerProber.DiscoverModels(ctx, rec.Provider, apiKey)
+	if err != nil {
+		return nil, catalog.NewError(502, "provider_unavailable", "拉取上游可用模型失败，请检查供应商基地址与认证配置")
+	}
+
+	now := s.now()
+	_ = s.store.UpdateProviderProbe(ctx, rec.ID, now, "healthy")
+
+	existingModels, err := s.store.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	existingCodes := make(map[string]struct{}, len(existingModels))
+	for _, m := range existingModels {
+		if m.ProviderID == rec.ID {
+			existingCodes[m.ModelCode] = struct{}{}
+		}
+	}
+
+	createdModels := make([]catalog.Model, 0)
+	skipped := 0
+	for _, item := range upstream {
+		if _, exists := existingCodes[item.ID]; exists {
+			skipped++
+			continue
+		}
+		modelID, idErr := s.newID("mdl_")
+		if idErr != nil {
+			return nil, idErr
+		}
+		displayName := strings.TrimSpace(item.DisplayName)
+		if displayName == "" {
+			displayName = item.ID
+		}
+		created, createErr := s.store.CreateModel(ctx, catalog.Model{
+			ID:           modelID,
+			ProviderID:   rec.ID,
+			ModelCode:    item.ID,
+			DisplayName:  displayName,
+			Status:       "active",
+			Capabilities: []catalog.ModelCapability{},
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+		if createErr != nil {
+			var catErr *catalog.Error
+			if errors.As(createErr, &catErr) && catErr.HTTPStatus == 409 {
+				skipped++
+				existingCodes[item.ID] = struct{}{}
+				continue
+			}
+			return nil, createErr
+		}
+		existingCodes[item.ID] = struct{}{}
+
+		capModality, capSpec := inferDefaultCapability(rec.Protocol, item.ID)
+		if capID, capIDErr := s.newID("cap_"); capIDErr == nil {
+			if capObj, capErr := s.store.UpsertCapability(ctx, catalog.ModelCapability{
+				ID:        capID,
+				ModelID:   created.ID,
+				Modality:  capModality,
+				Spec:      capSpec,
+				Enabled:   true,
+				CreatedAt: now,
+				UpdatedAt: now,
+			}); capErr == nil && capObj != nil {
+				created.Capabilities = append(created.Capabilities, *capObj)
+			}
+		}
+		createdModels = append(createdModels, *created)
+	}
+
+	result := &SyncProviderModelsResult{
+		ProviderID:   rec.ID,
+		ProviderName: rec.DisplayName,
+		Total:        len(upstream),
+		Created:      len(createdModels),
+		Skipped:      skipped,
+		Models:       createdModels,
+	}
+	s.recordAudit(ctx, actor, "catalog.provider.sync_models", "ai_provider", rec.ID, map[string]any{
+		"total":   result.Total,
+		"created": result.Created,
+		"skipped": result.Skipped,
+	})
+	return result, nil
+}
+
+func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.Modality, catalog.CapabilitySpec) {
+	lower := strings.ToLower(strings.TrimSpace(modelCode))
+	containsAny := func(needles ...string) bool {
+		for _, n := range needles {
+			if strings.Contains(lower, n) {
+				return true
+			}
+		}
+		return false
+	}
+
+	switch {
+	case proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolKlingVideo ||
+		containsAny("video", "sora", "veo", "kling", "minimax-video", "wan2", "i2v", "t2v"):
+		return catalog.ModalityVideoGeneration, catalog.CapabilitySpec{
+			Modality:       catalog.ModalityVideoGeneration,
+			AspectRatios:   []string{"16:9", "9:16", "1:1"},
+			Durations:      []int{5, 10},
+			MaxPromptChars: 4000,
+		}
+	case proto == catalog.ProtocolComfyUIHTTP || proto == catalog.ProtocolArkVisual ||
+		containsAny("image", "flux", "wanx", "dall-e", "imagen", "sdxl", "sd_", "seedream", "midjourney", "qwen-image", ".safetensors"):
+		return catalog.ModalityImageGeneration, catalog.CapabilitySpec{
+			Modality:       catalog.ModalityImageGeneration,
+			AspectRatios:   []string{"1:1", "16:9", "9:16"},
+			Resolutions:    []string{"1K", "2K"},
+			MaxPromptChars: 4000,
+		}
+	case containsAny("tts", "cosyvoice", "speech", "voice"):
+		return catalog.ModalityAudioTTS, catalog.CapabilitySpec{
+			Modality:       catalog.ModalityAudioTTS,
+			MaxPromptChars: 4000,
+		}
+	case containsAny("asr", "whisper", "paraformer", "transcribe"):
+		return catalog.ModalityAudioASR, catalog.CapabilitySpec{
+			Modality:       catalog.ModalityAudioASR,
+			MaxPromptChars: 4000,
+		}
+	default:
+		return catalog.ModalityTextChat, catalog.CapabilitySpec{
+			Modality:            catalog.ModalityTextChat,
+			SupportsStreaming:   true,
+			SupportsToolCalling: true,
+			MaxPromptChars:      32000,
+		}
+	}
 }
 
 // --- Compute Nodes ---

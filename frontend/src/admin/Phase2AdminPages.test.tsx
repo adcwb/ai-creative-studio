@@ -32,7 +32,15 @@ describe('Phase 2 Admin Catalog & Agent Consoles', () => {
   })
 
   it('renders ProvidersPage with provider pool and GPU compute nodes', async () => {
-    mockFetchJSON({
+    const fetchSpy = mockFetchJSON({
+      '/admin/catalog/providers/prv_1/sync-models': {
+        provider_id: 'prv_1',
+        provider_name: 'Corporate LLM',
+        total: 4,
+        created: 3,
+        skipped: 1,
+        models: [],
+      },
       '/admin/catalog/providers': {
         items: [
           {
@@ -82,6 +90,17 @@ describe('Phase 2 Admin Catalog & Agent Consoles', () => {
     await waitFor(() => expect(screen.getByText('Corporate LLM')).toBeTruthy())
     expect(screen.getByText('A100 ComfyUI')).toBeTruthy()
     expect(screen.getByText('KEK 已加密')).toBeTruthy()
+
+    fireEvent.click(screen.getByText('同步模型'))
+    await waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/admin/catalog/providers/prv_1/sync-models'),
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    )
+    await waitFor(() =>
+      expect(screen.getByText(/上游模型同步完成 · Corporate LLM/)).toBeTruthy(),
+    )
   })
 
   it('renders SlotsPage, SkillsPage, and McpGatewayPage cleanly', async () => {

@@ -623,3 +623,68 @@ func TestDiscoverProviderModels(t *testing.T) {
 		t.Fatalf("expected 502 provider_unavailable, got %v", err)
 	}
 }
+
+func TestSyncProviderModels(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	prober := &fakeProviderProber{
+		models: []catalog.UpstreamModel{
+			{ID: "qwen-max", DisplayName: "Qwen Max"},
+			{ID: "wanx2.1-t2v-turbo", DisplayName: "Wanx Video"},
+			{ID: "qwen-image-plus", DisplayName: "Qwen Image"},
+		},
+	}
+	svc := NewService(store, fakeCipher{}, prober, nil, &seqIDGen{})
+	admin := iam.SubjectContext{
+		UserID: "usr_admin",
+		Access: iam.EffectiveAccess{IsSuperAdmin: true, PermissionSet: map[string]bool{PermissionCatalogManage: true}},
+	}
+	designer := iam.SubjectContext{
+		UserID: "usr_designer",
+		Access: iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionCatalogExecute: true}},
+	}
+
+	prov, err := svc.CreateProvider(ctx, admin, CreateProviderInput{
+		ProviderCode: "bailian",
+		DisplayName:  "百炼",
+		Protocol:     catalog.ProtocolOpenAIChat,
+		BaseURL:      "https://dashscope.aliyuncs.com/compatible-mode/v1",
+		APIKey:       "sk-bailian",
+	})
+	if err != nil {
+		t.Fatalf("create provider failed: %v", err)
+	}
+
+	if _, err := svc.SyncProviderModels(ctx, designer, prov.ID); err == nil {
+		t.Fatal("expected non-admin sync to be denied")
+	}
+
+	first, err := svc.SyncProviderModels(ctx, admin, prov.ID)
+	if err != nil {
+		t.Fatalf("first sync failed: %v", err)
+	}
+	if first.Total != 3 || first.Created != 3 || first.Skipped != 0 || len(first.Models) != 3 {
+		t.Fatalf("unexpected first sync result: %+v", first)
+	}
+	modalities := map[string]catalog.Modality{}
+	for _, m := range first.Models {
+		if len(m.Capabilities) != 1 {
+			t.Fatalf("expected inferred capability on model %s", m.ModelCode)
+		}
+		modalities[m.ModelCode] = m.Capabilities[0].Modality
+	}
+	if modalities["qwen-max"] != catalog.ModalityTextChat ||
+		modalities["wanx2.1-t2v-turbo"] != catalog.ModalityVideoGeneration ||
+		modalities["qwen-image-plus"] != catalog.ModalityImageGeneration {
+		t.Fatalf("unexpected inferred modalities: %+v", modalities)
+	}
+
+	// Second sync should be idempotent (skip existing models)
+	second, err := svc.SyncProviderModels(ctx, admin, prov.ID)
+	if err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+	if second.Total != 3 || second.Created != 0 || second.Skipped != 3 || len(second.Models) != 0 {
+		t.Fatalf("expected second sync to skip all existing models, got %+v", second)
+	}
+}

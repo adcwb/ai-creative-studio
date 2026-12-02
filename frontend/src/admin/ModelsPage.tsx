@@ -1,4 +1,4 @@
-import { Checkbox, Table } from 'antd'
+import { Alert, Checkbox, Table } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioCard } from '../design-system/components/StudioCard'
@@ -16,6 +16,7 @@ import {
   discoverProviderModels,
   listModels,
   listProviders,
+  syncProviderModels,
   updateModel,
   upsertCapability,
   type ModelItem,
@@ -52,6 +53,9 @@ export function ModelsPage() {
   const [supportsInpaint, setSupportsInpaint] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<unknown>(undefined)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [syncProviderID, setSyncProviderID] = useState('')
+  const [syncNotice, setSyncNotice] = useState('')
 
   const loadUpstreamModels = useCallback(async (targetProviderID: string) => {
     const seq = ++discoverSeqRef.current
@@ -207,6 +211,25 @@ export function ModelsPage() {
     }
   }
 
+  async function onSyncModels() {
+    if (!syncProviderID) return
+    setBusy(true)
+    setActionError(undefined)
+    setSyncNotice('')
+    try {
+      const res = await syncProviderModels(syncProviderID)
+      setSyncOpen(false)
+      setSyncNotice(
+        `${t('上游模型同步完成')} · ${res.provider_name}（${t('共发现')} ${res.total}，${t('新增')} ${res.created}，${t('跳过')} ${res.skipped}）`,
+      )
+      await reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="studio-admin-grid" style={{ maxWidth: 1360, margin: '0 auto' }}>
       <header className="studio-page-header">
@@ -216,6 +239,14 @@ export function ModelsPage() {
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
+          <StudioButton
+            onClick={() => {
+              setSyncProviderID(data?.providers[0]?.id ?? '')
+              setSyncOpen(true)
+            }}
+          >
+            {t('同步上游模型')}
+          </StudioButton>
           <StudioButton
             variant="primary"
             onClick={() => {
@@ -230,6 +261,7 @@ export function ModelsPage() {
 
       {error !== undefined && <StudioError error={error} />}
       {actionError !== undefined && <StudioError error={actionError} />}
+      {syncNotice && <Alert type="success" showIcon title={syncNotice} />}
       {loading && !data && <StudioSkeleton shape="card" rows={5} />}
 
       {data && (
@@ -397,6 +429,40 @@ export function ModelsPage() {
               <StudioButton onClick={() => setCapTargetModel(null)}>{t('取消')}</StudioButton>
               <StudioButton variant="primary" disabled={busy} onClick={() => void onSaveCapability()}>
                 {t('保存')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
+      )}
+
+      {syncOpen && (
+        <StudioDialog title={t('同步上游模型')} onClose={() => setSyncOpen(false)} busy={busy} width={480}>
+          <div className="studio-dialog-body studio-form-stack">
+            <StudioField
+              label={t('所属供应商')}
+              hint={t('请选择所属供应商，一键从上游接口拉取全部可用模型并自动生成默认能力契约（已存在的模型将自动跳过）。')}
+            >
+              {(p) => (
+                <StudioSelect
+                  {...p}
+                  value={syncProviderID}
+                  onChange={setSyncProviderID}
+                  options={(data?.providers ?? []).map((item) => ({
+                    value: item.id,
+                    label: `${item.display_name} (${item.provider_code})`,
+                  }))}
+                />
+              )}
+            </StudioField>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <StudioButton onClick={() => setSyncOpen(false)}>{t('取消')}</StudioButton>
+              <StudioButton
+                variant="primary"
+                loading={busy}
+                disabled={busy || !syncProviderID}
+                onClick={() => void onSyncModels()}
+              >
+                {t('立即同步')}
               </StudioButton>
             </div>
           </div>

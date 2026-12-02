@@ -615,6 +615,8 @@ func TestPhase2DiscoverProviderModelsHTTP(t *testing.T) {
 	if regDes.Code != 201 {
 		t.Fatalf("register failed: %d", regDes.Code)
 	}
+	var desSess iamapp.SessionPayload
+	_ = json.Unmarshal(regDes.Body.Bytes(), &desSess)
 	desCookie := regDes.Result().Cookies()[0]
 
 	recProv := doReq(http.MethodPost, "/api/v1/admin/catalog/providers", fmt.Sprintf(`{"provider_code":"upstream","display_name":"Upstream","protocol":"openai_chat","base_url":%q,"api_key":"sk-upstream-123"}`, upstream.URL+"/v1"), adminCookie, adminSess.CSRFToken)
@@ -638,6 +640,29 @@ func TestPhase2DiscoverProviderModelsHTTP(t *testing.T) {
 	recForb := doReq(http.MethodGet, "/api/v1/admin/catalog/providers/"+prov.ID+"/models", "", desCookie, "")
 	if recForb.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin model discovery, got %d", recForb.Code)
+	}
+
+	recSyncForb := doReq(http.MethodPost, "/api/v1/admin/catalog/providers/"+prov.ID+"/sync-models", "", desCookie, desSess.CSRFToken)
+	if recSyncForb.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin model sync, got %d", recSyncForb.Code)
+	}
+
+	recSync := doReq(http.MethodPost, "/api/v1/admin/catalog/providers/"+prov.ID+"/sync-models", "", adminCookie, adminSess.CSRFToken)
+	if recSync.Code != http.StatusOK {
+		t.Fatalf("sync models failed: %d %s", recSync.Code, recSync.Body.String())
+	}
+	var syncRes catalogapp.SyncProviderModelsResult
+	if err := json.Unmarshal(recSync.Body.Bytes(), &syncRes); err != nil || syncRes.Total != 2 || syncRes.Created != 2 || syncRes.Skipped != 0 {
+		t.Fatalf("unexpected sync result: %s err=%v", recSync.Body.String(), err)
+	}
+
+	recSyncAgain := doReq(http.MethodPost, "/api/v1/admin/catalog/providers/"+prov.ID+"/sync-models", "", adminCookie, adminSess.CSRFToken)
+	if recSyncAgain.Code != http.StatusOK {
+		t.Fatalf("second sync failed: %d %s", recSyncAgain.Code, recSyncAgain.Body.String())
+	}
+	var syncRes2 catalogapp.SyncProviderModelsResult
+	if err := json.Unmarshal(recSyncAgain.Body.Bytes(), &syncRes2); err != nil || syncRes2.Created != 0 || syncRes2.Skipped != 2 {
+		t.Fatalf("expected second sync to skip 2 models: %s err=%v", recSyncAgain.Body.String(), err)
 	}
 }
 
