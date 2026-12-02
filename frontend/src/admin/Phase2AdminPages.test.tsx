@@ -236,4 +236,113 @@ describe('Phase 2 Admin Catalog & Agent Consoles', () => {
     expect(screen.getByLabelText('模型标识')).toBeTruthy()
     expect(screen.getByText('重新拉取')).toBeTruthy()
   })
+
+  it('hydrates capability flags and allows configuring image_cutout on ModelsPage', async () => {
+    let savedPayload: unknown = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/admin/catalog/models/mdl_1/capabilities')) {
+        savedPayload = JSON.parse(String(init?.body ?? '{}'))
+        return new Response(
+          JSON.stringify({
+            id: 'cap_2',
+            model_id: 'mdl_1',
+            modality: 'image_cutout',
+            capability_spec: { modality: 'image_cutout' },
+            enabled: true,
+            created_at: '2026-12-02T00:00:00Z',
+            updated_at: '2026-12-02T00:00:00Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/admin/catalog/models')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'mdl_1',
+                provider_id: 'prv_1',
+                model_code: 'qwen-image-3.0-pro',
+                display_name: 'Qwen Image 3.0 Pro',
+                status: 'active',
+                capabilities: [
+                  {
+                    id: 'cap_1',
+                    model_id: 'mdl_1',
+                    modality: 'image_generation',
+                    capability_spec: {
+                      modality: 'image_generation',
+                      aspectRatios: ['1:1', '16:9'],
+                      resolutions: ['1K', '2K'],
+                      maxReferenceImages: 4,
+                      maxPromptChars: 4000,
+                      supportsFirstLastFrame: true,
+                      supportsStreaming: false,
+                      supportsToolCalling: false,
+                    },
+                    enabled: false,
+                    created_at: '2026-12-02T00:00:00Z',
+                    updated_at: '2026-12-02T00:00:00Z',
+                  },
+                ],
+                created_at: '2026-12-02T00:00:00Z',
+                updated_at: '2026-12-02T00:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    render(
+      <StudioTheme appearance="dark">
+        <MemoryRouter>
+          <ModelsPage />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(screen.getByText('qwen-image-3.0-pro')).toBeTruthy())
+    fireEvent.click(screen.getByText('配置能力契约'))
+
+    const flCheckbox = screen.getByLabelText('支持首尾帧控制 (supportsFirstLastFrame)') as HTMLInputElement
+    const streamCheckbox = screen.getByLabelText('支持流式输出 (supportsStreaming)') as HTMLInputElement
+    const toolCheckbox = screen.getByLabelText('支持工具调用 (supportsToolCalling)') as HTMLInputElement
+    const enabledCheckbox = screen.getByLabelText('启用该能力契约') as HTMLInputElement
+
+    expect(flCheckbox.checked).toBe(true)
+    expect(streamCheckbox.checked).toBe(false)
+    expect(toolCheckbox.checked).toBe(false)
+    expect(enabledCheckbox.checked).toBe(false)
+
+    // Switch modality to image_cutout and save
+    fireEvent.mouseDown(screen.getByLabelText('能力模态'))
+    const cutoutOption = await waitFor(() => {
+      const el = document.querySelector('[data-select-value="image_cutout"]')
+      if (!el) throw new Error('image_cutout option not found')
+      return el
+    })
+    fireEvent.click(cutoutOption)
+
+    expect(enabledCheckbox.checked).toBe(true)
+    fireEvent.click(screen.getByText('保存'))
+
+    await waitFor(() => expect(savedPayload).not.toBeNull())
+    expect(savedPayload).toMatchObject({
+      modality: 'image_cutout',
+      enabled: true,
+      capability_spec: {
+        modality: 'image_cutout',
+        supportsFirstLastFrame: false,
+        supportsStreaming: false,
+        supportsToolCalling: false,
+      },
+    })
+  })
 })

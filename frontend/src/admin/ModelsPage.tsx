@@ -51,6 +51,10 @@ export function ModelsPage() {
   const [maxPromptChars, setMaxPromptChars] = useState('4000')
   const [requiredEngine, setRequiredEngine] = useState('')
   const [supportsInpaint, setSupportsInpaint] = useState(false)
+  const [supportsFirstLastFrame, setSupportsFirstLastFrame] = useState(false)
+  const [supportsStreaming, setSupportsStreaming] = useState(false)
+  const [supportsToolCalling, setSupportsToolCalling] = useState(false)
+  const [capEnabled, setCapEnabled] = useState(true)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [syncOpen, setSyncOpen] = useState(false)
@@ -174,6 +178,41 @@ export function ModelsPage() {
     }
   }
 
+  function populateCapabilityForm(model: ModelItem, targetModality: ModelModality) {
+    setModality(targetModality)
+    const existing = model.capabilities.find((c) => c.modality === targetModality)
+    if (existing) {
+      const spec = existing.capability_spec
+      setAspectRatios((spec.aspectRatios ?? []).join(', '))
+      setResolutions((spec.resolutions ?? []).join(', '))
+      setDurationsText((spec.durations ?? []).join(', '))
+      setMaxRefs(String(spec.maxReferenceImages ?? 0))
+      setMaxPromptChars(String(spec.maxPromptChars ?? 0))
+      setRequiredEngine(spec.requiredEngine ?? '')
+      setSupportsInpaint(Boolean(spec.supportsInpaintMask))
+      setSupportsFirstLastFrame(Boolean(spec.supportsFirstLastFrame))
+      setSupportsStreaming(Boolean(spec.supportsStreaming))
+      setSupportsToolCalling(Boolean(spec.supportsToolCalling))
+      setCapEnabled(existing.enabled)
+      return
+    }
+    setAspectRatios('1:1, 16:9, 9:16')
+    setResolutions('1K, 2K')
+    setDurationsText(targetModality === 'video_generation' ? '5, 10' : '')
+    setMaxRefs(
+      targetModality === 'text_chat' || targetModality === 'audio_tts' || targetModality === 'audio_asr'
+        ? '0'
+        : '4',
+    )
+    setMaxPromptChars(targetModality === 'text_chat' ? '32000' : '4000')
+    setRequiredEngine('')
+    setSupportsInpaint(targetModality === 'image_inpaint')
+    setSupportsFirstLastFrame(false)
+    setSupportsStreaming(targetModality === 'text_chat')
+    setSupportsToolCalling(targetModality === 'text_chat')
+    setCapEnabled(true)
+  }
+
   async function onSaveCapability() {
     if (!capTargetModel) return
     setBusy(true)
@@ -185,6 +224,7 @@ export function ModelsPage() {
         .filter((n) => Number.isFinite(n) && n > 0)
       await upsertCapability(capTargetModel.id, {
         modality,
+        enabled: capEnabled,
         capability_spec: {
           modality,
           aspectRatios: aspectRatios
@@ -199,6 +239,9 @@ export function ModelsPage() {
           maxReferenceImages: Number.parseInt(maxRefs, 10) || 0,
           maxPromptChars: Number.parseInt(maxPromptChars, 10) || 0,
           supportsInpaintMask: supportsInpaint,
+          supportsFirstLastFrame,
+          supportsStreaming,
+          supportsToolCalling,
           requiredEngine: requiredEngine.trim() || undefined,
         },
       })
@@ -297,7 +340,13 @@ export function ModelsPage() {
                 key: 'actions',
                 render: (_, r) => (
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <StudioButton size="small" onClick={() => setCapTargetModel(r)}>
+                    <StudioButton
+                      size="small"
+                      onClick={() => {
+                        setCapTargetModel(r)
+                        populateCapabilityForm(r, r.capabilities[0]?.modality ?? 'image_generation')
+                      }}
+                    >
                       {t('配置能力契约')}
                     </StudioButton>
                     <StudioButton size="small" disabled={busy} onClick={() => void onToggleStatus(r)}>
@@ -390,7 +439,14 @@ export function ModelsPage() {
                 <StudioSelect
                   {...p}
                   value={modality}
-                  onChange={(val) => setModality(val as ModelModality)}
+                  onChange={(val) => {
+                    const nextModality = val as ModelModality
+                    if (capTargetModel) {
+                      populateCapabilityForm(capTargetModel, nextModality)
+                    } else {
+                      setModality(nextModality)
+                    }
+                  }}
                   options={[
                     { value: 'text_chat', label: 'text_chat' },
                     { value: 'image_generation', label: 'image_generation' },
@@ -425,6 +481,24 @@ export function ModelsPage() {
             </StudioField>
             <Checkbox checked={supportsInpaint} onChange={(e) => setSupportsInpaint(e.target.checked)}>
               {t('支持局部重绘蒙版 (supportsInpaintMask)')}
+            </Checkbox>
+            <Checkbox
+              checked={supportsFirstLastFrame}
+              onChange={(e) => setSupportsFirstLastFrame(e.target.checked)}
+            >
+              {t('支持首尾帧控制 (supportsFirstLastFrame)')}
+            </Checkbox>
+            <Checkbox checked={supportsStreaming} onChange={(e) => setSupportsStreaming(e.target.checked)}>
+              {t('支持流式输出 (supportsStreaming)')}
+            </Checkbox>
+            <Checkbox
+              checked={supportsToolCalling}
+              onChange={(e) => setSupportsToolCalling(e.target.checked)}
+            >
+              {t('支持工具调用 (supportsToolCalling)')}
+            </Checkbox>
+            <Checkbox checked={capEnabled} onChange={(e) => setCapEnabled(e.target.checked)}>
+              {t('启用该能力契约')}
             </Checkbox>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <StudioButton onClick={() => setCapTargetModel(null)}>{t('取消')}</StudioButton>

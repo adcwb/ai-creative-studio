@@ -269,6 +269,13 @@ const messages: Record<string, string> = {
   '新增': 'Added',
   '跳过': 'Skipped',
   '请选择所属供应商，一键从上游接口拉取全部可用模型并自动生成默认能力契约（已存在的模型将自动跳过）。': 'Select a provider to import all available upstream models with inferred default capability specs (existing models are skipped).',
+  '支持首尾帧控制 (supportsFirstLastFrame)': 'Supports First/Last Frame (supportsFirstLastFrame)',
+  '支持流式输出 (supportsStreaming)': 'Supports Streaming (supportsStreaming)',
+  '支持工具调用 (supportsToolCalling)': 'Supports Tool Calling (supportsToolCalling)',
+  '启用该能力契约': 'Enable this capability spec',
+  '最大并发数': 'Max Concurrency',
+  '请求超时（毫秒）': 'Request Timeout (ms)',
+  'WebRTC 信令地址（可选，数字人实时节点）': 'WebRTC Signaling URL (optional, for real-time avatar nodes)',
 }
 
 export default messages

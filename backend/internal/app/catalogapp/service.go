@@ -483,6 +483,33 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 	}
 
 	switch {
+	case containsAny("flashhead", "avatar-rtc", "avatar_rtc"):
+		return catalog.ModalityAvatarRTC, catalog.CapabilitySpec{
+			Modality:       catalog.ModalityAvatarRTC,
+			MaxPromptChars: 4000,
+		}
+	case containsAny("lipsync", "musetalk", "echomimic", "sadtalker", "liveportrait"):
+		return catalog.ModalityAvatarLipsync, catalog.CapabilitySpec{
+			Modality:       catalog.ModalityAvatarLipsync,
+			MaxPromptChars: 4000,
+		}
+	case containsAny("cutout", "rmbg", "rembg", "birefnet", "matting", "remove-bg", "remove_bg"):
+		return catalog.ModalityImageCutout, catalog.CapabilitySpec{
+			Modality:           catalog.ModalityImageCutout,
+			AspectRatios:       []string{"1:1", "16:9", "9:16"},
+			Resolutions:        []string{"1K", "2K"},
+			MaxReferenceImages: 1,
+			MaxPromptChars:     2000,
+		}
+	case containsAny("inpaint", "flux-fill", "fill-dev", "fill-pro"):
+		return catalog.ModalityImageInpaint, catalog.CapabilitySpec{
+			Modality:            catalog.ModalityImageInpaint,
+			AspectRatios:        []string{"1:1", "16:9", "9:16"},
+			Resolutions:         []string{"1K", "2K"},
+			MaxReferenceImages:  2,
+			SupportsInpaintMask: true,
+			MaxPromptChars:      4000,
+		}
 	case proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolKlingVideo ||
 		containsAny("video", "sora", "veo", "kling", "minimax-video", "i2v", "t2v") ||
 		(containsAny("wan2") && !containsAny("image")):

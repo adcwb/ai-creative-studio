@@ -44,6 +44,8 @@ export function ProvidersPage() {
   const [protocol, setProtocol] = useState<ProviderProtocol>('openai_chat')
   const [baseURL, setBaseURL] = useState('')
   const [apiKey, setApiKey] = useState('')
+  const [maxConcurrency, setMaxConcurrency] = useState('10')
+  const [timeoutMS, setTimeoutMS] = useState('180000')
   const [provStatus, setProvStatus] = useState<'active' | 'disabled'>('active')
 
   const [nodeModal, setNodeModal] = useState<{ mode: 'create' | 'edit'; item?: ComputeNodeItem } | null>(null)
@@ -51,6 +53,7 @@ export function ProvidersPage() {
   const [nodeName, setNodeName] = useState('')
   const [nodeType, setNodeType] = useState<ComputeNodeType>('comfyui')
   const [endpointURL, setEndpointURL] = useState('')
+  const [webrtcURL, setWebrtcURL] = useState('')
   const [enginesText, setEnginesText] = useState('comfyui')
   const [maxSlots, setMaxSlots] = useState('2')
   const [nodeStatus, setNodeStatus] = useState<ComputeNodeStatus>('online')
@@ -66,6 +69,8 @@ export function ProvidersPage() {
     setProtocol('openai_chat')
     setBaseURL('')
     setApiKey('')
+    setMaxConcurrency('10')
+    setTimeoutMS('180000')
     setProvStatus('active')
     setProvModal({ mode: 'create' })
   }
@@ -76,6 +81,8 @@ export function ProvidersPage() {
     setProtocol(item.protocol)
     setBaseURL(item.base_url)
     setApiKey('')
+    setMaxConcurrency(String(item.max_concurrency))
+    setTimeoutMS(String(item.timeout_ms))
     setProvStatus(item.status)
     setProvModal({ mode: 'edit', item })
   }
@@ -85,6 +92,7 @@ export function ProvidersPage() {
     setNodeName('')
     setNodeType('comfyui')
     setEndpointURL('')
+    setWebrtcURL('')
     setEnginesText('comfyui')
     setMaxSlots('2')
     setNodeStatus('online')
@@ -96,6 +104,7 @@ export function ProvidersPage() {
     setNodeName(item.display_name)
     setNodeType(item.node_type)
     setEndpointURL(item.endpoint_url)
+    setWebrtcURL(item.webrtc_url ?? '')
     setEnginesText(item.supported_engines.join(', '))
     setMaxSlots(String(item.max_slots))
     setNodeStatus(item.status)
@@ -107,6 +116,8 @@ export function ProvidersPage() {
     setBusy(true)
     setActionError(undefined)
     try {
+      const parsedConc = Number.parseInt(maxConcurrency, 10) || 10
+      const parsedTimeout = Number.parseInt(timeoutMS, 10) || 180000
       if (provModal.mode === 'create') {
         await createProvider({
           provider_code: provCode.trim(),
@@ -114,12 +125,16 @@ export function ProvidersPage() {
           protocol,
           base_url: baseURL.trim(),
           api_key: apiKey.trim() || undefined,
+          max_concurrency: parsedConc,
+          timeout_ms: parsedTimeout,
         })
       } else if (provModal.item) {
         await updateProvider(provModal.item.id, {
           display_name: provName.trim(),
           protocol,
           base_url: baseURL.trim(),
+          max_concurrency: parsedConc,
+          timeout_ms: parsedTimeout,
           status: provStatus,
           ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
         })
@@ -148,6 +163,7 @@ export function ProvidersPage() {
           display_name: nodeName.trim(),
           node_type: nodeType,
           endpoint_url: endpointURL.trim(),
+          webrtc_url: webrtcURL.trim() || undefined,
           supported_engines: engines,
           max_slots: Number.parseInt(maxSlots, 10) || 1,
         })
@@ -155,6 +171,7 @@ export function ProvidersPage() {
         await updateComputeNode(nodeModal.item.id, {
           display_name: nodeName.trim(),
           endpoint_url: endpointURL.trim(),
+          webrtc_url: webrtcURL.trim(),
           supported_engines: engines,
           max_slots: Number.parseInt(maxSlots, 10) || 1,
           status: nodeStatus,
@@ -429,6 +446,12 @@ export function ProvidersPage() {
                 />
               )}
             </StudioField>
+            <StudioField label={t('最大并发数')}>
+              {(p) => <StudioInput {...p} value={maxConcurrency} onChange={setMaxConcurrency} placeholder="10" />}
+            </StudioField>
+            <StudioField label={t('请求超时（毫秒）')}>
+              {(p) => <StudioInput {...p} value={timeoutMS} onChange={setTimeoutMS} placeholder="180000" />}
+            </StudioField>
             {provModal.mode === 'edit' && (
               <StudioField label={t('服务状态开关')}>
                 {(p) => (
@@ -488,6 +511,9 @@ export function ProvidersPage() {
             </StudioField>
             <StudioField label={t('端点地址')}>
               {(p) => <StudioInput {...p} value={endpointURL} onChange={setEndpointURL} placeholder="http://10.0.0.12:8188" />}
+            </StudioField>
+            <StudioField label={t('WebRTC 信令地址（可选，数字人实时节点）')}>
+              {(p) => <StudioInput {...p} value={webrtcURL} onChange={setWebrtcURL} placeholder="wss://rtc.internal/signal" />}
             </StudioField>
             <StudioField label={t('支持引擎（逗号分隔）')}>
               {(p) => <StudioInput {...p} value={enginesText} onChange={setEnginesText} placeholder="comfyui,cosyvoice_2" />}

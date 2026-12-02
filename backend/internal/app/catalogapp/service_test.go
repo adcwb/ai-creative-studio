@@ -703,13 +703,25 @@ func TestSyncProviderModels(t *testing.T) {
 }
 
 func TestInferDefaultCapability(t *testing.T) {
-	if mod, _ := inferDefaultCapability(catalog.ProtocolOpenAIChat, "wan2.7-image-pro"); mod != catalog.ModalityImageGeneration {
-		t.Fatalf("expected wan2.7-image-pro to infer image_generation, got %s", mod)
+	cases := []struct {
+		modelCode string
+		want      catalog.Modality
+	}{
+		{modelCode: "wan2.7-image-pro", want: catalog.ModalityImageGeneration},
+		{modelCode: "wan3.0-video", want: catalog.ModalityVideoGeneration},
+		{modelCode: "wan2.1-t2v", want: catalog.ModalityVideoGeneration},
+		{modelCode: "flux-fill-pro", want: catalog.ModalityImageInpaint},
+		{modelCode: "rmbg-2.0", want: catalog.ModalityImageCutout},
+		{modelCode: "musetalk-1.5", want: catalog.ModalityAvatarLipsync},
+		{modelCode: "flashhead-rtc", want: catalog.ModalityAvatarRTC},
+		{modelCode: "qwen-audio-3.0-tts-plus", want: catalog.ModalityAudioTTS},
+		{modelCode: "qwen-audio-3.0-asr-flash", want: catalog.ModalityAudioASR},
+		{modelCode: "qwen4-max", want: catalog.ModalityTextChat},
 	}
-	if mod, _ := inferDefaultCapability(catalog.ProtocolOpenAIChat, "wan3.0-video"); mod != catalog.ModalityVideoGeneration {
-		t.Fatalf("expected wan3.0-video to infer video_generation, got %s", mod)
-	}
-	if mod, _ := inferDefaultCapability(catalog.ProtocolOpenAIChat, "wan2.1-t2v"); mod != catalog.ModalityVideoGeneration {
-		t.Fatalf("expected wan2.1-t2v to infer video_generation, got %s", mod)
+	for _, tc := range cases {
+		mod, spec := inferDefaultCapability(catalog.ProtocolOpenAIChat, tc.modelCode)
+		if mod != tc.want || spec.Modality != tc.want {
+			t.Fatalf("inferDefaultCapability(%q) = (%s, %s), want %s", tc.modelCode, mod, spec.Modality, tc.want)
+		}
 	}
 }
