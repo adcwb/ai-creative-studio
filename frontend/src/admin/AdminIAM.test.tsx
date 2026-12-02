@@ -8,6 +8,7 @@ import { AuditLogsPage } from './AuditLogsPage'
 import { DepartmentsPage } from './DepartmentsPage'
 import { GroupsPage } from './GroupsPage'
 import { RolesPage } from './RolesPage'
+import { SystemConfigPage } from './SystemConfigPage'
 
 describe('AdminShell and IAM console', () => {
   it('blocks non-admin users from AdminShell with 403 empty state', () => {
@@ -392,5 +393,141 @@ describe('AdminShell and IAM console', () => {
     fireEvent.click(toggleAll)
     expect(screen.queryByText('用量台账与安全审计')).toBeNull()
     expect(toggleAll.textContent).toBe('全部展开')
+  })
+
+  it('shows 系统配置 nav and SystemConfigPage only to super_admin', async () => {
+    useSessionStore.setState({
+      status: 'ready',
+      session: {
+        authenticated: true,
+        user: {
+          id: 'usr_sec_admin',
+          username: 'sec',
+          display_name: '部门管理员',
+          email: 'sec@studio.corp',
+          status: 'active',
+          auth_provider: 'local',
+          role_codes: ['dept_admin'],
+          group_ids: [],
+          created_at: '2026-11-28T00:00:00Z',
+        },
+        permissions: ['menu:admin:console', 'iam:departments:manage'],
+        data_scope: 3,
+        is_super_admin: false,
+        csrf_token: 'csrf_dept',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: [],
+      },
+      error: undefined,
+    })
+
+    const nonSuper = render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/admin/system/config']}>
+          <Routes>
+            <Route path="/admin" element={<AdminShell />}>
+              <Route path="system/config" element={<SystemConfigPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    expect(screen.queryByTestId('admin-tree-group-system')).toBeNull()
+    expect(screen.getByText('仅限超级管理员访问')).toBeTruthy()
+    nonSuper.unmount()
+
+    useSessionStore.setState({
+      status: 'ready',
+      session: {
+        authenticated: true,
+        user: {
+          id: 'usr_super',
+          username: 'admin',
+          display_name: '超级管理员',
+          email: 'admin@studio.corp',
+          status: 'active',
+          auth_provider: 'local',
+          role_codes: ['super_admin'],
+          group_ids: [],
+          created_at: '2026-11-28T00:00:00Z',
+        },
+        permissions: ['menu:admin:console'],
+        data_scope: 5,
+        is_super_admin: true,
+        csrf_token: 'csrf_super',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: [],
+      },
+      error: undefined,
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.includes('/admin/system/config')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              version: 'v1',
+              restart_required: false,
+              fields: [
+                {
+                  key: 'DATABASE_URL',
+                  group: 'storage',
+                  secret: true,
+                  read_only: false,
+                  value: '',
+                  configured: true,
+                  source: 'environment',
+                  pending: false,
+                },
+                {
+                  key: 'AUTH_ALLOW_REGISTRATION',
+                  group: 'authentication',
+                  secret: false,
+                  read_only: false,
+                  value: 'false',
+                  configured: true,
+                  source: 'file',
+                  pending: false,
+                },
+                {
+                  key: 'BLOB_S3_BUCKET',
+                  group: 'storage',
+                  secret: false,
+                  read_only: false,
+                  value: 'studio-assets',
+                  configured: true,
+                  source: 'file',
+                  pending: false,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }))
+    })
+
+    render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/admin/system/config']}>
+          <Routes>
+            <Route path="/admin" element={<AdminShell />}>
+              <Route path="system/config" element={<SystemConfigPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    expect(screen.getByTestId('admin-tree-group-system')).toBeTruthy()
+    await waitFor(() => expect(screen.getByText('数据库与任务并发')).toBeTruthy())
+    expect(screen.getByText('已配置密文')).toBeTruthy()
+    expect(screen.getByDisplayValue('studio-assets')).toBeTruthy()
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/admin/system/config'), expect.anything())
   })
 })

@@ -203,6 +203,19 @@ export function probeProvider(id: string): Promise<ProviderItem> {
   })
 }
 
+export interface UpstreamModelItem {
+  id: string
+  display_name?: string
+  owned_by?: string
+}
+
+export async function discoverProviderModels(providerId: string): Promise<UpstreamModelItem[]> {
+  const res = await request<{ items: UpstreamModelItem[] }>(
+    `/admin/catalog/providers/${providerId}/models`,
+  )
+  return res.items ?? []
+}
+
 export async function listComputeNodes(): Promise<ComputeNodeItem[]> {
   const res = await request<{ items: ComputeNodeItem[] }>('/admin/catalog/nodes')
   return res.items

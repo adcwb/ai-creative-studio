@@ -34,6 +34,8 @@ export type IconName =
   | 'timeline'
   | 'logout'
   | 'sidebar'
+  | 'moon'
+  | 'sun'
 
 const paths: Record<IconName, string> = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
@@ -71,6 +73,8 @@ const paths: Record<IconName, string> = {
   timeline: 'M3 6h18M3 12h18M3 18h18M8 3v6M15 9v6M11 15v6',
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   sidebar: 'M3 4h18v16H3zM15 4v16',
+  moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z',
+  sun: 'M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
 }
 
 export function Icon({ name, className = '' }: { name: IconName; className?: string }) {

@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../design-system/StudioTheme'
 import { useSessionStore } from '../stores/session'
 import { AuthPage } from './AuthPage'
+import { HomePage } from './HomePage'
 
 describe('AuthPage self-registration and login', () => {
   it('renders self-registration with corporate domain hint and zero bulk-import UI', async () => {
@@ -77,5 +79,38 @@ describe('AuthPage self-registration and login', () => {
         expect.objectContaining({ method: 'POST' }),
       )
     })
+  })
+
+  it('renders official HomePage with brand mark, icon theme toggle, and login/register links', () => {
+    useSessionStore.setState({
+      status: 'ready',
+      session: {
+        authenticated: false,
+        permissions: [],
+        data_scope: 0,
+        is_super_admin: false,
+        csrf_token: 'csrf_anon',
+        workspaces: [],
+        registration_enabled: true,
+        allowed_email_domains: [],
+      },
+      error: undefined,
+    })
+
+    const { container } = render(
+      <StudioTheme appearance="dark">
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    const markImg = container.querySelector('img[src="/brand/mark.svg"]')
+    expect(markImg).toBeTruthy()
+    expect(screen.getByRole('button', { name: '黑曜石暗房' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'D65 日光' })).toBeTruthy()
+    const links = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))
+    expect(links).toContain('/login')
+    expect(links).toContain('/register')
   })
 })

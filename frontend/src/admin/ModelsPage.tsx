@@ -1,5 +1,5 @@
 import { Checkbox, Table } from 'antd'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioCard } from '../design-system/components/StudioCard'
 import { StudioDialog } from '../design-system/components/StudioDialog'
@@ -13,12 +13,14 @@ import { useLoad } from '../hooks/useLoad'
 import { useI18n } from '../i18n'
 import {
   createModel,
+  discoverProviderModels,
   listModels,
   listProviders,
   updateModel,
   upsertCapability,
   type ModelItem,
   type ModelModality,
+  type UpstreamModelItem,
 } from '../services/catalog'
 
 export function ModelsPage() {
@@ -33,6 +35,11 @@ export function ModelsPage() {
   const [providerID, setProviderID] = useState('')
   const [modelCode, setModelCode] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [upstreamModels, setUpstreamModels] = useState<UpstreamModelItem[]>([])
+  const [upstreamLoading, setUpstreamLoading] = useState(false)
+  const [upstreamError, setUpstreamError] = useState<string | null>(null)
+  const [selectedUpstreamID, setSelectedUpstreamID] = useState('')
+  const discoverSeqRef = useRef(0)
 
   const [capTargetModel, setCapTargetModel] = useState<ModelItem | null>(null)
   const [modality, setModality] = useState<ModelModality>('image_generation')
@@ -46,6 +53,89 @@ export function ModelsPage() {
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<unknown>(undefined)
 
+  const loadUpstreamModels = useCallback(async (targetProviderID: string) => {
+    const seq = ++discoverSeqRef.current
+    if (!targetProviderID) {
+      setUpstreamModels([])
+      setUpstreamError(null)
+      setUpstreamLoading(false)
+      return
+    }
+    setUpstreamLoading(true)
+    setUpstreamError(null)
+    try {
+      const items = await discoverProviderModels(targetProviderID)
+      if (discoverSeqRef.current !== seq) return
+      setUpstreamModels(items)
+    } catch (err) {
+      if (discoverSeqRef.current !== seq) return
+      setUpstreamModels([])
+      setUpstreamError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (discoverSeqRef.current === seq) {
+        setUpstreamLoading(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!createOpen) {
+      discoverSeqRef.current++
+      setUpstreamModels([])
+      setUpstreamError(null)
+      setUpstreamLoading(false)
+      setSelectedUpstreamID('')
+      return
+    }
+    if (providerID) {
+      void loadUpstreamModels(providerID)
+    } else {
+      setUpstreamModels([])
+      setUpstreamError(null)
+    }
+  }, [createOpen, providerID, loadUpstreamModels])
+
+  const existingCodesForProvider = useMemo(() => {
+    const set = new Set<string>()
+    for (const m of data?.models ?? []) {
+      if (m.provider_id === providerID) {
+        set.add(m.model_code)
+      }
+    }
+    return set
+  }, [data?.models, providerID])
+
+  const upstreamOptions = useMemo(
+    () =>
+      upstreamModels.map((item) => {
+        const baseLabel =
+          item.display_name && item.display_name !== item.id
+            ? `${item.id} · ${item.display_name}`
+            : item.id
+        const added = existingCodesForProvider.has(item.id)
+        return {
+          value: item.id,
+          label: added ? `${baseLabel}${t('（已添加）')}` : baseLabel,
+          disabled: added,
+        }
+      }),
+    [upstreamModels, existingCodesForProvider, t],
+  )
+
+  function onSelectProvider(nextProviderID: string) {
+    setProviderID(nextProviderID)
+    setSelectedUpstreamID('')
+    setModelCode('')
+    setDisplayName('')
+  }
+
+  function onSelectUpstreamModel(nextID: string) {
+    setSelectedUpstreamID(nextID)
+    const found = upstreamModels.find((item) => item.id === nextID)
+    setModelCode(nextID)
+    setDisplayName(found?.display_name || nextID)
+  }
+
   async function onCreateModel() {
     setBusy(true)
     setActionError(undefined)
@@ -56,6 +146,7 @@ export function ModelsPage() {
         display_name: displayName.trim(),
       })
       setCreateOpen(false)
+      setSelectedUpstreamID('')
       setModelCode('')
       setDisplayName('')
       await reload()
@@ -189,19 +280,53 @@ export function ModelsPage() {
       )}
 
       {createOpen && (
-        <StudioDialog title={t('新增模型')} onClose={() => setCreateOpen(false)} busy={busy} width={500}>
+        <StudioDialog title={t('新增模型')} onClose={() => setCreateOpen(false)} busy={busy} width={540}>
           <div className="studio-dialog-body studio-form-stack">
             <StudioField label={t('所属供应商')}>
               {(p) => (
                 <StudioSelect
                   {...p}
                   value={providerID}
-                  onChange={setProviderID}
+                  onChange={onSelectProvider}
                   options={(data?.providers ?? []).map((item) => ({
                     value: item.id,
                     label: `${item.display_name} (${item.provider_code})`,
                   }))}
                 />
+              )}
+            </StudioField>
+            <StudioField
+              label={t('上游可用模型')}
+              hint={
+                upstreamLoading
+                  ? t('正在从上游接口拉取可用模型...')
+                  : upstreamError
+                    ? `${t('拉取上游模型失败，您仍可手动填写模型标识')}（${upstreamError}）`
+                    : upstreamModels.length > 0
+                      ? `已拉取 ${upstreamModels.length} 个上游模型，选择后将自动填充模型标识与展示名称`
+                      : t('上游接口未返回可用模型，请手动填写模型标识')
+              }
+            >
+              {(p) => (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <StudioSelect
+                      {...p}
+                      value={selectedUpstreamID}
+                      onChange={onSelectUpstreamModel}
+                      loading={upstreamLoading}
+                      disabled={upstreamLoading || upstreamOptions.length === 0}
+                      placeholder={t('选择上游模型自动填充（支持搜索）')}
+                      options={upstreamOptions}
+                    />
+                  </div>
+                  <StudioButton
+                    disabled={upstreamLoading || !providerID}
+                    onClick={() => void loadUpstreamModels(providerID)}
+                  >
+                    {t('重新拉取')}
+                  </StudioButton>
+                </div>
               )}
             </StudioField>
             <StudioField label={t('模型标识')}>

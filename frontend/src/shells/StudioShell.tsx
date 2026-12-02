@@ -4,14 +4,14 @@ import { Group, Panel, Separator } from 'react-resizable-panels'
 import { AssetDrawer } from '../asset-drawer/AssetDrawer'
 import { CopilotPanel } from '../copilot/CopilotPanel'
 import { TaskCenterPanel } from '../copilot/TaskCenterPanel'
+import { BrandMark } from '../design-system/components/BrandMark'
 import { Icon } from '../design-system/components/Icon'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioDialog } from '../design-system/components/StudioDialog'
 import { StudioSegmented } from '../design-system/components/StudioSegmented'
 import { StudioSelect } from '../design-system/components/StudioSelect'
 import { StudioTag } from '../design-system/components/StudioTag'
-import { useStudioTheme } from '../design-system/themeContext'
-import type { StudioThemeMode } from '../design-system/tokens'
+import { ThemeToggle } from '../design-system/components/ThemeToggle'
 import { useI18n } from '../i18n'
 import { LanguagePicker } from '../i18n/LanguagePicker'
 import { canOpenAdminConsole } from '../permissions'
@@ -27,7 +27,6 @@ export function StudioShell() {
   const location = useLocation()
   const session = useSessionStore((state) => state.session)
   const logout = useSessionStore((state) => state.logout)
-  const { appearance, setAppearance } = useStudioTheme()
 
   const [tasksOpen, setTasksOpen] = useState(false)
   const [prefsOpen, setPrefsOpen] = useState(false)
@@ -90,9 +89,7 @@ export function StudioShell() {
       <header className="studio-topbar">
         <div className="studio-topbar-left">
           <Link className="studio-brand" to="/studio">
-            <span className="studio-brand-mark" aria-hidden="true">
-              Y
-            </span>
+            <BrandMark size={24} />
             <span>{t('映创 Studio v2')}</span>
           </Link>
           <span className="studio-divider-slash" aria-hidden="true">
@@ -123,16 +120,7 @@ export function StudioShell() {
         </button>
 
         <div className="studio-topbar-right">
-          <StudioSegmented<StudioThemeMode>
-            size="small"
-            aria-label={t('主题模式')}
-            value={appearance}
-            onChange={setAppearance}
-            options={[
-              { label: t('黑曜石暗房'), value: 'dark' },
-              { label: t('D65 日光'), value: 'light' },
-            ]}
-          />
+          <ThemeToggle />
           <LanguagePicker />
           {showAdminEntry && (
             <Link to="/admin/iam/departments" data-testid="admin-console-entry">
@@ -317,15 +305,7 @@ export function StudioShell() {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>{t('主题模式')}</span>
-              <StudioSegmented<StudioThemeMode>
-                aria-label={t('主题模式')}
-                value={appearance}
-                onChange={setAppearance}
-                options={[
-                  { label: t('黑曜石暗房'), value: 'dark' },
-                  { label: t('D65 日光'), value: 'light' },
-                ]}
-              />
+              <ThemeToggle />
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

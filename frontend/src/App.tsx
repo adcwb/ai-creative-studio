@@ -10,6 +10,7 @@ import { ProvidersPage } from './admin/ProvidersPage'
 import { RolesPage } from './admin/RolesPage'
 import { SkillsPage } from './admin/SkillsPage'
 import { SlotsPage } from './admin/SlotsPage'
+import { SystemConfigPage } from './admin/SystemConfigPage'
 import { TasksPage } from './admin/TasksPage'
 import { StudioButton } from './design-system/components/StudioButton'
 import { StudioError } from './design-system/components/StudioError'
@@ -17,6 +18,7 @@ import { StudioSkeleton } from './design-system/components/StudioSkeleton'
 import { StudioTheme } from './design-system/StudioTheme'
 import { useI18n } from './i18n'
 import { AuthPage } from './pages/AuthPage'
+import { HomePage } from './pages/HomePage'
 import { AdminShell } from './shells/AdminShell'
 import { StudioRouteGuard } from './shells/StudioRouteGuard'
 import { StudioShell } from './shells/StudioShell'
@@ -30,11 +32,7 @@ import { EditorStudioPage } from './studios/editor/EditorStudioPage'
 import { ImageStudioPage } from './studios/image/ImageStudioPage'
 import { StudioHomePage } from './studios/StudioPages'
 
-export function AuthGate() {
-  const { t } = useI18n()
-  const status = useSessionStore((state) => state.status)
-  const session = useSessionStore((state) => state.session)
-  const error = useSessionStore((state) => state.error)
+export function RootSessionLoader() {
   const load = useSessionStore((state) => state.load)
   const expire = useSessionStore((state) => state.expire)
 
@@ -44,6 +42,16 @@ export function AuthGate() {
     window.addEventListener('studio-session-expired', handleExpired)
     return () => window.removeEventListener('studio-session-expired', handleExpired)
   }, [expire, load])
+
+  return <Outlet />
+}
+
+export function RequireAuth() {
+  const { t } = useI18n()
+  const status = useSessionStore((state) => state.status)
+  const session = useSessionStore((state) => state.session)
+  const error = useSessionStore((state) => state.error)
+  const load = useSessionStore((state) => state.load)
 
   if (status === 'loading') {
     return (
@@ -69,107 +77,117 @@ export function AuthGate() {
   }
 
   if (!session?.authenticated) {
-    return <AuthPage />
+    return <Navigate to="/login" replace />
   }
 
   return <Outlet />
 }
 
+export { RequireAuth as AuthGate }
+
 const router = createBrowserRouter([
   {
-    element: <AuthGate />,
+    element: <RootSessionLoader />,
     children: [
-      { index: true, element: <Navigate to="/studio" replace /> },
-      { path: '/auth', element: <Navigate to="/studio" replace /> },
+      { index: true, element: <HomePage /> },
+      { path: '/login', element: <AuthPage initialMode="login" /> },
+      { path: '/register', element: <AuthPage initialMode="register" /> },
+      { path: '/auth', element: <Navigate to="/login" replace /> },
       {
-        path: '/obs/live/:sessionId',
-        element: (
-          <StudioRouteGuard domain="avatar">
-            <ObsCleanStagePage />
-          </StudioRouteGuard>
-        ),
-      },
-      {
-        path: '/studio',
-        element: <StudioShell />,
+        element: <RequireAuth />,
         children: [
           {
-            index: true,
-            element: (
-              <StudioRouteGuard domain="home">
-                <StudioHomePage />
-              </StudioRouteGuard>
-            ),
-          },
-          {
-            path: 'image',
-            element: (
-              <StudioRouteGuard domain="image">
-                <ImageStudioPage />
-              </StudioRouteGuard>
-            ),
-          },
-          {
-            path: 'canvas',
-            element: (
-              <StudioRouteGuard domain="canvas">
-                <CanvasStudioPage />
-              </StudioRouteGuard>
-            ),
-          },
-          {
-            path: 'drama',
-            element: (
-              <StudioRouteGuard domain="drama">
-                <DramaStudioPage />
-              </StudioRouteGuard>
-            ),
-          },
-          {
-            path: 'editor',
-            element: (
-              <StudioRouteGuard domain="editor">
-                <EditorStudioPage />
-              </StudioRouteGuard>
-            ),
-          },
-          {
-            path: 'audio',
-            element: (
-              <StudioRouteGuard domain="audio">
-                <AudioStudioPage />
-              </StudioRouteGuard>
-            ),
-          },
-          {
-            path: 'avatar',
+            path: '/obs/live/:sessionId',
             element: (
               <StudioRouteGuard domain="avatar">
-                <AvatarStudioPage />
+                <ObsCleanStagePage />
               </StudioRouteGuard>
             ),
           },
+          {
+            path: '/studio',
+            element: <StudioShell />,
+            children: [
+              {
+                index: true,
+                element: (
+                  <StudioRouteGuard domain="home">
+                    <StudioHomePage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'image',
+                element: (
+                  <StudioRouteGuard domain="image">
+                    <ImageStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'canvas',
+                element: (
+                  <StudioRouteGuard domain="canvas">
+                    <CanvasStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'drama',
+                element: (
+                  <StudioRouteGuard domain="drama">
+                    <DramaStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'editor',
+                element: (
+                  <StudioRouteGuard domain="editor">
+                    <EditorStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'audio',
+                element: (
+                  <StudioRouteGuard domain="audio">
+                    <AudioStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'avatar',
+                element: (
+                  <StudioRouteGuard domain="avatar">
+                    <AvatarStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+            ],
+          },
+          {
+            path: '/admin',
+            element: <AdminShell />,
+            children: [
+              { index: true, element: <Navigate to="/admin/iam/departments" replace /> },
+              { path: 'iam/departments', element: <DepartmentsPage /> },
+              { path: 'iam/groups', element: <GroupsPage /> },
+              { path: 'iam/roles', element: <RolesPage /> },
+              { path: 'catalog/providers', element: <ProvidersPage /> },
+              { path: 'catalog/models', element: <ModelsPage /> },
+              { path: 'catalog/slots', element: <SlotsPage /> },
+              { path: 'agent/skills', element: <SkillsPage /> },
+              { path: 'agent/mcp', element: <McpGatewayPage /> },
+              { path: 'agent/orchestration', element: <OrchestrationPage /> },
+              { path: 'ops/tasks', element: <TasksPage /> },
+              { path: 'ops/audit', element: <AuditLogsPage /> },
+              { path: 'system/config', element: <SystemConfigPage /> },
+            ],
+          },
         ],
       },
-      {
-        path: '/admin',
-        element: <AdminShell />,
-        children: [
-          { index: true, element: <Navigate to="/admin/iam/departments" replace /> },
-          { path: 'iam/departments', element: <DepartmentsPage /> },
-          { path: 'iam/groups', element: <GroupsPage /> },
-          { path: 'iam/roles', element: <RolesPage /> },
-          { path: 'catalog/providers', element: <ProvidersPage /> },
-          { path: 'catalog/models', element: <ModelsPage /> },
-          { path: 'catalog/slots', element: <SlotsPage /> },
-          { path: 'agent/skills', element: <SkillsPage /> },
-          { path: 'agent/mcp', element: <McpGatewayPage /> },
-          { path: 'agent/orchestration', element: <OrchestrationPage /> },
-          { path: 'ops/tasks', element: <TasksPage /> },
-          { path: 'ops/audit', element: <AuditLogsPage /> },
-        ],
-      },
-      { path: '*', element: <Navigate to="/studio" replace /> },
+      { path: '*', element: <Navigate to="/" replace /> },
     ],
   },
 ])

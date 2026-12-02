@@ -68,6 +68,10 @@ func run(parent context.Context) (resultErr error) {
 	if err := deployconfig.Load(); err != nil {
 		return err
 	}
+	configStore, err := deployconfig.Open()
+	if err != nil {
+		return err
+	}
 
 	component = "tracing"
 	flushTraces, err := configureTracingFromEnv("api")
@@ -182,6 +186,7 @@ func run(parent context.Context) (resultErr error) {
 		EditorService:     editorService,
 		AvatarService:     avatarService,
 		AssetService:      assetService,
+		ConfigStore:       configStore,
 		TrustedOrigins:    trustedOrigins,
 		OriginErr:         originErr,
 		SecureCookie:      os.Getenv("AUTH_COOKIE_SECURE") != "false",

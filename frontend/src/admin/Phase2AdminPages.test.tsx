@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../design-system/StudioTheme'
 import { McpGatewayPage } from './McpGatewayPage'
+import { ModelsPage } from './ModelsPage'
 import { ProvidersPage } from './ProvidersPage'
 import { SkillsPage } from './SkillsPage'
 import { SlotsPage } from './SlotsPage'
@@ -162,5 +163,58 @@ describe('Phase 2 Admin Catalog & Agent Consoles', () => {
     await waitFor(() => expect(screen.getByText('canvas.image_hq')).toBeTruthy())
     expect(screen.getByText('@storyboard-breakdown')).toBeTruthy()
     expect(screen.getByText('品牌规范 MCP')).toBeTruthy()
+  })
+
+  it('auto-fetches upstream models when opening add-model dialog on ModelsPage', async () => {
+    const fetchSpy = mockFetchJSON({
+      '/admin/catalog/models': { items: [] },
+      '/admin/catalog/providers/prv_1/models': {
+        items: [
+          { id: 'gpt-4.1', display_name: 'GPT-4.1', owned_by: 'openai' },
+          { id: 'gpt-image-1', display_name: 'GPT Image 1', owned_by: 'openai' },
+        ],
+      },
+      '/admin/catalog/providers': {
+        items: [
+          {
+            id: 'prv_1',
+            provider_code: 'openai-corp',
+            display_name: 'Corporate LLM',
+            protocol: 'openai_chat',
+            base_url: 'https://llm.corp.test/v1',
+            has_credential: true,
+            max_concurrency: 10,
+            timeout_ms: 60000,
+            status: 'active',
+            last_probe_status: 'healthy',
+            created_at: '2026-11-28T00:00:00Z',
+            updated_at: '2026-11-28T00:00:00Z',
+          },
+        ],
+      },
+    })
+
+    render(
+      <StudioTheme appearance="dark">
+        <MemoryRouter>
+          <ModelsPage />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(screen.getByText('新增模型')).toBeTruthy())
+    fireEvent.click(screen.getByText('新增模型'))
+
+    await waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/admin/catalog/providers/prv_1/models'),
+        expect.anything(),
+      ),
+    )
+    await waitFor(() =>
+      expect(screen.getByText(/已拉取 2 个上游模型/)).toBeTruthy(),
+    )
+    expect(screen.getByLabelText('模型标识')).toBeTruthy()
+    expect(screen.getByText('重新拉取')).toBeTruthy()
   })
 })

@@ -18,6 +18,8 @@ export function StudioSelect({
   label,
   required,
   size,
+  placeholder,
+  loading,
   popupMatchSelectWidth = false,
   'aria-label': ariaLabel,
   'aria-describedby': describedBy,
@@ -32,6 +34,8 @@ export function StudioSelect({
   label?: string
   required?: boolean
   size?: 'small' | 'middle' | 'large'
+  placeholder?: string
+  loading?: boolean
   popupMatchSelectWidth?: boolean | number
   'aria-label'?: string
   'aria-describedby'?: string
@@ -49,10 +53,13 @@ export function StudioSelect({
         disabled: child.props.disabled,
       }))
 
+  const normalizedValue =
+    placeholder && (value === undefined || value === '') ? undefined : String(value ?? '')
+
   return (
     <Select
       id={id}
-      value={String(value ?? '')}
+      value={normalizedValue}
       data-selected-value={String(value ?? '')}
       options={choices}
       optionRender={(option) => <span data-select-value={option.value}>{option.label}</span>}
@@ -60,6 +67,8 @@ export function StudioSelect({
       suffix={<Icon name="chevron" />}
       onChange={onChange}
       size={size}
+      placeholder={placeholder}
+      loading={loading}
       disabled={disabled}
       aria-label={ariaLabel ?? label}
       aria-describedby={describedBy}

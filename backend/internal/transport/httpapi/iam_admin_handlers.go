@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/iamapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 )
 
 type createDepartmentBody struct {
@@ -436,5 +439,104 @@ func handleListAuditLogs(svc *iamapp.Service) http.HandlerFunc {
 			items = []iam.AuditLogEntry{}
 		}
 		WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+	}
+}
+
+type saveSystemConfigBody struct {
+	Version string             `json:"version"`
+	Changes map[string]*string `json:"changes"`
+}
+
+func requireSuperAdminConfig(w http.ResponseWriter, r *http.Request, store *deployconfig.Store) (*iamapp.ResolvedSession, bool) {
+	resolved := sessionFromContext(r.Context())
+	if resolved == nil {
+		WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录后才能访问")
+		return nil, false
+	}
+	if !resolved.Access.IsSuperAdmin {
+		WriteError(w, http.StatusForbidden, "deployment_admin_required", "系统配置仅开放给超级管理员访问")
+		return nil, false
+	}
+	if store == nil {
+		WriteError(w, http.StatusServiceUnavailable, "config_storage_error", "系统配置存储尚未初始化")
+		return nil, false
+	}
+	return resolved, true
+}
+
+func handleGetSystemConfig(store *deployconfig.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := requireSuperAdminConfig(w, r, store); !ok {
+			return
+		}
+		report, err := store.Report()
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "storage_error", "读取系统配置失败")
+			return
+		}
+		report.BuildRevision = BuildRevision
+		WriteJSON(w, http.StatusOK, report)
+	}
+}
+
+func handleSaveSystemConfig(store *deployconfig.Store, iamSvc *iamapp.Service, trustedProxies []*net.IPNet) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := requireSuperAdminConfig(w, r, store)
+		if !ok {
+			return
+		}
+		var body saveSystemConfigBody
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		report, err := store.Save(body.Version, body.Changes)
+		if err != nil {
+			switch {
+			case errors.Is(err, deployconfig.ErrConflict):
+				WriteError(w, http.StatusConflict, "config_conflict", "配置已被其他管理员修改，请刷新后重试")
+			case errors.Is(err, deployconfig.ErrInput):
+				WriteError(w, http.StatusBadRequest, "invalid_input", "系统配置参数格式无效，请检查输入项")
+			default:
+				WriteError(w, http.StatusInternalServerError, "storage_error", "保存系统配置失败")
+			}
+			return
+		}
+		report.BuildRevision = BuildRevision
+
+		if iamSvc != nil {
+			var regOverride *bool
+			var allowedDomains []string
+			for _, f := range report.Fields {
+				switch f.Key {
+				case "AUTH_ALLOW_REGISTRATION":
+					switch strings.TrimSpace(f.Value) {
+					case "true":
+						v := true
+						regOverride = &v
+					case "false":
+						v := false
+						regOverride = &v
+					}
+				case "AUTH_ALLOWED_EMAIL_DOMAINS":
+					for _, part := range strings.Split(f.Value, ",") {
+						if trimmed := strings.TrimSpace(part); trimmed != "" {
+							allowedDomains = append(allowedDomains, trimmed)
+						}
+					}
+				}
+			}
+			iamSvc.UpdateRuntimeAuthConfig(regOverride, allowedDomains)
+
+			changedKeys := make([]string, 0, len(body.Changes))
+			for k := range body.Changes {
+				changedKeys = append(changedKeys, k)
+			}
+			slices.Sort(changedKeys)
+			iamSvc.RecordSystemAudit(r.Context(), actor, "system.config.update", "system_config", "backend-config", map[string]any{
+				"changed_keys": changedKeys,
+			}, extractRequestMeta(w, r, trustedProxies))
+		}
+
+		WriteJSON(w, http.StatusOK, report)
 	}
 }

@@ -152,6 +152,28 @@ func handleProbeProvider(svc *catalogapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleDiscoverProviderModels(svc *catalogapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCatalogService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.DiscoverProviderModels(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeCatalogError(w, err)
+			return
+		}
+		if items == nil {
+			items = []catalog.UpstreamModel{}
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
 func handleListComputeNodes(svc *catalogapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireCatalogService(w, svc) {

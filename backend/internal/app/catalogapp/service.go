@@ -318,6 +318,37 @@ func (s *Service) ProbeProvider(ctx context.Context, actor iam.SubjectContext, i
 	return &rec.Provider, nil
 }
 
+func (s *Service) DiscoverProviderModels(ctx context.Context, actor iam.SubjectContext, id string) ([]catalog.UpstreamModel, error) {
+	if err := requireManageCatalog(actor); err != nil {
+		return nil, err
+	}
+	rec, err := s.store.GetProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.providerProber == nil {
+		return nil, catalog.NewError(503, "provider_unavailable", "上游模型探测器未启用")
+	}
+	apiKey := ""
+	if rec.EncryptedCredential != "" {
+		if s.cipher == nil {
+			return nil, catalog.NewError(503, "envelope_error", "服务端 KEK 尚未配置，无法解密供应商凭据")
+		}
+		apiKey, err = s.cipher.Decrypt("ai_provider:"+rec.ID, rec.EncryptedCredential)
+		if err != nil {
+			return nil, catalog.NewError(500, "envelope_error", "解密供应商凭据失败")
+		}
+	}
+	items, err := s.providerProber.DiscoverModels(ctx, rec.Provider, apiKey)
+	if err != nil {
+		return nil, catalog.NewError(502, "provider_unavailable", "拉取上游可用模型失败，请检查供应商基地址与认证配置")
+	}
+	if items == nil {
+		items = []catalog.UpstreamModel{}
+	}
+	return items, nil
+}
+
 // --- Compute Nodes ---
 
 func (s *Service) ListComputeNodes(ctx context.Context, actor iam.SubjectContext) ([]catalog.ComputeNode, error) {

@@ -1,17 +1,16 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { BrandMark } from '../design-system/components/BrandMark'
 import { Icon } from '../design-system/components/Icon'
 import { StudioButton } from '../design-system/components/StudioButton'
-import { StudioSegmented } from '../design-system/components/StudioSegmented'
 import { StudioTag } from '../design-system/components/StudioTag'
+import { ThemeToggle } from '../design-system/components/ThemeToggle'
 import { StudioShellEmpty } from '../design-system/StudioShellEmpty'
-import { useStudioTheme } from '../design-system/themeContext'
-import type { StudioThemeMode } from '../design-system/tokens'
 import { useI18n } from '../i18n'
 import { LanguagePicker } from '../i18n/LanguagePicker'
 import { canOpenAdminConsole } from '../permissions'
 import { useSessionStore } from '../stores/session'
-import { ADMIN_NAV_GROUPS } from './navigation'
+import { ADMIN_NAV_GROUPS, visibleAdminNavGroups } from './navigation'
 import './shells.css'
 
 const ADMIN_TREE_STORAGE_KEY = 'studio.admin.nav.expanded'
@@ -48,15 +47,16 @@ export function AdminShell() {
   const location = useLocation()
   const session = useSessionStore((state) => state.session)
   const logout = useSessionStore((state) => state.logout)
-  const { appearance, setAppearance } = useStudioTheme()
   const [prevPath, setPrevPath] = useState(location.pathname)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
     loadInitialExpandedGroups(location.pathname),
   )
 
+  const navGroups = visibleAdminNavGroups(session)
+
   if (location.pathname !== prevPath) {
     setPrevPath(location.pathname)
-    const matchedGroup = ADMIN_NAV_GROUPS.find((group) =>
+    const matchedGroup = navGroups.find((group) =>
       group.items.some((item) => location.pathname.startsWith(item.path)),
     )
     if (matchedGroup && !expandedGroups[matchedGroup.key]) {
@@ -77,12 +77,12 @@ export function AdminShell() {
     })
   }
 
-  const allExpanded = ADMIN_NAV_GROUPS.every((g) => Boolean(expandedGroups[g.key]))
+  const allExpanded = navGroups.every((g) => Boolean(expandedGroups[g.key]))
 
   const handleToggleAll = () => {
     const nextState: Record<string, boolean> = {}
     const target = !allExpanded
-    for (const group of ADMIN_NAV_GROUPS) {
+    for (const group of navGroups) {
       nextState[group.key] = target
     }
     setExpandedGroups(nextState)
@@ -121,9 +121,7 @@ export function AdminShell() {
       <header className="studio-topbar">
         <div className="studio-topbar-left">
           <Link className="studio-brand" to="/admin/iam/departments">
-            <span className="studio-brand-mark" aria-hidden="true">
-              A
-            </span>
+            <BrandMark size={24} />
             <span>{t('映创 Studio v2')}</span>
           </Link>
           <span className="studio-divider-slash" aria-hidden="true">
@@ -133,16 +131,7 @@ export function AdminShell() {
         </div>
 
         <div className="studio-topbar-right">
-          <StudioSegmented<StudioThemeMode>
-            size="small"
-            aria-label={t('主题模式')}
-            value={appearance}
-            onChange={setAppearance}
-            options={[
-              { label: t('黑曜石暗房'), value: 'dark' },
-              { label: t('D65 日光'), value: 'light' },
-            ]}
-          />
+          <ThemeToggle />
           <LanguagePicker />
           <Link to="/studio">
             <StudioButton size="small" variant="primary">
@@ -174,7 +163,7 @@ export function AdminShell() {
             </button>
           </div>
           <div role="tree" aria-label={t('管理后台')}>
-            {ADMIN_NAV_GROUPS.map((group) => {
+            {navGroups.map((group) => {
               const isExpanded = Boolean(expandedGroups[group.key])
               const hasActiveChild = group.items.some((item) =>
                 location.pathname.startsWith(item.path),

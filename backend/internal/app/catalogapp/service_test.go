@@ -559,3 +559,67 @@ func TestCatalogService_PreflightHotSwapIdempotencyAndLeaseFencing(t *testing.T)
 		t.Fatalf("SubmitLocalTask failed: task=%+v created=%v err=%v", renderTask, createdLocal, err)
 	}
 }
+
+type fakeProviderProber struct {
+	models  []catalog.UpstreamModel
+	err     error
+	lastKey string
+}
+
+func (f *fakeProviderProber) ProbeProvider(context.Context, catalog.Provider, string) error {
+	return f.err
+}
+
+func (f *fakeProviderProber) DiscoverModels(_ context.Context, _ catalog.Provider, apiKey string) ([]catalog.UpstreamModel, error) {
+	f.lastKey = apiKey
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.models, nil
+}
+
+func TestDiscoverProviderModels(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	prober := &fakeProviderProber{
+		models: []catalog.UpstreamModel{{ID: "gpt-4o", DisplayName: "GPT-4o", OwnedBy: "openai"}},
+	}
+	svc := NewService(store, fakeCipher{}, prober, nil, &seqIDGen{})
+	admin := iam.SubjectContext{
+		UserID: "usr_admin",
+		Access: iam.EffectiveAccess{IsSuperAdmin: true, PermissionSet: map[string]bool{PermissionCatalogManage: true}},
+	}
+	designer := iam.SubjectContext{
+		UserID: "usr_designer",
+		Access: iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionCatalogExecute: true}},
+	}
+
+	prov, err := svc.CreateProvider(ctx, admin, CreateProviderInput{
+		ProviderCode: "openai-main",
+		DisplayName:  "OpenAI Main",
+		Protocol:     catalog.ProtocolOpenAIChat,
+		BaseURL:      "https://api.openai.com/v1",
+		APIKey:       "sk-live-secret",
+	})
+	if err != nil {
+		t.Fatalf("create provider failed: %v", err)
+	}
+
+	items, err := svc.DiscoverProviderModels(ctx, admin, prov.ID)
+	if err != nil {
+		t.Fatalf("discover failed: %v", err)
+	}
+	if prober.lastKey != "sk-live-secret" || len(items) != 1 || items[0].ID != "gpt-4o" {
+		t.Fatalf("unexpected discovery result: key=%q items=%+v", prober.lastKey, items)
+	}
+
+	if _, err := svc.DiscoverProviderModels(ctx, designer, prov.ID); err == nil {
+		t.Fatal("expected non-admin discovery to be denied")
+	}
+
+	prober.err = errors.New("upstream 500")
+	var catErr *catalog.Error
+	if _, err := svc.DiscoverProviderModels(ctx, admin, prov.ID); !errors.As(err, &catErr) || catErr.HTTPStatus != 502 || catErr.Code != "provider_unavailable" {
+		t.Fatalf("expected 502 provider_unavailable, got %v", err)
+	}
+}

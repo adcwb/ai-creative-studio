@@ -135,11 +135,11 @@ describe('StudioTheme provider', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('映创 Studio v2')).toBeTruthy()
+      expect(screen.getAllByText('映创 Studio v2').length).toBeGreaterThan(0)
     })
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
 
-    fireEvent.click(screen.getByText('D65 日光'))
+    fireEvent.click(screen.getByRole('button', { name: 'D65 日光' }))
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(localStorage.getItem('studio.appearance')).toBe('light')
   })

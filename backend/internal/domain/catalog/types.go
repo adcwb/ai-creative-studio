@@ -72,6 +72,13 @@ type Provider struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+// UpstreamModel describes a model dynamically discovered from an upstream provider API.
+type UpstreamModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name,omitempty"`
+	OwnedBy     string `json:"owned_by,omitempty"`
+}
+
 // ComputeNode represents Layer 1 internal GPU node (ComfyUI / Voice / Avatar).
 type ComputeNode struct {
 	ID               string         `json:"id"`

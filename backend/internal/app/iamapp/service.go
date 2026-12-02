@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
@@ -22,6 +23,7 @@ type Service struct {
 	tokens      TokenGenerator
 	tokenHasher TokenHasher
 	clock       Clock
+	cfgMu       sync.RWMutex
 	cfg         Config
 	limiter     *rateLimiter
 	dummyHash   string
@@ -65,12 +67,17 @@ func (s *Service) effectiveAuthSettings(ctx context.Context) (iam.AuthSettings, 
 	if err != nil {
 		return iam.AuthSettings{}, err
 	}
-	if s.cfg.RegistrationEnabledOverride != nil {
-		settings.RegistrationEnabled = *s.cfg.RegistrationEnabledOverride
+	s.cfgMu.RLock()
+	regOverride := s.cfg.RegistrationEnabledOverride
+	domainsOverride := append([]string(nil), s.cfg.AllowedEmailDomainsOverride...)
+	s.cfgMu.RUnlock()
+
+	if regOverride != nil {
+		settings.RegistrationEnabled = *regOverride
 	}
-	if len(s.cfg.AllowedEmailDomainsOverride) > 0 {
-		out := make([]string, 0, len(s.cfg.AllowedEmailDomainsOverride))
-		for _, d := range s.cfg.AllowedEmailDomainsOverride {
+	if len(domainsOverride) > 0 {
+		out := make([]string, 0, len(domainsOverride))
+		for _, d := range domainsOverride {
 			trimmed := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "@"))
 			if trimmed != "" {
 				out = append(out, trimmed)
@@ -82,6 +89,26 @@ func (s *Service) effectiveAuthSettings(ctx context.Context) (iam.AuthSettings, 
 		settings.AllowedEmailDomains = []string{}
 	}
 	return settings, nil
+}
+
+// UpdateRuntimeAuthConfig updates live registration toggle and allowed domains in memory.
+func (s *Service) UpdateRuntimeAuthConfig(registrationEnabled *bool, allowedDomains []string) {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	s.cfg.RegistrationEnabledOverride = registrationEnabled
+	if allowedDomains != nil {
+		s.cfg.AllowedEmailDomainsOverride = append([]string(nil), allowedDomains...)
+	} else {
+		s.cfg.AllowedEmailDomainsOverride = nil
+	}
+}
+
+// RecordSystemAudit writes an audit log entry for super-admin system configuration updates.
+func (s *Service) RecordSystemAudit(ctx context.Context, actor *ResolvedSession, action, targetType, targetID string, meta map[string]any, metaReq RequestMeta) {
+	if s.repo == nil {
+		return
+	}
+	_ = s.repo.WriteAuditLog(ctx, newAuditEntry(actor, "", nil, action, targetType, targetID, meta, metaReq, s.clock.Now()))
 }
 
 func toUserSummary(u iam.User) UserSummary {

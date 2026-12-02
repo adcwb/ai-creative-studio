@@ -355,3 +355,53 @@
 .studio-root .ant-btn-color-dangerous:not(.ant-btn-variant-solid).ant-btn-variant-filled:not(:disabled):not(.ant-btn-disabled):active {
   background-color: var(--studio-danger-bg);
 }
+
+.studio-brand-logo {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px rgb(238 241 211 / 18%);
+}
+
+.studio-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--studio-hairline);
+  background: var(--studio-surface-2);
+  flex-shrink: 0;
+}
+
+.studio-theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--studio-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.studio-theme-toggle-btn:hover {
+  color: var(--studio-ink);
+}
+
+.studio-theme-toggle-btn.is-active {
+  background: var(--studio-surface-1);
+  border-color: var(--studio-border-strong);
+  color: var(--studio-ink);
+  box-shadow: var(--studio-shadow-subtle);
+}
+
+.studio-theme-toggle-btn .icon {
+  width: 14px;
+  height: 14px;
+}

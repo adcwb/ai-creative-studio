@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,8 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
+	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 )
 
 type testSecretCipher struct{}
@@ -549,5 +552,212 @@ func TestPhase2HTTPEndpoints_CatalogTasksAndSSECopilot(t *testing.T) {
 	recResume := doJSON(http.MethodPost, "/api/v1/copilot/runs/"+runSummary.ID+"/resume", fmt.Sprintf(`{"checkpoint_id":%q}`, runSummary.PendingInterrupt.CheckpointID), desCookie, desSess.CSRFToken, [2]string{"Accept", "text/event-stream"})
 	if recResume.Code != 200 || !strings.Contains(recResume.Body.String(), "已确认并更新全部 8 个分镜") {
 		t.Fatalf("expected resumed SSE output, got %d %s", recResume.Code, recResume.Body.String())
+	}
+}
+
+func TestPhase2DiscoverProviderModelsHTTP(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-upstream-123" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1","owned_by":"openai"},{"id":"gpt-image-1","owned_by":"openai"}]}`))
+	}))
+	defer upstream.Close()
+
+	repo := newHTTPMockRepo()
+	hasher, err := crypto.NewArgon2HasherWithParams(crypto.Argon2Params{
+		Memory: 4096, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.seedSuperAdmin(t, hasher)
+	regEnabled := true
+	iamSvc := iamapp.NewService(repo, hasher, httpTestTokens{}, HashSessionToken, iamapp.Config{
+		RegistrationEnabledOverride: &regEnabled,
+		AllowedEmailDomainsOverride: []string{"corp.test"},
+		SessionTTL:                  SessionCookieTTL,
+	})
+	catSvc := catalogapp.NewService(newMockCatalogStore(), testSecretCipher{}, providers.NewProber(upstream.Client()), nil, httpTestTokens{})
+	router := NewRouter(RouterConfig{
+		HealthService:  healthapp.NewService("v2-test", nil),
+		IAMService:     iamSvc,
+		CatalogService: catSvc,
+		TrustedOrigins: testTrustedOrigins(t),
+		SecureCookie:   false,
+	})
+
+	doReq := func(method, path, body string, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginAdmin := doReq(http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin@corp.test","password":"super-admin-password-2026"}`, nil, "")
+	if loginAdmin.Code != 200 {
+		t.Fatalf("admin login failed: %d", loginAdmin.Code)
+	}
+	var adminSess iamapp.SessionPayload
+	_ = json.Unmarshal(loginAdmin.Body.Bytes(), &adminSess)
+	adminCookie := loginAdmin.Result().Cookies()[0]
+
+	regDes := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"maya@corp.test","password":"designer-secret-2026","display_name":"Maya"}`, nil, "")
+	if regDes.Code != 201 {
+		t.Fatalf("register failed: %d", regDes.Code)
+	}
+	desCookie := regDes.Result().Cookies()[0]
+
+	recProv := doReq(http.MethodPost, "/api/v1/admin/catalog/providers", fmt.Sprintf(`{"provider_code":"upstream","display_name":"Upstream","protocol":"openai_chat","base_url":%q,"api_key":"sk-upstream-123"}`, upstream.URL+"/v1"), adminCookie, adminSess.CSRFToken)
+	if recProv.Code != 201 {
+		t.Fatalf("create provider failed: %d %s", recProv.Code, recProv.Body.String())
+	}
+	var prov catalog.Provider
+	_ = json.Unmarshal(recProv.Body.Bytes(), &prov)
+
+	recDisc := doReq(http.MethodGet, "/api/v1/admin/catalog/providers/"+prov.ID+"/models", "", adminCookie, "")
+	if recDisc.Code != 200 {
+		t.Fatalf("discover models failed: %d %s", recDisc.Code, recDisc.Body.String())
+	}
+	var payload struct {
+		Items []catalog.UpstreamModel `json:"items"`
+	}
+	if err := json.Unmarshal(recDisc.Body.Bytes(), &payload); err != nil || len(payload.Items) != 2 || payload.Items[0].ID != "gpt-4.1" {
+		t.Fatalf("unexpected discover payload: %s err=%v", recDisc.Body.String(), err)
+	}
+
+	recForb := doReq(http.MethodGet, "/api/v1/admin/catalog/providers/"+prov.ID+"/models", "", desCookie, "")
+	if recForb.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin model discovery, got %d", recForb.Code)
+	}
+}
+
+func TestSuperAdminSystemConfigHTTP(t *testing.T) {
+	t.Setenv("STUDIO_CONFIG_FILE", filepath.Join(t.TempDir(), "backend-config.json"))
+	t.Setenv("AUTH_ALLOW_REGISTRATION", "true")
+	if err := deployconfig.Load(); err != nil {
+		t.Fatalf("deployconfig.Load failed: %v", err)
+	}
+	store, err := deployconfig.Open()
+	if err != nil {
+		t.Fatalf("deployconfig.Open failed: %v", err)
+	}
+
+	repo := newHTTPMockRepo()
+	desRole := repo.roles[iam.RoleDesignerID]
+	desRole.Permissions = append(desRole.Permissions, "menu:admin:console")
+	repo.roles[iam.RoleDesignerID] = desRole
+
+	hasher, err := crypto.NewArgon2HasherWithParams(crypto.Argon2Params{
+		Memory: 4096, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.seedSuperAdmin(t, hasher)
+
+	regEnabled := true
+	iamSvc := iamapp.NewService(repo, hasher, httpTestTokens{}, HashSessionToken, iamapp.Config{
+		RegistrationEnabledOverride: &regEnabled,
+		AllowedEmailDomainsOverride: []string{"corp.test"},
+		SessionTTL:                  SessionCookieTTL,
+	})
+	router := NewRouter(RouterConfig{
+		HealthService:  healthapp.NewService("v2-test", nil),
+		IAMService:     iamSvc,
+		ConfigStore:    store,
+		TrustedOrigins: testTrustedOrigins(t),
+		SecureCookie:   false,
+	})
+
+	doReq := func(method, path, body string, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginAdmin := doReq(http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin@corp.test","password":"super-admin-password-2026"}`, nil, "")
+	if loginAdmin.Code != 200 {
+		t.Fatalf("admin login failed: %d", loginAdmin.Code)
+	}
+	var adminSess iamapp.SessionPayload
+	_ = json.Unmarshal(loginAdmin.Body.Bytes(), &adminSess)
+	adminCookie := loginAdmin.Result().Cookies()[0]
+
+	regDes := doReq(http.MethodPost, "/api/v1/auth/register", `{"email":"maya@corp.test","password":"designer-secret-2026","display_name":"Maya"}`, nil, "")
+	if regDes.Code != 201 {
+		t.Fatalf("designer register failed: %d %s", regDes.Code, regDes.Body.String())
+	}
+	var desSess iamapp.SessionPayload
+	_ = json.Unmarshal(regDes.Body.Bytes(), &desSess)
+	desCookie := regDes.Result().Cookies()[0]
+
+	// Non-super-admin (even with menu:admin:console) is denied with 403 deployment_admin_required
+	forbGet := doReq(http.MethodGet, "/api/v1/admin/system/config", "", desCookie, "")
+	if forbGet.Code != http.StatusForbidden || !strings.Contains(forbGet.Body.String(), "deployment_admin_required") {
+		t.Fatalf("expected 403 deployment_admin_required on GET, got %d %s", forbGet.Code, forbGet.Body.String())
+	}
+	forbPatch := doReq(http.MethodPatch, "/api/v1/admin/system/config", `{"version":"v","changes":{}}`, desCookie, desSess.CSRFToken)
+	if forbPatch.Code != http.StatusForbidden || !strings.Contains(forbPatch.Body.String(), "deployment_admin_required") {
+		t.Fatalf("expected 403 deployment_admin_required on PATCH, got %d %s", forbPatch.Code, forbPatch.Body.String())
+	}
+
+	// Super admin reads initial report
+	getRec := doReq(http.MethodGet, "/api/v1/admin/system/config", "", adminCookie, "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("super_admin GET config failed: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var initial deployconfig.Report
+	_ = json.Unmarshal(getRec.Body.Bytes(), &initial)
+
+	// Patch DATABASE_URL, BLOB_S3_BUCKET, AUTH_ALLOW_REGISTRATION=false
+	patchBody := fmt.Sprintf(`{"version":%q,"changes":{"DATABASE_URL":"postgresql://u:p@db:5432/studio?sslmode=disable","BLOB_S3_BUCKET":"studio-assets","AUTH_ALLOW_REGISTRATION":"false"}}`, initial.Version)
+	patchRec := doReq(http.MethodPatch, "/api/v1/admin/system/config", patchBody, adminCookie, adminSess.CSRFToken)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("super_admin PATCH config failed: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+	var saved deployconfig.Report
+	_ = json.Unmarshal(patchRec.Body.Bytes(), &saved)
+	if !saved.RestartRequired {
+		t.Fatalf("expected restart_required=true after updating DATABASE_URL and BLOB_S3_BUCKET")
+	}
+	for _, f := range saved.Fields {
+		if f.Key == "DATABASE_URL" && (!f.Configured || !f.Secret || f.Value != "") {
+			t.Fatalf("expected DATABASE_URL configured=true and value redacted, got %+v", f)
+		}
+		if f.Key == "BLOB_S3_BUCKET" && f.Value != "studio-assets" {
+			t.Fatalf("expected BLOB_S3_BUCKET=studio-assets, got %+v", f)
+		}
+	}
+
+	// AUTH_ALLOW_REGISTRATION applies immediately to GET /api/v1/auth/session
+	sessRec := doReq(http.MethodGet, "/api/v1/auth/session", "", nil, "")
+	var anonSess iamapp.SessionPayload
+	_ = json.Unmarshal(sessRec.Body.Bytes(), &anonSess)
+	if anonSess.RegistrationEnabled {
+		t.Fatalf("expected session registration_enabled=false immediately after PATCH")
+	}
+
+	// Stale version returns 409 config_conflict
+	conflictRec := doReq(http.MethodPatch, "/api/v1/admin/system/config", fmt.Sprintf(`{"version":%q,"changes":{"BLOB_S3_BUCKET":"other"}}`, initial.Version), adminCookie, adminSess.CSRFToken)
+	if conflictRec.Code != http.StatusConflict || !strings.Contains(conflictRec.Body.String(), "config_conflict") {
+		t.Fatalf("expected 409 config_conflict for stale version, got %d %s", conflictRec.Code, conflictRec.Body.String())
 	}
 }

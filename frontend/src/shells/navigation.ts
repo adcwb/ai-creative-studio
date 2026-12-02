@@ -51,12 +51,14 @@ export interface AdminNavItem {
   path: string
   label: string
   phase?: string
+  superAdminOnly?: boolean
 }
 
 export interface AdminNavGroup {
   key: string
   label: string
   icon: IconName
+  superAdminOnly?: boolean
   items: readonly AdminNavItem[]
 }
 
@@ -100,4 +102,21 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { path: '/admin/ops/audit', label: '用量台账与安全审计' },
     ],
   },
+  {
+    key: 'system',
+    label: '系统设置',
+    icon: 'settings',
+    superAdminOnly: true,
+    items: [{ path: '/admin/system/config', label: '系统配置', superAdminOnly: true }],
+  },
 ]
+
+export function visibleAdminNavGroups(
+  session: Pick<SessionPayload, 'authenticated' | 'is_super_admin'> | null | undefined,
+): AdminNavGroup[] {
+  const isSuperAdmin = Boolean(session?.authenticated && session.is_super_admin === true)
+  return ADMIN_NAV_GROUPS.filter((group) => !group.superAdminOnly || isSuperAdmin).map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.superAdminOnly || isSuperAdmin),
+  }))
+}

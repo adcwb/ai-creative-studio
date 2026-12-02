@@ -186,9 +186,10 @@ type SecretCipher interface {
 	Decrypt(aad string, ciphertext string) (string, error)
 }
 
-// ProviderProber performs read-only connectivity verification for cloud/compat providers.
+// ProviderProber performs read-only connectivity verification and model discovery for cloud/compat providers.
 type ProviderProber interface {
 	ProbeProvider(ctx context.Context, provider catalog.Provider, apiKey string) error
+	DiscoverModels(ctx context.Context, provider catalog.Provider, apiKey string) ([]catalog.UpstreamModel, error)
 }
 
 // NodeProber queries live GPU worker health & metadata.

@@ -18,6 +18,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/healthapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/iamapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 )
 
 type sessionContextKey struct{}
@@ -34,6 +35,7 @@ type RouterConfig struct {
 	EditorService     *editorapp.Service
 	AvatarService     *avatarapp.Service
 	AssetService      *assetapp.Service
+	ConfigStore       *deployconfig.Store
 	TrustedOrigins    map[string]bool
 	OriginErr         error
 	SecureCookie      bool
@@ -83,6 +85,8 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	mux.HandleFunc("GET /api/v1/admin/iam/permissions", handleListPermissions(cfg.IAMService))
 	mux.HandleFunc("GET /api/v1/admin/iam/audit-logs", handleListAuditLogs(cfg.IAMService))
+	mux.HandleFunc("GET /api/v1/admin/system/config", handleGetSystemConfig(cfg.ConfigStore))
+	mux.HandleFunc("PATCH /api/v1/admin/system/config", handleSaveSystemConfig(cfg.ConfigStore, cfg.IAMService, trustedProxies))
 
 	// Phase 2: Four-layer model catalog, GPU compute pool & task queue routes
 	mux.HandleFunc("GET /api/v1/catalog/slots", handleListSlots(cfg.CatalogService, false))
@@ -96,6 +100,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("PATCH /api/v1/admin/catalog/providers/{id}", handleUpdateProvider(cfg.CatalogService))
 	mux.HandleFunc("DELETE /api/v1/admin/catalog/providers/{id}", handleDeleteProvider(cfg.CatalogService))
 	mux.HandleFunc("POST /api/v1/admin/catalog/providers/{id}/probe", handleProbeProvider(cfg.CatalogService))
+	mux.HandleFunc("GET /api/v1/admin/catalog/providers/{id}/models", handleDiscoverProviderModels(cfg.CatalogService))
 
 	mux.HandleFunc("GET /api/v1/admin/catalog/nodes", handleListComputeNodes(cfg.CatalogService))
 	mux.HandleFunc("POST /api/v1/admin/catalog/nodes", handleCreateComputeNode(cfg.CatalogService))
