@@ -1,0 +1,1585 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-accent="emerald">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>映创 Studio v2 · 官网与登录页视觉升级原型</title>
+  <link rel="icon" type="image/svg+xml" href="../../frontend/public/brand/mark.svg" />
+  <style>
+    :root {
+      --font-sans: "Inter Variable", "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      --canvas: #090a0b;
+      --surface-1: #111215;
+      --surface-2: #17191d;
+      --surface-elevated: rgba(20, 22, 26, 0.78);
+      --hairline: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink: #f3f4f2;
+      --muted: #989ca3;
+      --subtle: #6e727a;
+      --shadow-card: 0 20px 50px rgba(0, 0, 0, 0.45);
+      --shadow-stage: 0 32px 96px rgba(0, 0, 0, 0.65);
+
+      --accent: #244b3b;
+      --accent-hover: #2d5d49;
+      --accent-soft: rgba(36, 75, 59, 0.24);
+      --accent-ink: #d9e4b5;
+      --cta-bg: #d9e4b5;
+      --cta-ink: #11241c;
+      --cta-hover: #e5eec8;
+      --glow-a: rgba(36, 75, 59, 0.34);
+      --glow-b: rgba(92, 104, 212, 0.16);
+    }
+
+    html[data-theme="light"] {
+      --canvas: #f6f7f4;
+      --surface-1: #ffffff;
+      --surface-2: #edf0ea;
+      --surface-elevated: rgba(255, 255, 255, 0.82);
+      --hairline: rgba(18, 24, 20, 0.09);
+      --border-strong: rgba(18, 24, 20, 0.16);
+      --ink: #141715;
+      --muted: #565c58;
+      --subtle: #78807b;
+      --shadow-card: 0 18px 46px rgba(18, 24, 20, 0.08);
+      --shadow-stage: 0 28px 84px rgba(18, 24, 20, 0.12);
+      --cta-bg: #1f4a3a;
+      --cta-ink: #ffffff;
+      --cta-hover: #173a2d;
+      --accent-ink: #1f4a3a;
+      --accent-soft: rgba(31, 74, 58, 0.09);
+      --glow-a: rgba(31, 74, 58, 0.14);
+      --glow-b: rgba(154, 179, 146, 0.18);
+    }
+
+    html[data-accent="indigo"] {
+      --accent: #5c68d4;
+      --accent-hover: #4e5ac4;
+      --accent-soft: rgba(92, 104, 212, 0.18);
+      --accent-ink: #a6aef8;
+      --cta-bg: #5c68d4;
+      --cta-ink: #ffffff;
+      --cta-hover: #4e5ac4;
+      --glow-a: rgba(92, 104, 212, 0.28);
+      --glow-b: rgba(36, 75, 59, 0.18);
+    }
+
+    html[data-theme="light"][data-accent="indigo"] {
+      --accent-ink: #4652c2;
+      --accent-soft: rgba(92, 104, 212, 0.1);
+      --glow-a: rgba(92, 104, 212, 0.15);
+      --glow-b: rgba(143, 153, 245, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans);
+      background: var(--canvas);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      scroll-behavior: smooth;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; }
+
+    /* Subtle atmospheric gradient mesh */
+    .ambient-backdrop {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(60% 45% at 20% 5%, var(--glow-a), transparent 65%),
+        radial-gradient(50% 45% at 85% 15%, var(--glow-b), transparent 65%);
+      transition: background 0.35s ease;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: color-mix(in srgb, var(--canvas) 78%, transparent);
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .header-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      height: 64px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: block;
+      box-shadow: 0 0 0 1px rgba(238, 241, 211, 0.22);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover { color: var(--ink); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Theme icon toggle */
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 30px;
+      padding: 2px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+    }
+
+    .theme-toggle button {
+      width: 26px;
+      height: 24px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .theme-toggle button.is-active {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .theme-toggle svg { width: 14px; height: 14px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 15px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .btn:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .btn.btn-lg { height: 42px; padding: 0 22px; font-size: 14px; border-radius: 10px; }
+
+    .btn-primary {
+      background: var(--cta-bg);
+      color: var(--cta-ink);
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover { background: var(--cta-hover); border-color: transparent; }
+
+    .lang-pill {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      color: var(--ink);
+      font-size: 12px;
+    }
+
+    /* Views visibility */
+    .view-section { display: none; position: relative; z-index: 1; }
+    .view-section.is-active { display: block; }
+
+    /* ============================
+       HOME VIEW (ENTERPRISE)
+    ============================= */
+    .hero-wrap {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 72px 28px 48px;
+      text-align: center;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-elevated);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .hero-badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-ink);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .hero-title {
+      margin: 22px auto 0;
+      max-width: 18ch;
+      font-size: clamp(38px, 4.8vw, 60px);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      font-weight: 650;
+    }
+
+    .hero-sub {
+      margin: 20px auto 0;
+      max-width: 58ch;
+      font-size: 16px;
+      line-height: 1.75;
+      color: var(--muted);
+    }
+
+    .hero-cta-row {
+      margin-top: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Interactive Stage Simulator */
+    .stage-shell {
+      margin-top: 48px;
+      border-radius: 16px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-1);
+      box-shadow: var(--shadow-stage);
+      overflow: hidden;
+      text-align: left;
+    }
+
+    .stage-window-bar {
+      height: 44px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--hairline);
+      background: var(--surface-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .window-dots {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+    }
+
+    .window-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--hairline);
+      border: 1px solid var(--border-strong);
+    }
+
+    .stage-tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+    }
+
+    .stage-tab {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .stage-tab:hover { color: var(--ink); }
+
+    .stage-tab.is-active {
+      background: var(--surface-1);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .stage-body {
+      display: grid;
+      grid-template-columns: 200px minmax(0, 1fr) 250px;
+      min-height: 430px;
+    }
+
+    .stage-rail {
+      padding: 16px;
+      border-right: 1px solid var(--hairline);
+      background: var(--surface-1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .stage-rail-label {
+      font-size: 11px;
+      color: var(--subtle);
+      margin-bottom: 4px;
+    }
+
+    .stage-layer-pill {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-2);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .stage-layer-pill code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-ink);
+    }
+
+    .stage-canvas-view {
+      position: relative;
+      overflow: hidden;
+      background: #0d0e11;
+    }
+
+    .stage-canvas-view img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .stage-canvas-overlay {
+      position: absolute;
+      inset: auto 18px 18px 18px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(12, 14, 16, 0.78);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f3f4f2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .stage-canvas-overlay h4 { margin: 0; font-size: 14px; }
+    .stage-canvas-overlay p { margin: 3px 0 0; font-size: 12px; color: rgba(243, 244, 242, 0.75); }
+
+    .stage-slot-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(217, 228, 181, 0.16);
+      color: #d9e4b5;
+      border: 1px solid rgba(217, 228, 181, 0.28);
+      white-space: nowrap;
+    }
+
+    .stage-inspector {
+      padding: 18px;
+      border-left: 1px solid var(--hairline);
+      background: var(--surface-1);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .spec-row {
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .spec-key {
+      font-size: 11px;
+      color: var(--subtle);
+    }
+
+    .spec-val {
+      margin-top: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    /* Trust protocol strip */
+    .protocol-strip {
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+      background: var(--surface-1);
+    }
+
+    .protocol-strip-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .protocol-label {
+      font-size: 12px;
+      color: var(--subtle);
+    }
+
+    .protocol-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 24px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Section scaffold */
+    .section {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 72px 28px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 32px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: clamp(24px, 2.5vw, 32px);
+      letter-spacing: -0.02em;
+    }
+
+    .section-head p {
+      margin: 0;
+      max-width: 48ch;
+      font-size: 14px;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+
+    /* Asymmetric Bento Grid */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .bento-card {
+      grid-column: span 3;
+      padding: 24px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    .bento-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+
+    .bento-card.is-wide {
+      grid-column: span 6;
+    }
+
+    .bento-card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+    }
+
+    .bento-card p {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+
+    .bento-visual {
+      border-radius: 10px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-2);
+      padding: 12px;
+      min-height: 112px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mini-nodes {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .mini-node {
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      font-size: 11px;
+    }
+
+    .mini-node strong {
+      display: block;
+      font-family: var(--font-mono);
+      color: var(--accent-ink);
+      margin-bottom: 3px;
+    }
+
+    .mini-timeline {
+      display: grid;
+      gap: 6px;
+    }
+
+    .mini-track {
+      height: 18px;
+      border-radius: 5px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+      padding: 2px;
+      display: flex;
+      gap: 4px;
+    }
+
+    .mini-clip {
+      border-radius: 3px;
+      background: var(--accent-soft);
+      border: 1px solid var(--border-strong);
+      height: 100%;
+    }
+
+    .mini-wave {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 54px;
+      padding: 0 4px;
+    }
+
+    .mini-wave span {
+      flex: 1;
+      border-radius: 99px;
+      background: var(--accent-ink);
+      opacity: 0.72;
+    }
+
+    /* Architecture Flow */
+    .arch-flow {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .arch-step {
+      padding: 22px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      position: relative;
+    }
+
+    .arch-step-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-ink);
+      background: var(--accent-soft);
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 6px;
+      margin-bottom: 12px;
+    }
+
+    .arch-step h4 { margin: 0 0 8px; font-size: 15px; }
+    .arch-step p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); }
+
+    /* Enterprise Deployment Card */
+    .deploy-split {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 24px;
+      padding: 32px;
+      border-radius: 16px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-1);
+      align-items: center;
+    }
+
+    .deploy-list {
+      margin: 18px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .deploy-list li {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .deploy-list li::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-ink);
+      flex-shrink: 0;
+    }
+
+    .deploy-terminal {
+      border-radius: 12px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-2);
+      padding: 18px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.75;
+      color: var(--ink);
+    }
+
+    .deploy-terminal .comment { color: var(--subtle); }
+    .deploy-terminal .highlight { color: var(--accent-ink); }
+
+    /* Footer */
+    .site-footer {
+      border-top: 1px solid var(--hairline);
+      background: var(--surface-1);
+      margin-top: 24px;
+    }
+
+    .footer-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 40px 28px;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr 1fr;
+      gap: 28px;
+      font-size: 13px;
+    }
+
+    .footer-col h4 { margin: 0 0 12px; font-size: 13px; color: var(--ink); }
+    .footer-col a, .footer-col p {
+      display: block;
+      margin: 0 0 8px;
+      color: var(--muted);
+      line-height: 1.65;
+    }
+
+    /* ============================
+       LOGIN OPTION A (UNIFIED FULL BLEED GLASS)
+    ============================= */
+    .login-a-canvas {
+      position: relative;
+      min-height: calc(100vh - 65px);
+      display: flex;
+      align-items: center;
+      padding: 40px 28px;
+      overflow: hidden;
+    }
+
+    .login-a-photo {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      opacity: 0.56;
+      filter: saturate(0.9);
+      transition: opacity 0.35s ease;
+    }
+
+    html[data-theme="light"] .login-a-photo {
+      opacity: 0.14;
+      filter: saturate(0.7) brightness(1.25);
+    }
+
+    .login-a-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(50% 60% at 75% 45%, var(--glow-a), transparent 70%),
+        linear-gradient(120deg, color-mix(in srgb, var(--canvas) 90%, transparent) 0%, color-mix(in srgb, var(--canvas) 68%, transparent) 100%);
+      pointer-events: none;
+    }
+
+    .login-a-container {
+      position: relative;
+      z-index: 2;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) 440px;
+      gap: 48px;
+      align-items: center;
+    }
+
+    .login-a-copy h1 {
+      margin: 14px 0;
+      font-size: clamp(30px, 3.2vw, 44px);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+    }
+
+    .login-a-copy p {
+      margin: 0;
+      max-width: 48ch;
+      font-size: 14.5px;
+      line-height: 1.75;
+      color: var(--muted);
+    }
+
+    .login-a-points {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      max-width: 520px;
+    }
+
+    .login-point-item {
+      padding: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-elevated);
+      backdrop-filter: blur(12px);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .login-point-item strong {
+      display: block;
+      color: var(--ink);
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+
+    .glass-auth-card {
+      padding: 30px;
+      border-radius: 18px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-elevated);
+      backdrop-filter: blur(26px);
+      -webkit-backdrop-filter: blur(26px);
+      box-shadow: var(--shadow-stage);
+    }
+
+    /* ============================
+       LOGIN OPTION B (HARMONIOUS GALLERY SPLIT)
+    ============================= */
+    .login-b-wrap {
+      max-width: 1200px;
+      min-height: calc(100vh - 65px);
+      margin: 0 auto;
+      padding: 32px 28px;
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 28px;
+      align-items: stretch;
+    }
+
+    .login-b-gallery {
+      position: relative;
+      border-radius: 20px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      overflow: hidden;
+      padding: 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .login-b-gallery::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(70% 60% at 80% 15%, var(--glow-a), transparent 70%);
+      pointer-events: none;
+    }
+
+    .login-b-stage {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      aspect-ratio: 16 / 10;
+      margin: 20px 0;
+    }
+
+    .login-b-stage img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .login-b-form-col {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .login-b-card {
+      width: 100%;
+      max-width: 440px;
+      padding: 32px;
+      border-radius: 20px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-1);
+      box-shadow: var(--shadow-card);
+    }
+
+    /* Shared Auth Form Styling */
+    .auth-card-title { margin: 0 0 18px; font-size: 20px; font-weight: 600; }
+
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      margin-bottom: 18px;
+    }
+
+    .auth-tab {
+      height: 32px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .auth-tab.is-active {
+      background: var(--surface-1);
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+    }
+
+    .form-field { margin-bottom: 14px; }
+    .form-field label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .form-field input {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-1);
+      color: var(--ink);
+      font-size: 13.5px;
+      outline: none;
+    }
+
+    .form-field input:focus {
+      border-color: var(--accent-ink);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .form-hint {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.6;
+    }
+
+    /* Floating Prototype Controls */
+    .proto-dock {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      z-index: 90;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: color-mix(in srgb, var(--surface-1) 90%, transparent);
+      backdrop-filter: blur(18px);
+      box-shadow: var(--shadow-stage);
+      font-size: 12px;
+    }
+
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-ink);
+    }
+
+    .proto-group {
+      display: inline-flex;
+      gap: 4px;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+    }
+
+    .proto-btn {
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .proto-btn.is-active {
+      background: var(--cta-bg);
+      color: var(--cta-ink);
+      font-weight: 600;
+    }
+
+    @media (max-width: 980px) {
+      .nav-links { display: none; }
+      .stage-body { grid-template-columns: 1fr; }
+      .stage-rail, .stage-inspector { border: none; border-bottom: 1px solid var(--hairline); }
+      .bento-card, .bento-card.is-wide { grid-column: span 12; }
+      .arch-flow, .deploy-split, .footer-inner, .login-a-container, .login-b-wrap {
+        grid-template-columns: 1fr;
+      }
+      .proto-dock { width: calc(100% - 24px); border-radius: 16px; justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-backdrop" aria-hidden="true"></div>
+
+  <!-- SHARED HEADER -->
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#home" class="brand" data-switch-view="home">
+        <img src="../../frontend/public/brand/mark.svg" alt="映创 Logo" />
+        <span>映创 Studio v2</span>
+      </a>
+
+      <nav class="nav-links" id="header-nav">
+        <a href="#workbenches">创作工作台</a>
+        <a href="#architecture">算力与治理</a>
+        <a href="#deployment">私有化部署</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="theme-toggle" role="group" aria-label="主题切换">
+          <button type="button" id="btn-dark" class="is-active" title="黑曜石暗房">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-light" title="D65 日光摄影棚">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/>
+            </svg>
+          </button>
+        </div>
+        <select class="lang-pill" aria-label="语言">
+          <option>简体中文</option>
+          <option>English</option>
+        </select>
+        <button type="button" class="btn" data-switch-view="loginA" data-auth-mode="login">登录</button>
+        <button type="button" class="btn btn-primary" data-switch-view="loginA" data-auth-mode="register">自主注册</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       VIEW 1: FLAGSHIP ENTERPRISE HOMEPAGE
+  ========================================================== -->
+  <main id="view-home" class="view-section is-active">
+    <section class="hero-wrap">
+      <span class="hero-badge">
+        <span class="hero-badge-dot"></span>
+        <span>企业级私有 AI 创作平台 · v2</span>
+      </span>
+
+      <h1 class="hero-title">面向影视与视觉团队的私有化多模态创作中台</h1>
+
+      <p class="hero-sub">
+        统一纳管云端模型网关与内网 GPU 算力节点，将图像生成、无限画布、漫剧分镜、多轨剪辑、声音实验室与数字人演播整合在同一座权限可控的企业创作底座之中。
+      </p>
+
+      <div class="hero-cta-row">
+        <button type="button" class="btn btn-lg btn-primary" data-switch-view="loginA" data-auth-mode="login">
+          进入创作工作台
+        </button>
+        <a href="#workbenches" class="btn btn-lg">探索六大工作台</a>
+      </div>
+
+      <!-- Interactive Center-Stage Workbench Simulator -->
+      <div class="stage-shell">
+        <div class="stage-window-bar">
+          <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="stage-tabs" role="tablist">
+            <button type="button" class="stage-tab is-active" data-stage="canvas">无限设计画布</button>
+            <button type="button" class="stage-tab" data-stage="drama">漫剧工坊</button>
+            <button type="button" class="stage-tab" data-stage="image">图像创作</button>
+            <button type="button" class="stage-tab" data-stage="audio">声音实验室</button>
+            <button type="button" class="stage-tab" data-stage="avatar">数字人演播厅</button>
+          </div>
+          <span style="font-family:var(--font-mono);font-size:11px;color:var(--subtle)">⌘K 全局指令</span>
+        </div>
+
+        <div class="stage-body">
+          <div class="stage-rail">
+            <div class="stage-rail-label">五级资产域 & 模型槽位</div>
+            <div class="stage-layer-pill"><span>部门参考资产</span><code>scope:3</code></div>
+            <div class="stage-layer-pill"><span>项目组角色卡</span><code>scope:2</code></div>
+            <div class="stage-layer-pill"><span>全公司品牌标</span><code>scope:5</code></div>
+            <div class="stage-layer-pill"><span>模型同步池</span><code>synced</code></div>
+          </div>
+
+          <div class="stage-canvas-view">
+            <img id="stage-img" src="../../frontend/public/brand/generated/hero-stage.jpg" alt="工作台视觉舞台" />
+            <div class="stage-canvas-overlay">
+              <div>
+                <h4 id="stage-title">无限设计画布 · 多模型并行对比与分层重绘</h4>
+                <p id="stage-desc">同一提示词同时分发至多个绑定模型，画幅比例与参考图上限入队前严格校验。</p>
+              </div>
+              <span class="stage-slot-tag" id="stage-slot">canvas.image_hq</span>
+            </div>
+          </div>
+
+          <div class="stage-inspector">
+            <div class="stage-rail-label">capability_spec 物理契约</div>
+            <div class="spec-row">
+              <div class="spec-key">绑定能力模态</div>
+              <div class="spec-val" id="spec-modality">image_generation</div>
+            </div>
+            <div class="spec-row">
+              <div class="spec-key">白名单画幅比例</div>
+              <div class="spec-val" id="spec-ratios">1:1 · 16:9 · 9:16</div>
+            </div>
+            <div class="spec-row">
+              <div class="spec-key">执行队列保障</div>
+              <div class="spec-val">PG 单事务租约锁 · 零静默裁切</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="protocol-strip">
+      <div class="protocol-strip-inner">
+        <span class="protocol-label">原生兼容主流协议与企业基础设施</span>
+        <div class="protocol-items">
+          <span>OpenAI Compatible</span>
+          <span>Anthropic</span>
+          <span>Gemini Native</span>
+          <span>Aliyun Bailian / Ark</span>
+          <span>ComfyUI GPU Pool</span>
+          <span>PostgreSQL 18</span>
+          <span>S3 / MinIO</span>
+          <span>1Panel v2</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bento Grid Section -->
+    <section id="workbenches" class="section">
+      <div class="section-head">
+        <div>
+          <h2>六大专业创作工作台</h2>
+        </div>
+        <p>不再是孤立的单点生图工具，而是从脚本分镜、视觉定妆到多轨成片与声音演播的完整协同流水线。</p>
+      </div>
+
+      <div class="bento-grid">
+        <article class="bento-card is-wide">
+          <div>
+            <h3>无限设计画布 · 节点连线与多模型同台</h3>
+            <p>支持参考图拖入、多模型并行出图比较、局部蒙版重绘与分层海报 PSD/图层包导出。</p>
+          </div>
+          <div class="bento-visual">
+            <div class="mini-nodes">
+              <div class="mini-node"><strong>Prompt Node</strong>主视觉暗房建筑构图 · 16:9</div>
+              <div class="mini-node"><strong>flux-pro</strong>2K 渲染完成 · 4.2s</div>
+              <div class="mini-node"><strong>seedream-4</strong>局部重绘校验通过</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="bento-card is-wide">
+          <div>
+            <h3>漫剧工坊 · Eino ADK 与 @Skill 分镜引擎</h3>
+            <p>将长篇剧本与人物设定通过标准 SKILL.md 与 MCP 工具网关，自动拆解为十要素分镜并校验连续性。</p>
+          </div>
+          <div class="bento-visual">
+            <div class="mini-nodes">
+              <div class="mini-node"><strong>@storyboard</strong>十要素分镜拆解中…</div>
+              <div class="mini-node"><strong>Interrupt</strong>等待主创确认 8 个镜头</div>
+              <div class="mini-node"><strong>Push Editor</strong>一键推入剪辑时间轴</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="bento-card">
+          <div>
+            <h3>图像创作</h3>
+            <p>契约级参数校验，杜绝越界分辨率与静默裁切。</p>
+          </div>
+          <div class="bento-visual">
+            <div class="mini-node"><strong>qwen-image-plus</strong>1:1 · 2K · 4 参考图</div>
+          </div>
+        </article>
+
+        <article class="bento-card">
+          <div>
+            <h3>剪辑合成</h3>
+            <p>多轨画面、对白、BGM 自动闪避与 MP4 / 剪映包导出。</p>
+          </div>
+          <div class="bento-visual">
+            <div class="mini-timeline">
+              <div class="mini-track"><div class="mini-clip" style="width:45%"></div><div class="mini-clip" style="width:35%"></div></div>
+              <div class="mini-track"><div class="mini-clip" style="width:70%"></div></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="bento-card">
+          <div>
+            <h3>声音实验室</h3>
+            <p>零样本音色克隆、多角色配音台账与字幕导出。</p>
+          </div>
+          <div class="bento-visual">
+            <div class="mini-wave">
+              <span style="height:28%"></span><span style="height:64%"></span><span style="height:92%"></span>
+              <span style="height:48%"></span><span style="height:82%"></span><span style="height:36%"></span>
+              <span style="height:74%"></span><span style="height:56%"></span><span style="height:30%"></span>
+            </div>
+          </div>
+        </article>
+
+        <article class="bento-card">
+          <div>
+            <h3>数字人演播厅</h3>
+            <p>管理员专控唇形口播、WebRTC 低延迟接管与 OBS 洁净舞台。</p>
+          </div>
+          <div class="bento-visual">
+            <div class="mini-node"><strong>ADM · Live</strong>WebRTC 24ms · OBS 洁净流就绪</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Architecture Section -->
+    <section id="architecture" class="section" style="padding-top:16px">
+      <div class="section-head">
+        <div>
+          <h2>四层解耦架构与企业安全治理</h2>
+        </div>
+        <p>供应商凭据采用 KEK 信封加密，切换底层模型对一线创作团队零感知、零停机。</p>
+      </div>
+
+      <div class="arch-flow">
+        <div class="arch-step">
+          <span class="arch-step-tag">Layer 1 · 供应商池</span>
+          <h4>一键同步上游模型</h4>
+          <p>自动拉取阿里云百炼、OpenAI、Anthropic、Gemini 与 ComfyUI 模型列表并加密保存密钥。</p>
+        </div>
+        <div class="arch-step">
+          <span class="arch-step-tag">Layer 2 · 能力契约</span>
+          <h4>物理边界强校验</h4>
+          <p>为每个模型自动推断或精细声明画幅、时长、字数与参考图上限，拦截无效入队请求。</p>
+        </div>
+        <div class="arch-step">
+          <span class="arch-step-tag">Layer 3 · 业务槽位</span>
+          <h4>热切换与主备回退</h4>
+          <p>按业务用途绑定主选与候选模型，随时在后台零停机切换底层引擎。</p>
+        </div>
+        <div class="arch-step">
+          <span class="arch-step-tag">Layer 4 · 租约队列</span>
+          <h4>防重放与全链路审计</h4>
+          <p>PostgreSQL 单事务任务租约保障高并发不丢失，全部管理变更写入审计台账。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Deployment Section -->
+    <section id="deployment" class="section" style="padding-top:16px">
+      <div class="deploy-split">
+        <div>
+          <h2 style="margin:0 0 12px;font-size:26px">专为私有化与 1Panel 面板打磨的交付体验</h2>
+          <p style="margin:0;color:var(--muted);line-height:1.75;font-size:14px">
+            拒绝复杂的云依赖与黑盒配置。从数据库、对象存储到开放注册策略，超级管理员可在控制台直接完成管理与审计。
+          </p>
+          <ul class="deploy-list">
+            <li>支持 PostgreSQL 18 + S3 / MinIO + Worker 异步队列容器化部署</li>
+            <li>超级管理员专属「系统配置」后台，在线修改数据库连接串、注册开关与存储端点</li>
+            <li>部门树、跨部门项目组与五级数据范围隔离，保障核心商业视觉资产安全</li>
+          </ul>
+        </div>
+        <div class="deploy-terminal">
+          <div class="comment"># 1Panel v2 App Store · Private Stack</div>
+          <div>DATABASE_URL = <span class="highlight">postgresql://studio:***@postgresql:5432/ai_creative_studio</span></div>
+          <div>BLOB_S3_ENDPOINT = <span class="highlight">http://minio:9000</span></div>
+          <div>STUDIO_KEK_FILE = <span class="highlight">/app/data/studio.kek (0600 AES-GCM)</span></div>
+          <div>AUTH_ALLOW_REGISTRATION = <span class="highlight">false (即时热生效)</span></div>
+          <div>PROVIDER_SYNC = <span class="highlight">POST /admin/catalog/providers/{id}/sync-models</span></div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-col">
+          <div class="brand" style="margin-bottom:10px">
+            <img src="../../frontend/public/brand/mark.svg" alt="映创 Logo" />
+            <span>映创 Studio v2</span>
+          </div>
+          <p>企业级私有 AI 创作中台，专为影视制作、品牌设计与多模态内容团队构建。</p>
+        </div>
+        <div class="footer-col">
+          <h4>创作工作台</h4>
+          <a href="#workbenches">图像创作与无限画布</a>
+          <a href="#workbenches">漫剧工坊与剪辑合成</a>
+          <a href="#workbenches">声音实验室与数字人</a>
+        </div>
+        <div class="footer-col">
+          <h4>企业治理</h4>
+          <a href="#architecture">模型自动同步与槽位路由</a>
+          <a href="#architecture">五级资产权限与审计日志</a>
+          <a href="#deployment">超级管理员系统配置</a>
+        </div>
+        <div class="footer-col">
+          <h4>快速入口</h4>
+          <a href="#login-a" data-switch-view="loginA" data-auth-mode="login">员工工作台登录</a>
+          <a href="#login-a" data-switch-view="loginA" data-auth-mode="register">企业邮箱自主注册</a>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- =========================================================
+       VIEW 2: LOGIN OPTION A (UNIFIED FULL-BLEED GLASS CANVAS)
+  ========================================================== -->
+  <section id="view-loginA" class="view-section">
+    <div class="login-a-canvas">
+      <img class="login-a-photo" src="../../frontend/public/brand/generated/login-backdrop.jpg" alt="" />
+      <div class="login-a-scrim"></div>
+
+      <div class="login-a-container">
+        <div class="login-a-copy">
+          <span class="hero-badge">
+            <span class="hero-badge-dot"></span>
+            <span>映创 Studio v2 · 光学同源双主题登录</span>
+          </span>
+          <h1>暗房沉静聚焦，日光通透明朗</h1>
+          <p>
+            整屏共享同一套光学氛围画布：在黑曜石暗房下保持电影级深邃对比，切换 D65 日光后整体过渡为温润柔和摄影棚光影，彻底消除“左黑右白”生硬割裂感。
+          </p>
+
+          <div class="login-a-points">
+            <div class="login-point-item">
+              <strong>四层模型自动同步</strong>
+              供应商一键拉取上游可用模型并推断契约
+            </div>
+            <div class="login-point-item">
+              <strong>五级企业资产隔离</strong>
+              个人、项目组与部门权限边界严格受控
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-auth-card">
+          <h2 class="auth-card-title">登录映创</h2>
+          <div class="auth-tabs" data-auth-tabs>
+            <button type="button" class="auth-tab is-active" data-tab="login">登录</button>
+            <button type="button" class="auth-tab" data-tab="register">自主注册</button>
+          </div>
+          <form onsubmit="return false">
+            <div class="form-field">
+              <label>企业邮箱 *</label>
+              <input type="email" value="admin@example.com" />
+            </div>
+            <div class="form-field auth-reg-only" style="display:none">
+              <label>姓名 / 昵称 *</label>
+              <input type="text" placeholder="林夏" />
+            </div>
+            <div class="form-field">
+              <label>密码 *</label>
+              <input type="password" value="••••••••••••" />
+            </div>
+            <button type="button" class="btn btn-lg btn-primary" style="width:100%;margin-top:6px" data-auth-submit>登录</button>
+          </form>
+          <div class="form-hint">员工仅通过本页自主注册，或由超管配置企业域名白名单</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       VIEW 3: LOGIN OPTION B (HARMONIOUS ROUNDED GALLERY SPLIT)
+  ========================================================== -->
+  <section id="view-loginB" class="view-section">
+    <div class="login-b-wrap">
+      <div class="login-b-gallery">
+        <div>
+          <span class="hero-badge">
+            <span class="hero-badge-dot"></span>
+            <span>方案 B · 同色系呼吸感圆角画框</span>
+          </span>
+          <h2 style="margin:16px 0 8px;font-size:28px;line-height:1.25">左右同源配色，画面作为画框呈现在工作台内</h2>
+          <p style="margin:0;color:var(--muted);font-size:13.5px;line-height:1.7">
+            浅色模式下两侧同为温润白/浅玉灰表面，深色模式下两侧同为深曜石表面，由内置作品画框承载视觉冲击。
+          </p>
+        </div>
+
+        <div class="login-b-stage">
+          <img src="../../frontend/public/brand/scenes/vision.webp" alt="视觉与无限画布" />
+        </div>
+
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+          <span>六大创作域协同</span>
+          <span>KEK 加密凭据 · PostgreSQL 租约</span>
+        </div>
+      </div>
+
+      <div class="login-b-form-col">
+        <div class="login-b-card">
+          <h2 class="auth-card-title">登录映创</h2>
+          <div class="auth-tabs" data-auth-tabs>
+            <button type="button" class="auth-tab is-active" data-tab="login">登录</button>
+            <button type="button" class="auth-tab" data-tab="register">自主注册</button>
+          </div>
+          <form onsubmit="return false">
+            <div class="form-field">
+              <label>企业邮箱 *</label>
+              <input type="email" value="admin@example.com" />
+            </div>
+            <div class="form-field auth-reg-only" style="display:none">
+              <label>姓名 / 昵称 *</label>
+              <input type="text" placeholder="林夏" />
+            </div>
+            <div class="form-field">
+              <label>密码 *</label>
+              <input type="password" value="••••••••••••" />
+            </div>
+            <button type="button" class="btn btn-lg btn-primary" style="width:100%;margin-top:6px" data-auth-submit>登录</button>
+          </form>
+          <div class="form-hint">可点击底部原型切换栏实时对比「方案 A 全屏毛玻璃」与「方案 B 同色系画框」</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROTOTYPE PREVIEW SWITCHER DOCK -->
+  <div class="proto-dock" role="region" aria-label="原型效果预览控制栏">
+    <span class="proto-tag">设计原型预览</span>
+    <div class="proto-group" aria-label="页面视图">
+      <button type="button" class="proto-btn is-active" data-switch-view="home">官网首页</button>
+      <button type="button" class="proto-btn" data-switch-view="loginA">登录页 · 方案 A（推荐）</button>
+      <button type="button" class="proto-btn" data-switch-view="loginB">登录页 · 方案 B</button>
+    </div>
+    <div class="proto-group" aria-label="主题色">
+      <button type="button" class="proto-btn is-active" data-set-accent="emerald">映窗深翠绿</button>
+      <button type="button" class="proto-btn" data-set-accent="indigo">工作台靛蓝</button>
+    </div>
+  </div>
+
+  <script>
+    const stageData = {
+      canvas: {
+        img: '../../frontend/public/brand/generated/hero-stage.jpg',
+        title: '无限设计画布 · 多模型并行对比与分层重绘',
+        desc: '同一提示词同时分发至多个绑定模型，画幅比例与参考图上限入队前严格校验。',
+        slot: 'canvas.image_hq',
+        modality: 'image_generation',
+        ratios: '1:1 · 16:9 · 9:16',
+      },
+      drama: {
+        img: '../../frontend/public/brand/scenes/sequence.webp',
+        title: '漫剧工坊 · 十要素分镜拆解与剪辑联动',
+        desc: '通过 Eino ADK 与标准 @Skill 对剧本完成连续性校对，一键推入多轨剪辑线。',
+        slot: 'drama.storyboard_llm',
+        modality: 'text_chat',
+        ratios: '剧本 -> 分镜 -> 剪辑包',
+      },
+      image: {
+        img: '../../frontend/public/brand/scenes/vision.webp',
+        title: '图像创作 · 严格契约参数校验与入库复用',
+        desc: '绑定上游同步模型与画幅白名单，生成作品可直接沉淀至企业五级资产库。',
+        slot: 'image.hero_render',
+        modality: 'image_generation',
+        ratios: '1:1 · 4:3 · 16:9 · 21:9',
+      },
+      audio: {
+        img: '../../frontend/public/brand/scenes/presence.webp',
+        title: '声音实验室 · 零样本音色克隆与台词合成',
+        desc: '建立企业专属声库，批量合成剧集角色对白并导出带时间轴字幕文件。',
+        slot: 'audio.voice_tts',
+        modality: 'audio_tts',
+        ratios: '48kHz WAV / MP3',
+      },
+      avatar: {
+        img: '../../frontend/public/brand/scenes/presence.webp',
+        title: '数字人演播厅 · WebRTC 接管与 OBS 洁净舞台',
+        desc: '仅限超级管理员控制，支持实时口型驱动与主播人工无缝接管。',
+        slot: 'avatar.lipsync_hd',
+        modality: 'avatar_rtc',
+        ratios: '16:9 · 9:16 (Clean Stage)',
+      },
+    }
+
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme)
+      document.getElementById('btn-dark').classList.toggle('is-active', theme === 'dark')
+      document.getElementById('btn-light').classList.toggle('is-active', theme === 'light')
+    }
+
+    function setView(viewName, authMode) {
+      document.querySelectorAll('.view-section').forEach((el) => el.classList.remove('is-active'))
+      document.getElementById('view-' + viewName).classList.add('is-active')
+      document.querySelectorAll('.proto-dock [data-switch-view]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.switchView === viewName)
+      })
+      document.getElementById('header-nav').style.visibility = viewName === 'home' ? 'visible' : 'hidden'
+      if (authMode) setAuthMode(authMode)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+
+    function setAuthMode(mode) {
+      const isReg = mode === 'register'
+      document.querySelectorAll('[data-auth-tabs] .auth-tab').forEach((tab) => {
+        tab.classList.toggle('is-active', tab.dataset.tab === mode)
+      })
+      document.querySelectorAll('.auth-reg-only').forEach((el) => {
+        el.style.display = isReg ? 'block' : 'none'
+      })
+      document.querySelectorAll('[data-auth-submit]').forEach((btn) => {
+        btn.textContent = isReg ? '注册并登录' : '登录'
+      })
+    }
+
+    document.getElementById('btn-dark').addEventListener('click', () => setTheme('dark'))
+    document.getElementById('btn-light').addEventListener('click', () => setTheme('light'))
+
+    document.querySelectorAll('[data-switch-view]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.preventDefault()
+        setView(el.dataset.switchView, el.dataset.authMode)
+      })
+    })
+
+    document.querySelectorAll('[data-set-accent]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.documentElement.setAttribute('data-accent', btn.dataset.setAccent)
+        document.querySelectorAll('[data-set-accent]').forEach((b) => {
+          b.classList.toggle('is-active', b === btn)
+        })
+      })
+    })
+
+    document.querySelectorAll('[data-auth-tabs] .auth-tab').forEach((tab) => {
+      tab.addEventListener('click', () => setAuthMode(tab.dataset.tab))
+    })
+
+    document.querySelectorAll('.stage-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const cfg = stageData[tab.dataset.stage]
+        if (!cfg) return
+        document.querySelectorAll('.stage-tab').forEach((t) => t.classList.toggle('is-active', t === tab))
+        document.getElementById('stage-img').src = cfg.img
+        document.getElementById('stage-title').textContent = cfg.title
+        document.getElementById('stage-desc').textContent = cfg.desc
+        document.getElementById('stage-slot').textContent = cfg.slot
+        document.getElementById('spec-modality').textContent = cfg.modality
+        document.getElementById('spec-ratios').textContent = cfg.ratios
+      })
+    })
+  </script>
+</body>
+</html>

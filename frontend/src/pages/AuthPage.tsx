@@ -8,7 +8,6 @@ import { StudioError } from '../design-system/components/StudioError'
 import { StudioField } from '../design-system/components/StudioField'
 import { StudioInput } from '../design-system/components/StudioInput'
 import { StudioSegmented } from '../design-system/components/StudioSegmented'
-import { StudioTag } from '../design-system/components/StudioTag'
 import { ThemeToggle } from '../design-system/components/ThemeToggle'
 import { useI18n } from '../i18n'
 import { LanguagePicker } from '../i18n/LanguagePicker'
@@ -16,12 +15,6 @@ import { useSessionStore } from '../stores/session'
 import '../shells/shells.css'
 
 type AuthMode = 'login' | 'register'
-
-const AUTH_SCENES = [
-  { src: '/brand/scenes/vision.webp', label: '视觉与无限画布' },
-  { src: '/brand/scenes/sequence.webp', label: '漫剧与剪辑序列' },
-  { src: '/brand/scenes/presence.webp', label: '声音与数字人演播' },
-] as const
 
 export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) {
   const inRouter = useInRouterContext()
@@ -91,7 +84,7 @@ function AuthPageInner({
   const fieldError = (name: string) =>
     error instanceof ApiError && error.field === name ? error.message : undefined
 
-  const brandHeader = (
+  const brandContent = (
     <>
       <BrandMark size={28} />
       <span>{t('映创 Studio v2')}</span>
@@ -100,73 +93,69 @@ function AuthPageInner({
 
   return (
     <div className="auth-page">
-      <section className="auth-showcase">
+      <header className="auth-topbar">
+        <div className="auth-topbar-inner">
+          {inRouter ? (
+            <Link to="/" className="studio-brand">
+              {brandContent}
+            </Link>
+          ) : (
+            <a href="/" className="studio-brand">
+              {brandContent}
+            </a>
+          )}
+
+          <div className="auth-topbar-actions">
+            <ThemeToggle />
+            <LanguagePicker />
+            {inRouter ? (
+              <Link to="/" className="auth-home-link">
+                {t('返回官网首页')}
+              </Link>
+            ) : (
+              <a href="/" className="auth-home-link">
+                {t('返回官网首页')}
+              </a>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="auth-canvas">
         <img
           src="/brand/generated/login-backdrop.jpg"
           alt=""
           aria-hidden="true"
-          className="auth-showcase-backdrop"
+          className="auth-backdrop-photo"
         />
-        <div className="auth-showcase-scrim" aria-hidden="true" />
+        <div className="auth-backdrop-scrim" aria-hidden="true" />
 
-        <div className="auth-showcase-layer auth-showcase-header">
-          {inRouter ? (
-            <Link to="/" className="studio-brand">
-              {brandHeader}
-            </Link>
-          ) : (
-            <a href="/" className="studio-brand">
-              {brandHeader}
-            </a>
-          )}
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <ThemeToggle />
-            <LanguagePicker />
-          </div>
-        </div>
+        <div className="auth-container">
+          <div>
+            <span className="auth-kicker">
+              <span className="auth-kicker-dot" aria-hidden="true" />
+              <span>{t('映创 · 企业级私有 AI 创作平台')}</span>
+            </span>
 
-        <div className="auth-showcase-layer" style={{ maxWidth: 520 }}>
-          <span className="auth-showcase-eyebrow">{t('映创 · 企业级私有 AI 创作平台')}</span>
-          <h1 className="auth-showcase-title">
-            {t('光学零偏色暗房与多模态影视创作中台')}
-          </h1>
-          <p className="auth-showcase-copy">
-            {t('员工仅通过注册页自主注册，后台不提供批量导入或代建账号')}
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
-            <StudioTag>{t('无限设计画布')}</StudioTag>
-            <StudioTag>{t('漫剧工坊')}</StudioTag>
-            <StudioTag>{t('剪辑合成')}</StudioTag>
-            <StudioTag>{t('声音实验室')}</StudioTag>
-          </div>
-        </div>
+            <h1 className="auth-hero-title">{t('暗房沉静聚焦，日光通透明朗')}</h1>
 
-        <div className="auth-showcase-layer auth-scenes-strip">
-          {AUTH_SCENES.map((scene) => (
-            <div key={scene.src} className="auth-scene-tile">
-              <img src={scene.src} alt={t(scene.label)} />
-              <span>{t(scene.label)}</span>
+            <p className="auth-hero-copy">
+              {t('员工仅通过注册页自主注册，后台不提供批量导入或代建账号')}
+            </p>
+
+            <div className="auth-points-grid">
+              <div className="auth-point-card">
+                <strong>{t('四层模型自动同步')}</strong>
+                <span>{t('供应商一键拉取上游可用模型并推断能力契约')}</span>
+              </div>
+              <div className="auth-point-card">
+                <strong>{t('五级企业资产隔离')}</strong>
+                <span>{t('个人、项目组与部门权限边界严格受控')}</span>
+              </div>
             </div>
-          ))}
-        </div>
-      </section>
+          </div>
 
-      <section className="auth-panel-wrap">
-        <div className="auth-panel-nav">
-          <span>{t('映创 Studio v2')}</span>
-          {inRouter ? (
-            <Link to="/" className="auth-panel-home-link">
-              {t('返回官网首页')}
-            </Link>
-          ) : (
-            <a href="/" className="auth-panel-home-link">
-              {t('返回官网首页')}
-            </a>
-          )}
-        </div>
-
-        <div className="auth-panel">
-          <StudioCard title={t('登录映创')}>
+          <StudioCard className="auth-glass-card" title={t('登录映创')}>
             <form className="studio-form-stack" onSubmit={(e) => void handleSubmit(e)}>
               <StudioSegmented<AuthMode>
                 block
@@ -281,7 +270,7 @@ function AuthPageInner({
             </form>
           </StudioCard>
         </div>
-      </section>
+      </main>
     </div>
   )
 }

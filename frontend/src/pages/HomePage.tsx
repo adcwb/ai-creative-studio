@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandMark } from '../design-system/components/BrandMark'
-import { Icon, type IconName } from '../design-system/components/Icon'
+import { Icon } from '../design-system/components/Icon'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { ThemeToggle } from '../design-system/components/ThemeToggle'
 import { useI18n } from '../i18n'
@@ -10,85 +10,86 @@ import { canOpenAdminConsole } from '../permissions'
 import { useSessionStore } from '../stores/session'
 import './landing.css'
 
-interface StageSlide {
-  key: string
-  src: string
+interface StageTabSpec {
+  key: 'canvas' | 'drama' | 'image' | 'audio' | 'avatar'
+  tabLabel: string
+  img: string
   title: string
-  subtitle: string
+  desc: string
+  slot: string
+  modality: string
+  ratios: string
 }
 
-const STAGE_SLIDES: readonly StageSlide[] = [
+const STAGE_TABS: readonly StageTabSpec[] = [
   {
-    key: 'stage',
-    src: '/brand/generated/hero-stage.jpg',
-    title: '暗房级视觉生产舞台',
-    subtitle: '光学零偏色主题与多模态流水线协同',
+    key: 'canvas',
+    tabLabel: '无限设计画布',
+    img: '/brand/generated/hero-stage.jpg',
+    title: '无限设计画布 · 多模型并行对比与分层重绘',
+    desc: '同一提示词同时分发至多个绑定模型，画幅比例与参考图上限入队前严格校验。',
+    slot: 'canvas.image_hq',
+    modality: 'image_generation',
+    ratios: '1:1 · 16:9 · 9:16',
   },
   {
-    key: 'vision',
-    src: '/brand/scenes/vision.webp',
-    title: '视觉与无限画布',
-    subtitle: '多模型同台对比、局部重绘与图层拆解',
+    key: 'drama',
+    tabLabel: '漫剧工坊',
+    img: '/brand/scenes/sequence.webp',
+    title: '漫剧工坊 · 十要素分镜拆解与剪辑联动',
+    desc: '通过 Eino ADK 与标准 @Skill 对剧本完成连续性校对，一键推入多轨剪辑线。',
+    slot: 'drama.storyboard_llm',
+    modality: 'text_chat',
+    ratios: 'Script -> Shot -> Timeline',
   },
   {
-    key: 'sequence',
-    src: '/brand/scenes/sequence.webp',
-    title: '漫剧与剪辑序列',
-    subtitle: '分镜十要素拆解与多轨时间线合成导出',
+    key: 'image',
+    tabLabel: '图像创作',
+    img: '/brand/scenes/vision.webp',
+    title: '图像创作 · 严格契约参数校验与入库复用',
+    desc: '绑定上游同步模型与画幅白名单，生成作品可直接沉淀至企业五级资产库。',
+    slot: 'image.hero_render',
+    modality: 'image_generation',
+    ratios: '1:1 · 4:3 · 16:9 · 21:9',
   },
   {
-    key: 'presence',
-    src: '/brand/scenes/presence.webp',
-    title: '声音与数字人演播',
-    subtitle: '音色克隆、台词配音与洁净流直播舞台',
+    key: 'audio',
+    tabLabel: '声音实验室',
+    img: '/brand/scenes/presence.webp',
+    title: '声音实验室 · 零样本音色克隆与台词合成',
+    desc: '建立企业专属声库，批量合成剧集角色对白并导出带时间轴字幕文件。',
+    slot: 'audio.voice_tts',
+    modality: 'audio_tts',
+    ratios: '48kHz WAV / MP3',
+  },
+  {
+    key: 'avatar',
+    tabLabel: '数字人演播厅',
+    img: '/brand/scenes/presence.webp',
+    title: '数字人演播厅 · WebRTC 接管与 OBS 洁净舞台',
+    desc: '仅限超级管理员控制，支持实时口型驱动与主播人工无缝接管。',
+    slot: 'avatar.lipsync_hd',
+    modality: 'avatar_rtc',
+    ratios: '16:9 · 9:16 (Clean Stage)',
   },
 ]
 
-const WORKBENCH_ITEMS: Array<{ icon: IconName; title: string; desc: string }> = [
-  {
-    icon: 'image',
-    title: '图像创作',
-    desc: '按语义业务槽位严格校验画幅比例、分辨率档位与参考图数量，避免静默参数裁切。',
-  },
-  {
-    icon: 'layers',
-    title: '无限设计画布',
-    desc: '节点化灵感连线、多模型同题并发生成、局部重绘蒙版与分层海报包导出。',
-  },
-  {
-    icon: 'clapper',
-    title: '漫剧工坊',
-    desc: '结合 Eino Agent 与标准 SKILL.md，一键完成剧集大纲、角色定妆与十要素分镜拆解。',
-  },
-  {
-    icon: 'timeline',
-    title: '剪辑合成',
-    desc: '多轨音频、字幕与画面时间线编排，支持后台异步渲染 MP4 与工程文件输出。',
-  },
-  {
-    icon: 'wave',
-    title: '声音实验室',
-    desc: '企业音色档案库、多角色对白配音表与异步语音合成任务追踪。',
-  },
-  {
-    icon: 'person',
-    title: '数字人演播厅',
-    desc: '管理员专控的虚拟角色口型驱动、WebRTC 低延迟连麦与 OBS 洁净舞台窗口。',
-  },
-]
+const WAVE_HEIGHTS = ['28%', '64%', '92%', '48%', '82%', '36%', '74%', '56%', '30%']
 
 export function HomePage() {
   const { t } = useI18n()
   const session = useSessionStore((state) => state.session)
-  const [activeSlideKey, setActiveSlideKey] = useState<string>(STAGE_SLIDES[0].key)
+  const [activeStageKey, setActiveStageKey] = useState<StageTabSpec['key']>('canvas')
 
   const authenticated = Boolean(session?.authenticated)
   const registrationEnabled = session?.registration_enabled !== false
   const showAdmin = canOpenAdminConsole(session)
-  const activeSlide = STAGE_SLIDES.find((s) => s.key === activeSlideKey) ?? STAGE_SLIDES[0]
+  const activeStage = STAGE_TABS.find((item) => item.key === activeStageKey) ?? STAGE_TABS[0]
 
   return (
     <div className="landing-root">
+      <div className="landing-ambient" aria-hidden="true" />
+
       <header className="landing-header">
         <div className="landing-header-inner">
           <Link to="/" className="studio-brand">
@@ -98,8 +99,8 @@ export function HomePage() {
 
           <nav className="landing-nav" aria-label={t('功能导航')}>
             <a href="#workbenches">{t('创作工作台')}</a>
-            <a href="#architecture">{t('企业架构')}</a>
-            <a href="#deployment">{t('私有部署')}</a>
+            <a href="#architecture">{t('算力与治理')}</a>
+            <a href="#deployment">{t('私有化部署')}</a>
           </nav>
 
           <div className="landing-header-actions">
@@ -138,104 +139,153 @@ export function HomePage() {
         </div>
       </header>
 
-      <main>
+      <main className="landing-main">
         <section className="landing-hero">
-          <div className="landing-hero-copy">
-            <span className="landing-kicker">
-              <span className="landing-kicker-dot" aria-hidden="true" />
-              <span>{t('映创 · 企业级私有 AI 创作平台')}</span>
-            </span>
+          <span className="landing-kicker">
+            <span className="landing-kicker-dot" aria-hidden="true" />
+            <span>{t('映创 · 企业级私有 AI 创作平台')}</span>
+          </span>
 
-            <h1 className="landing-hero-title">
-              {t('面向影视与视觉团队的私有化多模态创作中台')}
-            </h1>
+          <h1 className="landing-hero-title">
+            {t('面向影视与视觉团队的私有化多模态创作中台')}
+          </h1>
 
-            <p className="landing-hero-desc">
-              {t(
-                '统一调度云端推理网关与内网 GPU 算力节点，将图像生成、无限画布、漫剧分镜、多轨剪辑、声音合成与数字人演播整合在同一座可控的企业工作台内。',
-              )}
-            </p>
+          <p className="landing-hero-desc">
+            {t(
+              '统一纳管云端模型网关与内网 GPU 算力节点，将图像生成、无限画布、漫剧分镜、多轨剪辑、声音实验室与数字人演播整合在同一座权限可控的企业创作底座之中。',
+            )}
+          </p>
 
-            <div className="landing-hero-cta">
-              {authenticated ? (
-                <>
-                  <Link to="/studio">
-                    <StudioButton size="large" variant="primary">
-                      {t('进入创作端')}
-                    </StudioButton>
+          <div className="landing-hero-cta">
+            {authenticated ? (
+              <>
+                <Link to="/studio">
+                  <StudioButton size="large" variant="primary">
+                    {t('进入创作工作台')}
+                  </StudioButton>
+                </Link>
+                {showAdmin && (
+                  <Link to="/admin/iam/departments">
+                    <StudioButton size="large">{t('打开管理后台')}</StudioButton>
                   </Link>
-                  {showAdmin && (
-                    <Link to="/admin/iam/departments">
-                      <StudioButton size="large">{t('打开管理后台')}</StudioButton>
-                    </Link>
-                  )}
-                </>
-              ) : (
-                <>
-                  <Link to="/login">
-                    <StudioButton size="large" variant="primary">
-                      {t('登录工作台')}
-                    </StudioButton>
+                )}
+              </>
+            ) : (
+              <>
+                <Link to="/login">
+                  <StudioButton size="large" variant="primary">
+                    {t('进入创作工作台')}
+                  </StudioButton>
+                </Link>
+                {registrationEnabled && (
+                  <Link to="/register">
+                    <StudioButton size="large">{t('员工自主注册')}</StudioButton>
                   </Link>
-                  {registrationEnabled && (
-                    <Link to="/register">
-                      <StudioButton size="large">{t('员工自主注册')}</StudioButton>
-                    </Link>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="landing-hero-metrics">
-              <div>
-                <div className="landing-metric-value">6 Domains</div>
-                <div className="landing-metric-label">{t('图像 · 画布 · 漫剧 · 剪辑 · 音频 · 数字人')}</div>
-              </div>
-              <div>
-                <div className="landing-metric-value">5 Scopes</div>
-                <div className="landing-metric-label">{t('个人 / 项目组 / 部门 / 子部门 / 全公司隔离')}</div>
-              </div>
-              <div>
-                <div className="landing-metric-value">KEK + S3</div>
-                <div className="landing-metric-label">{t('信封加密凭据与私有对象存储')}</div>
-              </div>
-            </div>
+                )}
+              </>
+            )}
+            <a href="#workbenches">
+              <StudioButton size="large">{t('探索六大工作台')}</StudioButton>
+            </a>
           </div>
 
-          <div className="landing-stage-frame">
-            <div className="landing-stage-media">
-              <img
-                key={activeSlide.src}
-                src={activeSlide.src}
-                alt={t(activeSlide.title)}
-                className="landing-stage-img"
-              />
-              <div className="landing-stage-scrim" aria-hidden="true" />
-              <div className="landing-stage-caption">
-                <div>
-                  <div className="landing-stage-caption-title">{t(activeSlide.title)}</div>
-                  <div className="landing-stage-caption-sub">{t(activeSlide.subtitle)}</div>
+          <div className="landing-stage-shell">
+            <div className="landing-stage-bar">
+              <div className="landing-window-dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </div>
+
+              <div className="landing-stage-tabs" role="tablist" aria-label={t('场景预览')}>
+                {STAGE_TABS.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={item.key === activeStage.key}
+                    className={`landing-stage-tab${item.key === activeStage.key ? ' is-active' : ''}`}
+                    onClick={() => setActiveStageKey(item.key)}
+                  >
+                    {t(item.tabLabel)}
+                  </button>
+                ))}
+              </div>
+
+              <span className="landing-stage-shortcut">{t('快捷键 ⌘K')}</span>
+            </div>
+
+            <div className="landing-stage-body">
+              <div className="landing-stage-rail">
+                <div className="landing-stage-label">{t('五级资产域 & 模型槽位')}</div>
+                <div className="landing-stage-pill">
+                  <span>{t('部门参考资产')}</span>
+                  <code>scope:3</code>
+                </div>
+                <div className="landing-stage-pill">
+                  <span>{t('项目组角色卡')}</span>
+                  <code>scope:2</code>
+                </div>
+                <div className="landing-stage-pill">
+                  <span>{t('全公司品牌标')}</span>
+                  <code>scope:5</code>
+                </div>
+                <div className="landing-stage-pill">
+                  <span>{t('模型同步池')}</span>
+                  <code>synced</code>
+                </div>
+              </div>
+
+              <div className="landing-stage-canvas">
+                <img
+                  key={activeStage.key}
+                  src={activeStage.img}
+                  alt={t(activeStage.title)}
+                  className="landing-stage-img"
+                />
+                <div className="landing-stage-overlay">
+                  <div>
+                    <h3>{t(activeStage.title)}</h3>
+                    <p>{t(activeStage.desc)}</p>
+                  </div>
+                  <span className="landing-stage-slot-tag">{activeStage.slot}</span>
+                </div>
+              </div>
+
+              <div className="landing-stage-inspector">
+                <div className="landing-stage-label">{t('capability_spec 物理契约')}</div>
+                <div className="landing-spec-row">
+                  <div className="landing-spec-key">{t('绑定能力模态')}</div>
+                  <div className="landing-spec-val">{activeStage.modality}</div>
+                </div>
+                <div className="landing-spec-row">
+                  <div className="landing-spec-key">{t('白名单画幅比例')}</div>
+                  <div className="landing-spec-val">{activeStage.ratios}</div>
+                </div>
+                <div className="landing-spec-row">
+                  <div className="landing-spec-key">{t('执行队列保障')}</div>
+                  <div className="landing-spec-val">{t('PG 单事务租约锁 · 零静默裁切')}</div>
                 </div>
               </div>
             </div>
-
-            <div className="landing-stage-tabs" role="tablist" aria-label={t('场景预览')}>
-              {STAGE_SLIDES.map((slide) => (
-                <button
-                  key={slide.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={slide.key === activeSlide.key}
-                  className={`landing-stage-tab${slide.key === activeSlide.key ? ' is-active' : ''}`}
-                  onClick={() => setActiveSlideKey(slide.key)}
-                >
-                  <span className="landing-stage-tab-title">{t(slide.title)}</span>
-                  <span className="landing-stage-tab-sub">{t(slide.subtitle)}</span>
-                </button>
-              ))}
-            </div>
           </div>
         </section>
+
+        <div className="landing-protocol-strip">
+          <div className="landing-protocol-inner">
+            <span className="landing-protocol-label">{t('原生兼容主流协议与企业基础设施')}</span>
+            <div className="landing-protocol-items">
+              <span>OpenAI Compatible</span>
+              <span>Anthropic</span>
+              <span>Gemini Native</span>
+              <span>Aliyun Bailian / Ark</span>
+              <span>ComfyUI GPU Pool</span>
+              <span>PostgreSQL 18</span>
+              <span>S3 / MinIO</span>
+              <span>1Panel v2</span>
+            </div>
+          </div>
+        </div>
 
         <section id="workbenches" className="landing-section">
           <div className="landing-section-head">
@@ -243,90 +293,239 @@ export function HomePage() {
               <h2>{t('六大专业创作工作台')}</h2>
             </div>
             <p>
-              {t('每一项能力都由后台模型目录与 capability_spec 物理契约严格约束，入队前完成参数校验与路由选择。')}
+              {t('不再是孤立的单点生图工具，而是从脚本分镜、视觉定妆到多轨成片与声音演播的完整协同流水线。')}
             </p>
           </div>
 
-          <div className="landing-workbench-grid">
-            {WORKBENCH_ITEMS.map((item) => (
-              <article key={item.title} className="landing-workbench-item">
-                <div className="landing-workbench-icon" aria-hidden="true">
-                  <Icon name={item.icon} />
+          <div className="landing-bento-grid">
+            <article className="landing-bento-card is-wide">
+              <div>
+                <h3>
+                  <Icon name="layers" />
+                  <span>{t('无限设计画布 · 节点连线与多模型同台')}</span>
+                </h3>
+                <p>{t('支持参考图拖入、多模型并行出图比较、局部蒙版重绘与分层海报图层包导出。')}</p>
+              </div>
+              <div className="landing-bento-visual">
+                <div className="landing-mini-nodes">
+                  <div className="landing-mini-node">
+                    <strong>Prompt Node</strong>
+                    <span>{t('主视觉暗房建筑构图 · 16:9')}</span>
+                  </div>
+                  <div className="landing-mini-node">
+                    <strong>flux-pro</strong>
+                    <span>{t('2K 渲染完成 · 4.2s')}</span>
+                  </div>
+                  <div className="landing-mini-node">
+                    <strong>seedream-4</strong>
+                    <span>{t('局部重绘校验通过')}</span>
+                  </div>
                 </div>
-                <h3>{t(item.title)}</h3>
-                <p>{t(item.desc)}</p>
-              </article>
-            ))}
+              </div>
+            </article>
+
+            <article className="landing-bento-card is-wide">
+              <div>
+                <h3>
+                  <Icon name="clapper" />
+                  <span>{t('漫剧工坊 · Eino ADK 与 @Skill 分镜引擎')}</span>
+                </h3>
+                <p>{t('将长篇剧本与人物设定通过标准 SKILL.md 与 MCP 工具网关，自动拆解为十要素分镜并校验连续性。')}</p>
+              </div>
+              <div className="landing-bento-visual">
+                <div className="landing-mini-nodes">
+                  <div className="landing-mini-node">
+                    <strong>@storyboard</strong>
+                    <span>{t('十要素分镜拆解中…')}</span>
+                  </div>
+                  <div className="landing-mini-node">
+                    <strong>Interrupt</strong>
+                    <span>{t('等待主创确认 8 个镜头')}</span>
+                  </div>
+                  <div className="landing-mini-node">
+                    <strong>Push Editor</strong>
+                    <span>{t('一键推入剪辑时间轴')}</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article className="landing-bento-card">
+              <div>
+                <h3>
+                  <Icon name="image" />
+                  <span>{t('图像创作')}</span>
+                </h3>
+                <p>{t('契约级参数校验，杜绝越界分辨率与静默裁切。')}</p>
+              </div>
+              <div className="landing-bento-visual">
+                <div className="landing-mini-node">
+                  <strong>qwen-image-plus</strong>
+                  <span>{t('1:1 · 2K · 4 参考图')}</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="landing-bento-card">
+              <div>
+                <h3>
+                  <Icon name="timeline" />
+                  <span>{t('剪辑合成')}</span>
+                </h3>
+                <p>{t('多轨画面、对白、BGM 自动闪避与 MP4 / 剪映包导出。')}</p>
+              </div>
+              <div className="landing-bento-visual">
+                <div className="landing-mini-timeline">
+                  <div className="landing-mini-track">
+                    <div className="landing-mini-clip" style={{ width: '45%' }} />
+                    <div className="landing-mini-clip" style={{ width: '35%' }} />
+                  </div>
+                  <div className="landing-mini-track">
+                    <div className="landing-mini-clip" style={{ width: '70%' }} />
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <article className="landing-bento-card">
+              <div>
+                <h3>
+                  <Icon name="wave" />
+                  <span>{t('声音实验室')}</span>
+                </h3>
+                <p>{t('零样本音色克隆、多角色配音台账与字幕导出。')}</p>
+              </div>
+              <div className="landing-bento-visual">
+                <div className="landing-mini-wave" aria-hidden="true">
+                  {WAVE_HEIGHTS.map((height, idx) => (
+                    <span key={idx} style={{ height }} />
+                  ))}
+                </div>
+              </div>
+            </article>
+
+            <article className="landing-bento-card">
+              <div>
+                <h3>
+                  <Icon name="person" />
+                  <span>{t('数字人演播厅')}</span>
+                </h3>
+                <p>{t('管理员专控唇形口播、WebRTC 低延迟接管与 OBS 洁净舞台。')}</p>
+              </div>
+              <div className="landing-bento-visual">
+                <div className="landing-mini-node">
+                  <strong>ADM · Live</strong>
+                  <span>{t('WebRTC 24ms · OBS 洁净流就绪')}</span>
+                </div>
+              </div>
+            </article>
           </div>
         </section>
 
-        <section id="architecture" className="landing-section">
+        <section id="architecture" className="landing-section" style={{ paddingTop: 12 }}>
           <div className="landing-section-head">
             <div>
-              <h2>{t('四层算力目录与企业治理底座')}</h2>
+              <h2>{t('四层解耦架构与企业安全治理')}</h2>
             </div>
-            <p>{t('从供应商凭据到业务语义槽位全部解耦，切换底层模型对一线创作端零停机生效。')}</p>
+            <p>{t('供应商凭据采用 KEK 信封加密，切换底层模型对一线创作团队零感知、零停机。')}</p>
           </div>
 
-          <div className="landing-arch-grid">
-            <div className="landing-arch-band">
-              <h3>{t('上游模型自动探测与热切换')}</h3>
-              <p>
-                {t('支持 OpenAI / Anthropic / Gemini / ComfyUI 等协议自动拉取上游可用模型，按语义槽位动态绑定主备链路。')}
-              </p>
+          <div className="landing-arch-flow">
+            <div className="landing-arch-step">
+              <span className="landing-arch-tag">{t('Layer 1 · 供应商池')}</span>
+              <h3>{t('一键同步上游模型')}</h3>
+              <p>{t('自动拉取阿里云百炼、OpenAI、Anthropic、Gemini 与 ComfyUI 模型列表并加密保存密钥。')}</p>
             </div>
-            <div className="landing-arch-band">
-              <h3>{t('五级企业资产数据边界')}</h3>
-              <p>
-                {t('部门树、跨部门项目组与角色白名单彼此独立正交，所有后台配置变更与敏感访问写入不可篡改审计日志。')}
-              </p>
+            <div className="landing-arch-step">
+              <span className="landing-arch-tag">{t('Layer 2 · 能力契约')}</span>
+              <h3>{t('物理边界强校验')}</h3>
+              <p>{t('为每个模型自动推断或精细声明画幅、时长、字数与参考图上限，拦截无效入队请求。')}</p>
             </div>
-            <div className="landing-arch-band" id="deployment">
-              <h3>{t('1Panel 一键私有部署与超级管理员控制台')}</h3>
-              <p>
-                {t('开箱支持 PostgreSQL + S3 / MinIO + Worker 队列，超级管理员可在控制台集中配置数据库连接、注册开关与存储参数。')}
-              </p>
+            <div className="landing-arch-step">
+              <span className="landing-arch-tag">{t('Layer 3 · 业务槽位')}</span>
+              <h3>{t('热切换与主备回退')}</h3>
+              <p>{t('按业务用途绑定主选与候选模型，随时在后台零停机切换底层引擎。')}</p>
+            </div>
+            <div className="landing-arch-step">
+              <span className="landing-arch-tag">{t('Layer 4 · 租约队列')}</span>
+              <h3>{t('防重放与全链路审计')}</h3>
+              <p>{t('PostgreSQL 单事务任务租约保障高并发不丢失，全部管理变更写入审计台账。')}</p>
             </div>
           </div>
         </section>
 
-        <div className="landing-cta-banner">
-          <div>
-            <h2 style={{ margin: 0, fontSize: 20 }}>{t('准备好开始协作创作了吗？')}</h2>
-            <p style={{ margin: '6px 0 0', color: 'var(--studio-muted)', fontSize: 13 }}>
-              {authenticated
-                ? t('您当前已登录，可直接返回工作台或进入超级管理员控制台。')
-                : t('使用企业邮箱登录工作台，或根据管理员开放策略自主注册账号。')}
-            </p>
+        <section id="deployment" className="landing-section" style={{ paddingTop: 12 }}>
+          <div className="landing-deploy-split">
+            <div>
+              <h2>{t('专为私有化与 1Panel 面板打磨的交付体验')}</h2>
+              <p>
+                {t('拒绝复杂的云依赖与黑盒配置。从数据库、对象存储到开放注册策略，超级管理员可在控制台直接完成管理与审计。')}
+              </p>
+              <ul className="landing-deploy-list">
+                <li>{t('支持 PostgreSQL 18 + S3 / MinIO + Worker 异步队列容器化部署')}</li>
+                <li>{t('超级管理员专属「系统配置」后台，在线修改数据库连接串、注册开关与存储端点')}</li>
+                <li>{t('部门树、跨部门项目组与五级数据范围隔离，保障核心商业视觉资产安全')}</li>
+              </ul>
+            </div>
+            <div className="landing-deploy-terminal">
+              <div className="landing-deploy-comment"># 1Panel v2 App Store · Private Stack</div>
+              <div>
+                DATABASE_URL ={' '}
+                <span className="landing-deploy-highlight">
+                  postgresql://studio:***@postgresql:5432/ai_creative_studio
+                </span>
+              </div>
+              <div>
+                BLOB_S3_ENDPOINT = <span className="landing-deploy-highlight">http://minio:9000</span>
+              </div>
+              <div>
+                STUDIO_KEK_FILE ={' '}
+                <span className="landing-deploy-highlight">/app/data/studio.kek (0600 AES-GCM)</span>
+              </div>
+              <div>
+                AUTH_ALLOW_REGISTRATION = <span className="landing-deploy-highlight">false (hot-reload)</span>
+              </div>
+              <div>
+                PROVIDER_SYNC ={' '}
+                <span className="landing-deploy-highlight">POST /admin/catalog/providers/&#123;id&#125;/sync-models</span>
+              </div>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
-            {authenticated ? (
-              <Link to="/studio">
-                <StudioButton variant="primary">{t('进入创作端')}</StudioButton>
-              </Link>
-            ) : (
-              <>
-                <Link to="/login">
-                  <StudioButton variant="primary">{t('登录')}</StudioButton>
-                </Link>
-                {registrationEnabled && (
-                  <Link to="/register">
-                    <StudioButton>{t('自主注册')}</StudioButton>
-                  </Link>
-                )}
-              </>
-            )}
-          </div>
-        </div>
+        </section>
       </main>
 
       <footer className="landing-footer">
         <div className="landing-footer-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BrandMark size={22} />
-            <span>{t('映创 Studio v2')}</span>
+          <div className="landing-footer-col">
+            <div className="studio-brand" style={{ marginBottom: 10 }}>
+              <BrandMark size={24} />
+              <span>{t('映创 Studio v2')}</span>
+            </div>
+            <p>{t('企业级私有 AI 创作中台，专为影视制作、品牌设计与多模态内容团队构建。')}</p>
           </div>
-          <div>{t('企业级私有 AI 创作平台 · PostgreSQL · Eino ADK · 1Panel Ready')}</div>
+          <div className="landing-footer-col">
+            <h4>{t('创作工作台')}</h4>
+            <a href="#workbenches">{t('图像创作与无限画布')}</a>
+            <a href="#workbenches">{t('漫剧工坊与剪辑合成')}</a>
+            <a href="#workbenches">{t('声音实验室与数字人')}</a>
+          </div>
+          <div className="landing-footer-col">
+            <h4>{t('企业治理')}</h4>
+            <a href="#architecture">{t('模型自动同步与槽位路由')}</a>
+            <a href="#architecture">{t('五级资产权限与审计日志')}</a>
+            <a href="#deployment">{t('超级管理员系统配置')}</a>
+          </div>
+          <div className="landing-footer-col">
+            <h4>{t('快速入口')}</h4>
+            {authenticated ? (
+              <Link to="/studio">{t('进入创作端')}</Link>
+            ) : (
+              <>
+                <Link to="/login">{t('员工工作台登录')}</Link>
+                {registrationEnabled && <Link to="/register">{t('企业邮箱自主注册')}</Link>}
+              </>
+            )}
+          </div>
         </div>
       </footer>
     </div>
