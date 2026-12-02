@@ -180,6 +180,18 @@ const messages: Record<string, string> = {
   '五级企业资产隔离': '5-Scope Enterprise Isolation',
   '个人、项目组与部门权限边界严格受控': 'Strictly isolated personal, group, and department asset boundaries',
   '企业治理': 'Enterprise Governance',
+  '全景 · 推镜': 'Wide · Dolly In',
+  '中景 · 移镜': 'Medium · Truck',
+  '特写 · 摇镜': 'Close-up · Pan',
+  '多轨时间线同步': 'Multi-Track Timeline Sync',
+  '主视觉暗房精修': 'Hero Darkroom Grading',
+  '产品主视觉': 'Product Key Visual',
+  '海报安全区': 'Poster Safe Zone',
+  '样本声纹': 'Reference Voiceprint',
+  '角色对白合成': 'Character Line Synth',
+  '时间轴字幕已同步导出 · SRT / VTT': 'Timed Subtitles Exported · SRT / VTT',
+  '实时口型驱动': 'Real-Time Lipsync',
+  '主播无缝接管': 'Seamless Host Takeover',
 }
 
 export default messages

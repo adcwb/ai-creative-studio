@@ -8,12 +8,13 @@ import { useI18n } from '../i18n'
 import { LanguagePicker } from '../i18n/LanguagePicker'
 import { canOpenAdminConsole } from '../permissions'
 import { useSessionStore } from '../stores/session'
+import { LandingStageVisual } from './LandingStageVisual'
 import './landing.css'
 
 interface StageTabSpec {
   key: 'canvas' | 'drama' | 'image' | 'audio' | 'avatar'
   tabLabel: string
-  img: string
+  img?: string
   title: string
   desc: string
   slot: string
@@ -35,7 +36,6 @@ const STAGE_TABS: readonly StageTabSpec[] = [
   {
     key: 'drama',
     tabLabel: '漫剧工坊',
-    img: '/brand/scenes/sequence.webp',
     title: '漫剧工坊 · 十要素分镜拆解与剪辑联动',
     desc: '通过 Eino ADK 与标准 @Skill 对剧本完成连续性校对，一键推入多轨剪辑线。',
     slot: 'drama.storyboard_llm',
@@ -45,7 +45,6 @@ const STAGE_TABS: readonly StageTabSpec[] = [
   {
     key: 'image',
     tabLabel: '图像创作',
-    img: '/brand/scenes/vision.webp',
     title: '图像创作 · 严格契约参数校验与入库复用',
     desc: '绑定上游同步模型与画幅白名单，生成作品可直接沉淀至企业五级资产库。',
     slot: 'image.hero_render',
@@ -55,7 +54,6 @@ const STAGE_TABS: readonly StageTabSpec[] = [
   {
     key: 'audio',
     tabLabel: '声音实验室',
-    img: '/brand/scenes/presence.webp',
     title: '声音实验室 · 零样本音色克隆与台词合成',
     desc: '建立企业专属声库，批量合成剧集角色对白并导出带时间轴字幕文件。',
     slot: 'audio.voice_tts',
@@ -65,7 +63,6 @@ const STAGE_TABS: readonly StageTabSpec[] = [
   {
     key: 'avatar',
     tabLabel: '数字人演播厅',
-    img: '/brand/scenes/presence.webp',
     title: '数字人演播厅 · WebRTC 接管与 OBS 洁净舞台',
     desc: '仅限超级管理员控制，支持实时口型驱动与主播人工无缝接管。',
     slot: 'avatar.lipsync_hd',
@@ -237,11 +234,10 @@ export function HomePage() {
               </div>
 
               <div className="landing-stage-canvas">
-                <img
-                  key={activeStage.key}
-                  src={activeStage.img}
+                <LandingStageVisual
+                  stageKey={activeStage.key}
+                  img={activeStage.img}
                   alt={t(activeStage.title)}
-                  className="landing-stage-img"
                 />
                 <div className="landing-stage-overlay">
                   <div>
