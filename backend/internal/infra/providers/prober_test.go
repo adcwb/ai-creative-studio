@@ -150,3 +150,54 @@ func TestDiscoverModelsComfyUIAndErrors(t *testing.T) {
 		t.Fatal("expected error for 401 response")
 	}
 }
+
+func TestProbeAndDiscoverPathNormalizationAndFallbacks(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/compatible-mode/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"qwen3.5-plus","owned_by":"alibaba"}]}`))
+		case "/apps/anthropic/v1/models":
+			if r.Header.Get("x-api-key") != "sk-sp-ant" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"qwen3-coder-plus","display_name":"Qwen3 Coder Plus"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prober := NewProber(srv.Client())
+
+	// Accidental /chat/completions suffix should be stripped before probing/discovering.
+	if err := prober.ProbeProvider(context.Background(), catalog.Provider{
+		Protocol: catalog.ProtocolOpenAIChat,
+		BaseURL:  srv.URL + "/compatible-mode/v1/chat/completions",
+	}, "sk-sp-key"); err != nil {
+		t.Fatalf("expected probe with stripped /chat/completions to succeed, got %v", err)
+	}
+
+	models, err := prober.DiscoverModels(context.Background(), catalog.Provider{
+		Protocol: catalog.ProtocolOpenAIChat,
+		BaseURL:  srv.URL + "/compatible-mode/v1/chat/completions",
+	}, "sk-sp-key")
+	if err != nil || len(models) != 1 || models[0].ID != "qwen3.5-plus" {
+		t.Fatalf("unexpected models after suffix stripping: %+v err=%v", models, err)
+	}
+
+	// Anthropic /apps/anthropic should fall back to /apps/anthropic/v1/models when /models returns 404.
+	antModels, err := prober.DiscoverModels(context.Background(), catalog.Provider{
+		Protocol: catalog.ProtocolAnthropicMessages,
+		BaseURL:  srv.URL + "/apps/anthropic",
+	}, "sk-sp-ant")
+	if err != nil || len(antModels) != 1 || antModels[0].ID != "qwen3-coder-plus" {
+		t.Fatalf("unexpected anthropic fallback models: %+v err=%v", antModels, err)
+	}
+
+	// Verify candidateModelPaths includes /compatible-mode/v1/models for bare Token Plan host.
+	cands := candidateModelPaths("https://token-plan.cn-beijing.maas.aliyuncs.com", catalog.ProtocolOpenAIChat)
+	if len(cands) < 2 || cands[1] != "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models" {
+		t.Fatalf("expected Bailian Token Plan compatible-mode fallback in candidates, got %v", cands)
+	}
+}

@@ -159,6 +159,7 @@ export function dryRunSkill(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    timeoutMs: 180000,
   })
 }
 

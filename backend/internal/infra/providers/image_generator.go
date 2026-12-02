@@ -95,7 +95,7 @@ func GenerateImage(
 	modelCode string,
 	req ImageGenRequest,
 ) (*ImageGenResult, error) {
-	base := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
+	base := normalizeProviderBaseURL(provider.BaseURL)
 	if base == "" {
 		return nil, errors.New("provider base_url empty")
 	}
@@ -107,8 +107,20 @@ func GenerateImage(
 		return nil, errors.New("image prompt empty")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 90 * time.Second}
+		client = &http.Client{Timeout: 0}
 	}
+	timeout := 180 * time.Second
+	if provider.TimeoutMS > 0 {
+		cfg := time.Duration(provider.TimeoutMS) * time.Millisecond
+		if cfg > timeout {
+			timeout = cfg
+		}
+		if timeout > 600*time.Second {
+			timeout = 600 * time.Second
+		}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	w, h := resolveImageDimensions(req.AspectRatio, req.Resolution)
 	openAIEndpoint := base + "/images/generations"
@@ -129,7 +141,7 @@ func GenerateImage(
 		openAIPayload["seed"] = *req.Seed
 	}
 
-	status, body, err := postImageJSON(ctx, client, openAIEndpoint, provider.Protocol, apiKey, openAIPayload)
+	status, body, err := postImageJSON(reqCtx, client, openAIEndpoint, provider.Protocol, apiKey, openAIPayload)
 	if err != nil {
 		return nil, err
 	}
@@ -175,19 +187,33 @@ func GenerateImage(
 					},
 					"parameters": params,
 				}
-				dashStatus, dashBody, dashErr := postImageJSON(ctx, client, dashEndpoint, provider.Protocol, apiKey, dashPayload)
+				dashStatus, dashBody, dashErr := postImageJSON(reqCtx, client, dashEndpoint, provider.Protocol, apiKey, dashPayload)
 				if dashErr != nil {
 					return nil, dashErr
 				}
 				if dashStatus >= 200 && dashStatus < 300 {
 					return parseDashScopeImageResponse(dashBody)
 				}
-				return nil, fmt.Errorf("upstream dashscope image status %d", dashStatus)
+				return nil, fmt.Errorf("upstream dashscope image status %d: %s", dashStatus, sanitizeImageErrorSnippet(dashBody))
 			}
 		}
 	}
 
-	return nil, fmt.Errorf("upstream image generation status %d", status)
+	return nil, fmt.Errorf("upstream image generation status %d: %s", status, sanitizeImageErrorSnippet(body))
+}
+
+func sanitizeImageErrorSnippet(body []byte) string {
+	if len(body) == 0 {
+		return "empty response"
+	}
+	if len(body) > 240 {
+		body = body[:240]
+	}
+	collapsed := strings.Join(strings.Fields(string(body)), " ")
+	if collapsed == "" {
+		return "empty response"
+	}
+	return collapsed
 }
 
 func postImageJSON(

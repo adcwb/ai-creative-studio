@@ -1,16 +1,14 @@
 package einort
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
@@ -37,7 +35,7 @@ var _ model.ToolCallingChatModel = (*routedChatModel)(nil)
 
 func newRoutedChatModel(resolver SlotResolver, client *http.Client, spec agentapp.RunExecutionSpec, resumed bool) *routedChatModel {
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = &http.Client{Timeout: 0}
 	}
 	return &routedChatModel{
 		resolver:     resolver,
@@ -78,98 +76,26 @@ func (m *routedChatModel) Generate(ctx context.Context, input []*schema.Message,
 
 	if m.resolver != nil {
 		if execSlot, err := m.resolver.ResolveSlotExecution(ctx, "copilot.planner"); err == nil && execSlot != nil && execSlot.Provider.BaseURL != "" && execSlot.APIKey != "" {
-			if msg, err := m.callLiveOpenAICompat(ctx, execSlot, input); err == nil {
+			msg, err := m.callLiveModel(ctx, execSlot, input)
+			if err == nil {
 				return msg, nil
 			}
+			slog.Warn(
+				"live copilot LLM call failed; falling back to builtin Eino planner",
+				"slot_code", "copilot.planner",
+				"provider_code", execSlot.Provider.ProviderCode,
+				"protocol", execSlot.Provider.Protocol,
+				"model_code", execSlot.Model.ModelCode,
+				"error", err,
+			)
 		}
 	}
 
 	return m.generateViaEinoPlanner(input, turn), nil
 }
 
-func (m *routedChatModel) callLiveOpenAICompat(ctx context.Context, slot *catalogapp.ResolvedSlotExecution, input []*schema.Message) (*schema.Message, error) {
-	endpoint := strings.TrimRight(slot.Provider.BaseURL, "/") + "/chat/completions"
-	type openAIMsg struct {
-		Role       string `json:"role"`
-		Content    string `json:"content,omitempty"`
-		ToolCallID string `json:"tool_call_id,omitempty"`
-	}
-	msgs := make([]openAIMsg, 0, len(input))
-	for _, msg := range input {
-		msgs = append(msgs, openAIMsg{
-			Role:       string(msg.Role),
-			Content:    msg.Content,
-			ToolCallID: msg.ToolCallID,
-		})
-	}
-	var toolsPayload []map[string]any
-	for _, ti := range m.boundTools {
-		toolsPayload = append(toolsPayload, map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        ti.Name,
-				"description": ti.Desc,
-			},
-		})
-	}
-	bodyMap := map[string]any{
-		"model":    slot.Model.ModelCode,
-		"messages": msgs,
-	}
-	if len(toolsPayload) > 0 {
-		bodyMap["tools"] = toolsPayload
-	}
-	rawBody, _ := json.Marshal(bodyMap)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+slot.APIKey)
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream planner HTTP %d", resp.StatusCode)
-	}
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	var decoded struct {
-		Choices []struct {
-			Message struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
-					ID       string `json:"id"`
-					Function struct {
-						Name      string `json:"name"`
-						Arguments string `json:"arguments"`
-					} `json:"function"`
-				} `json:"tool_calls"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(rawResp, &decoded); err != nil || len(decoded.Choices) == 0 {
-		return nil, fmt.Errorf("invalid chat completion payload")
-	}
-	ch := decoded.Choices[0].Message
-	out := &schema.Message{
-		Role:    schema.Assistant,
-		Content: ch.Content,
-	}
-	for _, tc := range ch.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, schema.ToolCall{
-			ID: tc.ID,
-			Function: schema.FunctionCall{
-				Name:      tc.Function.Name,
-				Arguments: tc.Function.Arguments,
-			},
-		})
-	}
-	return out, nil
+func (m *routedChatModel) callLiveModel(ctx context.Context, slot *catalogapp.ResolvedSlotExecution, input []*schema.Message) (*schema.Message, error) {
+	return invokeChatCompletion(ctx, m.httpClient, slot, input, m.boundTools, defaultCopilotLLMTimeout, 4096)
 }
 
 // generateViaEinoPlanner drives real CloudWeGo Eino tool invocation and Interrupt/Resume

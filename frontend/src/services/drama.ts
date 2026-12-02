@@ -232,7 +232,11 @@ export async function pushEpisodeToEditor(
 ): Promise<{ editor_project_id: string; clips_count: number }> {
   return request<{ editor_project_id: string; clips_count: number }>(
     `/drama/episodes/${encodeURIComponent(episodeId)}/push-editor`,
-    { method: 'POST', body: '{}' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    },
   )
 }
 
@@ -264,6 +268,7 @@ export async function generateDramaFromScene(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
+      timeoutMs: 240000,
     },
   )
 }
@@ -273,6 +278,11 @@ export async function generateEpisodeStoryboard(
 ): Promise<GenerateDramaStoryboardResult> {
   return request<GenerateDramaStoryboardResult>(
     `/drama/episodes/${encodeURIComponent(episodeId)}/generate-storyboard`,
-    { method: 'POST', body: '{}' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      timeoutMs: 240000,
+    },
   )
 }

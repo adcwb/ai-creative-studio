@@ -198,9 +198,9 @@ func run(parent context.Context) (resultErr error) {
 		Handler:           router,
 		ErrorLog:          diagnostics.ServerErrorLogger(),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      300 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	component = "metrics"

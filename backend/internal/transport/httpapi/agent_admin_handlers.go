@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
@@ -145,6 +146,7 @@ func handleDryRunSkill(svc *agentapp.Service) http.HandlerFunc {
 		if !DecodeJSON(w, r, &body) {
 			return
 		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		run, err := svc.DryRunSkill(r.Context(), subj, r.PathValue("id"), body.Prompt, body.Inputs)
 		if err != nil {
 			writeAgentError(w, err)

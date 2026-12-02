@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
@@ -289,6 +290,7 @@ func handleGenerateDramaFromScene(svc *dramaapp.Service) http.HandlerFunc {
 		if !DecodeJSON(w, r, &body) {
 			return
 		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		res, err := svc.GenerateEpisodeFromScene(r.Context(), subj, r.PathValue("id"), body)
 		if err != nil {
 			writeDramaError(w, err)
@@ -308,6 +310,7 @@ func handleGenerateDramaStoryboard(svc *dramaapp.Service) http.HandlerFunc {
 			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
 			return
 		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		res, err := svc.GenerateStoryboardFromEpisode(r.Context(), subj, r.PathValue("id"))
 		if err != nil {
 			writeDramaError(w, err)

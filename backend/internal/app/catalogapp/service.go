@@ -163,7 +163,7 @@ func (s *Service) CreateProvider(ctx context.Context, actor iam.SubjectContext, 
 	}
 	timeoutMS := in.TimeoutMS
 	if timeoutMS == 0 {
-		timeoutMS = 60000
+		timeoutMS = 180000
 	}
 	if err := catalog.ValidateProviderInput(in.ProviderCode, in.DisplayName, in.Protocol, in.BaseURL, maxConc, timeoutMS); err != nil {
 		return nil, err

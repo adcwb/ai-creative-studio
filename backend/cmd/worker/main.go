@@ -66,12 +66,12 @@ func processNextTask(ctx context.Context, store TaskLeaseStore, now time.Time) (
 
 func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, executor TaskExecutor, now time.Time) (bool, error) {
 	leaseToken := randomLeaseToken()
-	task, err := store.ClaimNextTask(ctx, leaseToken, 2*time.Minute, now)
+	task, err := store.ClaimNextTask(ctx, leaseToken, 4*time.Minute, now)
 	if err != nil || task == nil {
 		return false, err
 	}
 
-	if err := store.RenewTaskLease(ctx, task.ID, leaseToken, 2*time.Minute, now); err != nil {
+	if err := store.RenewTaskLease(ctx, task.ID, leaseToken, 4*time.Minute, now); err != nil {
 		return true, err
 	}
 
@@ -215,7 +215,7 @@ func run(parent context.Context) (resultErr error) {
 		compute.NewProber(nil),
 		nil,
 	)
-	imageHTTPClient := &http.Client{Timeout: 90 * time.Second}
+	imageHTTPClient := &http.Client{Timeout: 180 * time.Second}
 	executor := buildLiveTaskExecutor(catalogService, imageHTTPClient)
 
 	component = "serve"
@@ -233,7 +233,7 @@ func run(parent context.Context) (resultErr error) {
 				case <-ctx.Done():
 					return
 				case <-pollTicker.C:
-					claimCtx, cancel := context.WithTimeout(ctx, 110*time.Second)
+					claimCtx, cancel := context.WithTimeout(ctx, 210*time.Second)
 					worked, claimErr := processNextTaskWithExecutor(claimCtx, catalogRepo, executor, time.Now().UTC())
 					cancel()
 					if claimErr != nil {

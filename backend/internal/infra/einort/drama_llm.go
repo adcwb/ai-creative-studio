@@ -1,18 +1,17 @@
 package einort
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
+	"github.com/cloudwego/eino/schema"
 )
 
 // DramaScriptGenerator implements dramaapp.ScriptGenerator backed by configured LLM slots
@@ -26,24 +25,47 @@ var _ dramaapp.ScriptGenerator = (*DramaScriptGenerator)(nil)
 
 func NewDramaScriptGenerator(resolver SlotResolver, client *http.Client) *DramaScriptGenerator {
 	if client == nil {
-		client = &http.Client{Timeout: 45 * time.Second}
+		client = &http.Client{Timeout: 0}
 	}
 	return &DramaScriptGenerator{resolver: resolver, httpClient: client}
 }
 
 func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.GenerateScriptRequest) (*dramaapp.GeneratedScriptResult, error) {
 	if slot := g.resolveLiveSlot(ctx, "drama.script_writer"); slot != nil {
+		targetShots := req.TargetShots
+		if targetShots <= 0 {
+			targetShots = 4
+		}
 		prompt := fmt.Sprintf(
-			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，输出严格 JSON（不加 markdown 代码块）：\n"+
+			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，共生成 %d 个分镜镜头，输出严格 JSON（不加 markdown 代码块）：\n"+
 				`{"episode_title":"第1集 ...","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":4,"aspect_ratio":"16:9"}}]}`,
-			req.SeriesTitle, req.WorldSetting, req.StyleGuide, req.Genre, req.SceneIdea,
+			req.SeriesTitle, req.WorldSetting, req.StyleGuide, req.Genre, req.SceneIdea, targetShots,
 		)
-		if raw, err := g.callJSONCompletion(ctx, slot, prompt); err == nil {
+		raw, err := g.callJSONCompletion(ctx, slot, prompt)
+		if err != nil {
+			slog.Warn(
+				"live drama LLM call failed; falling back to structured planner",
+				"slot_code", slot.SlotCode,
+				"provider_code", slot.Provider.ProviderCode,
+				"protocol", slot.Provider.Protocol,
+				"model_code", slot.Model.ModelCode,
+				"error", err,
+			)
+		} else {
 			var parsed dramaapp.GeneratedScriptResult
-			if jsonErr := json.Unmarshal([]byte(stripMarkdownFence(raw)), &parsed); jsonErr == nil && strings.TrimSpace(parsed.ScriptText) != "" {
+			jsonErr := json.Unmarshal([]byte(extractJSONObject(raw)), &parsed)
+			if jsonErr == nil && strings.TrimSpace(parsed.ScriptText) != "" {
 				parsed.EngineSource = slot.Model.ModelCode
 				return &parsed, nil
 			}
+			slog.Warn(
+				"live drama LLM output parse failed; falling back to structured planner",
+				"slot_code", slot.SlotCode,
+				"provider_code", slot.Provider.ProviderCode,
+				"protocol", slot.Provider.Protocol,
+				"model_code", slot.Model.ModelCode,
+				"error", jsonErr,
+			)
 		}
 	}
 	return buildStructuredScriptFallback(req), nil
@@ -57,12 +79,31 @@ func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req drama
 				`{"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":4,"aspect_ratio":"16:9"}}]}`,
 			req.SeriesTitle, req.Episode.Title, string(paraBytes),
 		)
-		if raw, err := g.callJSONCompletion(ctx, slot, prompt); err == nil {
+		raw, err := g.callJSONCompletion(ctx, slot, prompt)
+		if err != nil {
+			slog.Warn(
+				"live drama storyboard LLM call failed; falling back to structured planner",
+				"slot_code", slot.SlotCode,
+				"provider_code", slot.Provider.ProviderCode,
+				"protocol", slot.Provider.Protocol,
+				"model_code", slot.Model.ModelCode,
+				"error", err,
+			)
+		} else {
 			var parsed dramaapp.GenerateStoryboardResult
-			if jsonErr := json.Unmarshal([]byte(stripMarkdownFence(raw)), &parsed); jsonErr == nil && len(parsed.Shots) > 0 {
+			jsonErr := json.Unmarshal([]byte(extractJSONObject(raw)), &parsed)
+			if jsonErr == nil && len(parsed.Shots) > 0 {
 				parsed.EngineSource = slot.Model.ModelCode
 				return &parsed, nil
 			}
+			slog.Warn(
+				"live drama storyboard LLM output parse failed; falling back to structured planner",
+				"slot_code", slot.SlotCode,
+				"provider_code", slot.Provider.ProviderCode,
+				"protocol", slot.Provider.Protocol,
+				"model_code", slot.Model.ModelCode,
+				"error", jsonErr,
+			)
 		}
 	}
 	return buildStructuredStoryboardFallback(req.Paragraphs), nil
@@ -82,44 +123,35 @@ func (g *DramaScriptGenerator) resolveLiveSlot(ctx context.Context, primarySlot 
 }
 
 func (g *DramaScriptGenerator) callJSONCompletion(ctx context.Context, slot *catalogapp.ResolvedSlotExecution, prompt string) (string, error) {
-	endpoint := strings.TrimRight(slot.Provider.BaseURL, "/") + "/chat/completions"
-	bodyMap := map[string]any{
-		"model": slot.Model.ModelCode,
-		"messages": []map[string]string{
-			{"role": "system", "content": "Always reply with valid JSON only."},
-			{"role": "user", "content": prompt},
+	msg, err := invokeChatCompletion(
+		ctx,
+		g.httpClient,
+		slot,
+		[]*schema.Message{
+			schema.SystemMessage("Always reply with valid JSON only."),
+			schema.UserMessage(prompt),
 		},
-	}
-	rawBody, _ := json.Marshal(bodyMap)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+		nil,
+		defaultDramaLLMTimeout,
+		8192,
+	)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+slot.APIKey)
-	resp, err := g.httpClient.Do(req)
-	if err != nil {
-		return "", err
+	return msg.Content, nil
+}
+
+func extractJSONObject(raw string) string {
+	trimmed := stripMarkdownFence(raw)
+	if strings.HasPrefix(trimmed, "{") {
+		return trimmed
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("upstream drama llm HTTP %d", resp.StatusCode)
+	start := strings.Index(trimmed, "{")
+	end := strings.LastIndex(trimmed, "}")
+	if start >= 0 && end > start {
+		return strings.TrimSpace(trimmed[start : end+1])
 	}
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", err
-	}
-	var decoded struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(rawResp, &decoded); err != nil || len(decoded.Choices) == 0 {
-		return "", fmt.Errorf("invalid completion payload")
-	}
-	return decoded.Choices[0].Message.Content, nil
+	return trimmed
 }
 
 func stripMarkdownFence(raw string) string {

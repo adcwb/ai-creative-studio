@@ -200,6 +200,7 @@ export function deleteProvider(id: string): Promise<{ deleted: boolean; id: stri
 export function probeProvider(id: string): Promise<ProviderItem> {
   return request<ProviderItem>(`/admin/catalog/providers/${id}/probe`, {
     method: 'POST',
+    timeoutMs: 45000,
   })
 }
 
@@ -212,6 +213,7 @@ export interface UpstreamModelItem {
 export async function discoverProviderModels(providerId: string): Promise<UpstreamModelItem[]> {
   const res = await request<{ items: UpstreamModelItem[] }>(
     `/admin/catalog/providers/${providerId}/models`,
+    { timeoutMs: 45000 },
   )
   return res.items ?? []
 }
@@ -228,6 +230,7 @@ export interface SyncProviderModelsResult {
 export function syncProviderModels(providerId: string): Promise<SyncProviderModelsResult> {
   return request<SyncProviderModelsResult>(`/admin/catalog/providers/${providerId}/sync-models`, {
     method: 'POST',
+    timeoutMs: 45000,
   })
 }
 
@@ -260,6 +263,7 @@ export function updateComputeNode(
 export function probeComputeNode(id: string): Promise<ComputeNodeItem> {
   return request<ComputeNodeItem>(`/admin/catalog/nodes/${id}/probe`, {
     method: 'POST',
+    timeoutMs: 45000,
   })
 }
 

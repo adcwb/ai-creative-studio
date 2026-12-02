@@ -50,7 +50,7 @@ export async function request<T>(
   }
   const { timeoutMs, ...options } = init ?? {}
   const timeout = AbortSignal.timeout(
-    timeoutMs ?? (init?.body instanceof Blob ? 300000 : 10000),
+    timeoutMs ?? (init?.body instanceof Blob ? 300000 : 30000),
   )
   const response = await fetch(`${baseURL}/api/v1${path}`, {
     ...options,

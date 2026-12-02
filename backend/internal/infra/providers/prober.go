@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -45,59 +46,115 @@ func applyProviderAuthHeaders(req *http.Request, proto catalog.Protocol, apiKey 
 	}
 }
 
+func normalizeProviderBaseURL(raw string) string {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	for _, suffix := range []string{
+		"/chat/completions",
+		"/v1/messages",
+		"/messages",
+		"/images/generations",
+	} {
+		if strings.HasSuffix(base, suffix) {
+			base = strings.TrimRight(strings.TrimSuffix(base, suffix), "/")
+			break
+		}
+	}
+	return base
+}
+
+func candidateModelPaths(base string, proto catalog.Protocol) []string {
+	candidates := []string{base + "/models"}
+	if u, err := url.Parse(base); err == nil && (u.Path == "" || u.Path == "/") {
+		h := strings.ToLower(u.Hostname())
+		if (strings.HasPrefix(h, "token-plan.") && strings.HasSuffix(h, ".aliyuncs.com")) ||
+			h == "dashscope.aliyuncs.com" ||
+			h == "dashscope-intl.aliyuncs.com" {
+			candidates = append(candidates, base+"/compatible-mode/v1/models")
+		}
+	}
+	if !strings.HasSuffix(base, "/v1") && proto != catalog.ProtocolGeminiNative {
+		candidates = append(candidates, base+"/v1/models")
+	}
+	dedup := make([]string, 0, len(candidates))
+	seen := make(map[string]struct{}, len(candidates))
+	for _, c := range candidates {
+		if _, ok := seen[c]; ok {
+			continue
+		}
+		seen[c] = struct{}{}
+		dedup = append(dedup, c)
+	}
+	return dedup
+}
+
+func resolveProbeTimeout(timeoutMS int) time.Duration {
+	timeout := time.Duration(timeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		return 15 * time.Second
+	}
+	if timeout < 2*time.Second {
+		return 2 * time.Second
+	}
+	if timeout > 30*time.Second {
+		return 30 * time.Second
+	}
+	return timeout
+}
+
 // ProbeProvider sends a read-only GET request to the protocol's discovery/health endpoint.
 // It never logs apiKey or response secrets.
 func (p *Prober) ProbeProvider(ctx context.Context, provider catalog.Provider, apiKey string) error {
-	base := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
+	base := normalizeProviderBaseURL(provider.BaseURL)
 	if base == "" {
 		return errors.New("provider base_url empty")
 	}
-	probeURL := base + probePathForProtocol(provider.Protocol)
-	if err := netguard.ValidateOutboundEndpoint(probeURL); err != nil {
-		return err
-	}
 
-	timeout := time.Duration(provider.TimeoutMS) * time.Millisecond
-	if timeout <= 0 || timeout > 10*time.Second {
-		timeout = 8 * time.Second
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, resolveProbeTimeout(provider.TimeoutMS))
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, probeURL, nil)
-	if err != nil {
-		return fmt.Errorf("build probe request: %w", err)
+	var targets []string
+	if provider.Protocol == catalog.ProtocolComfyUIHTTP {
+		targets = []string{base + probePathForProtocol(provider.Protocol)}
+	} else {
+		targets = candidateModelPaths(base, provider.Protocol)
 	}
-	applyProviderAuthHeaders(req, provider.Protocol, apiKey)
 
-	resp, err := p.Client.Do(req)
-	if err != nil {
-		return fmt.Errorf("provider probe request failed: %w", err)
-	}
-	defer resp.Body.Close()
+	var lastStatus int
+	for _, probeURL := range targets {
+		if err := netguard.ValidateOutboundEndpoint(probeURL); err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, probeURL, nil)
+		if err != nil {
+			return fmt.Errorf("build probe request: %w", err)
+		}
+		applyProviderAuthHeaders(req, provider.Protocol, apiKey)
 
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
+		resp, err := p.Client.Do(req)
+		if err != nil {
+			return fmt.Errorf("provider probe request failed: %w", err)
+		}
+		resp.Body.Close()
+
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return nil
+		}
+		lastStatus = resp.StatusCode
+		if resp.StatusCode != http.StatusNotFound {
+			break
+		}
 	}
-	return fmt.Errorf("provider probe status %d", resp.StatusCode)
+	return fmt.Errorf("provider probe status %d", lastStatus)
 }
 
 // DiscoverModels queries the upstream provider's read-only model listing endpoint and returns normalized models.
 func (p *Prober) DiscoverModels(ctx context.Context, provider catalog.Provider, apiKey string) ([]catalog.UpstreamModel, error) {
-	base := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
+	base := normalizeProviderBaseURL(provider.BaseURL)
 	if base == "" {
 		return nil, errors.New("provider base_url empty")
 	}
 
-	timeout := time.Duration(provider.TimeoutMS) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	} else if timeout < 2*time.Second {
-		timeout = 2 * time.Second
-	} else if timeout > 15*time.Second {
-		timeout = 15 * time.Second
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, resolveProbeTimeout(provider.TimeoutMS))
 	defer cancel()
 
 	var (
@@ -111,14 +168,18 @@ func (p *Prober) DiscoverModels(ctx context.Context, provider catalog.Provider, 
 	case catalog.ProtocolGeminiNative:
 		raw, err = p.discoverEndpointModels(reqCtx, base+"/models", provider.Protocol, apiKey)
 	default:
-		status, body, reqErr := p.fetchJSON(reqCtx, base+"/models", provider.Protocol, apiKey)
-		if reqErr != nil {
-			return nil, reqErr
-		}
-		if status == http.StatusNotFound && !strings.HasSuffix(base, "/v1") {
-			status, body, reqErr = p.fetchJSON(reqCtx, base+"/v1/models", provider.Protocol, apiKey)
+		var (
+			status int
+			body   []byte
+			reqErr error
+		)
+		for _, targetURL := range candidateModelPaths(base, provider.Protocol) {
+			status, body, reqErr = p.fetchJSON(reqCtx, targetURL, provider.Protocol, apiKey)
 			if reqErr != nil {
 				return nil, reqErr
+			}
+			if status != http.StatusNotFound {
+				break
 			}
 		}
 		if status < 200 || status >= 300 {
