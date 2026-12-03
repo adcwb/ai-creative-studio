@@ -16,7 +16,13 @@ import { useI18n } from '../i18n'
 import { LanguagePicker } from '../i18n/LanguagePicker'
 import { canOpenAdminConsole } from '../permissions'
 import { useSessionStore } from '../stores/session'
-import { readSavedWorkspace, resolveWorkspace, useShellStore } from '../stores/shell'
+import {
+  COMPACT_INSPECTOR_BREAKPOINT,
+  isCompactViewport,
+  readSavedWorkspace,
+  resolveWorkspace,
+  useShellStore,
+} from '../stores/shell'
 import { CapabilityInspector } from './CapabilityInspector'
 import { CommandPalette } from './CommandPalette'
 import { STUDIO_DOMAINS, visibleStudioDomains } from './navigation'
@@ -37,10 +43,29 @@ export function StudioShell() {
   const toggleAssetDrawer = useShellStore((state) => state.toggleAssetDrawer)
   const inspectorCollapsed = useShellStore((state) => state.inspectorCollapsed)
   const toggleInspector = useShellStore((state) => state.toggleInspector)
+  const syncViewportCollapse = useShellStore((state) => state.syncViewportCollapse)
   const inspectorTab = useShellStore((state) => state.inspectorTab)
   const setInspectorTab = useShellStore((state) => state.setInspectorTab)
   const workspaceId = useShellStore((state) => state.workspaceId)
   const selectWorkspace = useShellStore((state) => state.selectWorkspace)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return
+    }
+    const query = `(max-width: ${COMPACT_INSPECTOR_BREAKPOINT}px)`
+    const mql = typeof window.matchMedia === 'function' ? window.matchMedia(query) : null
+    const apply = () => {
+      syncViewportCollapse(mql ? mql.matches : isCompactViewport())
+    }
+    apply()
+    if (mql) {
+      mql.addEventListener('change', apply)
+      return () => mql.removeEventListener('change', apply)
+    }
+    window.addEventListener('resize', apply)
+    return () => window.removeEventListener('resize', apply)
+  }, [syncViewportCollapse])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -270,6 +295,8 @@ export function StudioShell() {
                 <div className="studio-inspector-body">
                   {inspectorTab === 'copilot' ? (
                     <CopilotPanel
+                      key={`${user.id}:${activeWorkspace?.id}:${currentDomain.id}`}
+                      userId={user.id}
                       studioDomain={currentDomain.id}
                       workspaceId={activeWorkspace?.id ?? 'ws_default'}
                     />

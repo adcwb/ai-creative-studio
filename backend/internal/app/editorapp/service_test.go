@@ -101,7 +101,7 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportFromDrama failed: %v", err)
 	}
-	if len(proj.Tracks) != 4 || editor.ComputeTotalDurationMS(*proj) != 5600 {
+	if len(proj.Tracks) != 4 || editor.ComputeTotalDurationMS(*proj) != 6000 {
 		t.Fatalf("unexpected imported project tracks/duration: %+v dur=%d", proj.Tracks, editor.ComputeTotalDurationMS(*proj))
 	}
 
@@ -116,5 +116,27 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	}
 	if err := jianying.ValidateDraftZip(rawZip, *updated); err != nil {
 		t.Fatalf("exported draft validation failed: %v", err)
+	}
+}
+
+func TestRoughCutProtectsDialogueAndShiftsTracksTogether(t *testing.T) {
+	p := editor.Project{Tracks: []editor.TimelineTrack{
+		{Kind: editor.TrackVideo, Clips: []editor.TimelineClip{
+			{ID: "one", MediaURL: "one.mp4", DurationMS: 4000, TrimOutMS: 4000},
+			{ID: "two", MediaURL: "two.mp4", StartMS: 4000, DurationMS: 3000, TrimOutMS: 3000},
+		}},
+		{Kind: editor.TrackSubtitle, Clips: []editor.TimelineClip{
+			{ID: "dialogue", StartMS: 4000, DurationMS: 3000, Text: "Keep this"},
+		}},
+	}}
+	changes := []RoughCutChange{{ClipID: "one", EndTrimMS: 500}, {ClipID: "two", EndTrimMS: 500, FadeMS: 200}}
+	if !applyRoughCut(&p, changes) {
+		t.Fatal("expected a rough cut")
+	}
+	first, second := p.Tracks[0].Clips[0], p.Tracks[0].Clips[1]
+	subtitle := p.Tracks[1].Clips[0]
+	if first.DurationMS != 3500 || first.TrimOutMS != 3500 || second.StartMS != 3500 || subtitle.StartMS != 3500 ||
+		second.DurationMS != 3000 || second.Transition == nil || second.Transition.Kind != "fade_black" {
+		t.Fatalf("unexpected edit: first=%+v second=%+v subtitle=%+v", first, second, subtitle)
 	}
 }

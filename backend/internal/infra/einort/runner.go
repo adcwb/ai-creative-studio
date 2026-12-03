@@ -73,9 +73,10 @@ func (b *memorySkillBackend) Get(_ context.Context, name string) (skill.Skill, e
 
 // Runtime implements agentapp.CopilotRuntime using CloudWeGo Eino ADK.
 type Runtime struct {
-	slotResolver SlotResolver
-	mcpClient    *mcpgw.Client
-	checkpoints  adk.CheckPointStore
+	slotResolver   SlotResolver
+	mcpClient      *mcpgw.Client
+	checkpoints    adk.CheckPointStore
+	generateImages func(context.Context, agentapp.RunExecutionSpec, string) (string, error)
 }
 
 func NewRuntime(resolver SlotResolver, mcpClient *mcpgw.Client, cpStore ...adk.CheckPointStore) *Runtime {
@@ -93,14 +94,18 @@ func NewRuntime(resolver SlotResolver, mcpClient *mcpgw.Client, cpStore ...adk.C
 	}
 }
 
+func (r *Runtime) SetImageGenerator(generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error)) {
+	r.generateImages = generate
+}
+
 func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpec, resumed bool) (*adk.Runner, error) {
 	var allTools []einoTool.BaseTool
-	allTools = append(allTools, buildBuiltinTools()...)
+	allTools = append(allTools, buildBuiltinTools(spec, r.generateImages)...)
 	for _, mcp := range spec.AllowedMCPs {
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}
 
-	instruction := "你是映创 Studio v2 的企业级 AI 导演。遵守组织权限、严禁跳过人工确认直接覆盖重要创作资产。"
+	instruction := "你是映创 Studio v2 的企业级 AI 导演。结合前文回答用户的追问。需要了解偏好时直接提问。用户明确要求生成时调用工具创建可操作的确认卡。只有工具返回任务编号后才能报告已提交。"
 	if spec.Skill != nil && spec.SkillMarkdown != "" {
 		instruction += "\n\n当前激活技能规范（" + spec.Skill.Slug + "）：\n" + spec.SkillMarkdown
 	}
@@ -157,7 +162,17 @@ func (r *Runtime) Execute(ctx context.Context, spec agentapp.RunExecutionSpec, e
 		rawIn, _ := json.Marshal(spec.Run.Inputs)
 		userContent += "\n\n结构化参数：\n" + string(rawIn)
 	}
-	iter := runner.Run(ctx, []adk.Message{schema.UserMessage(userContent)}, adk.WithCheckPointID(chkID))
+	messages := make([]adk.Message, 0, len(spec.History)*2+1)
+	for _, prior := range spec.History {
+		messages = append(messages, schema.UserMessage(prior.Prompt))
+		reply := prior.OutputText
+		if prior.Status == agentic.RunRejected {
+			reply += "\n用户已拒绝执行该轮提出的操作。"
+		}
+		messages = append(messages, schema.AssistantMessage(reply, nil))
+	}
+	messages = append(messages, schema.UserMessage(userContent))
+	iter := runner.Run(ctx, messages, adk.WithCheckPointID(chkID))
 	return r.drainIterator(iter, chkID, emit)
 }
 

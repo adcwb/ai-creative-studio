@@ -234,6 +234,7 @@ export async function startCopilotRun(
     skill_slug?: string
     prompt: string
     inputs_json?: Record<string, unknown>
+    history_run_ids?: string[]
   },
   onEvent?: (eventType: string, data: unknown) => void,
   signal?: AbortSignal,
@@ -304,6 +305,7 @@ async function streamCopilotSSE(
   const decoder = new TextDecoder()
   let buffer = ''
   let summaryRun: CopilotRun | null = null
+  let streamError: ApiError | undefined
 
   const processBlock = (block: string) => {
     let eventName = 'message'
@@ -321,6 +323,9 @@ async function streamCopilotSSE(
       const parsed = JSON.parse(rawData) as unknown
       if (eventName === 'run_summary') {
         summaryRun = parsed as CopilotRun
+      } else if (eventName === 'error') {
+        const detail = parsed as { error_code?: string; error_message?: string }
+        streamError = new ApiError(localizedError(detail.error_message, detail.error_code), 500, detail.error_code)
       } else {
         onEvent?.(eventName, parsed)
       }
@@ -347,6 +352,7 @@ async function streamCopilotSSE(
     processBlock(buffer)
   }
   if (!summaryRun) {
+    if (streamError) throw streamError
     throw new ApiError(localizedError(undefined, 'internal_error'), 500, 'internal_error')
   }
   return summaryRun

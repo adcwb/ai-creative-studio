@@ -36,7 +36,7 @@ func writeCanvasError(w http.ResponseWriter, err error) {
 		writeIAMError(w, err)
 		return
 	}
-	writeCatalogError(w, err)
+	writeDomainStorageError(w, err, "画布存储或数据库写入失败")
 }
 
 func handleListCanvasBoards(svc *canvasapp.Service) http.HandlerFunc {

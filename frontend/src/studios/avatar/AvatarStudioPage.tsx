@@ -4,6 +4,7 @@ import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { MediaUploadButton } from '../../components/MediaUploadButton'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
+import { StudioDialog } from '../../design-system/components/StudioDialog'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
@@ -37,8 +38,10 @@ import '../canvas/canvas.css'
 
 type AvatarTab = 'science' | 'webrtc' | 'live'
 
+const AVATAR_JOBS_PAGE_SIZE = 6
+
 export function AvatarStudioPage() {
-  const { t } = useI18n()
+  const { t, formatDate } = useI18n()
   const session = useSessionStore((state) => state.session)
   const allowed = canAccessAvatarStudio(session)
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
@@ -48,6 +51,8 @@ export function AvatarStudioPage() {
   const [tab, setTab] = useState<AvatarTab>('science')
   const [profiles, setProfiles] = useState<AvatarProfile[]>([])
   const [jobs, setJobs] = useState<AvatarJob[]>([])
+  const [jobsPage, setJobsPage] = useState(1)
+  const [detailJob, setDetailJob] = useState<AvatarJob | null>(null)
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>([])
   const [selectedProfileId, setSelectedProfileId] = useState('')
   const [activeLiveId, setActiveLiveId] = useState('')
@@ -455,24 +460,101 @@ export function AvatarStudioPage() {
               {jobs.length === 0 ? (
                 <StudioEmpty title={t('暂无成片合成任务')} />
               ) : (
-                jobs.map((job) => (
+                <>
                   <div
-                    key={job.id}
+                    className="studio-scroll-panel"
+                    role="region"
+                    tabIndex={0}
+                    aria-label={t('1080p 科普成片合成队列')}
                     style={{
-                      padding: 10,
-                      border: '1px solid var(--studio-border)',
-                      borderRadius: 8,
+                      maxBlockSize: 'min(440px, calc(100dvh - 380px))',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      paddingInlineEnd: 4,
                     }}
                   >
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <StudioTag tone="success">{job.engine_mode}</StudioTag>
-                      <StudioTag>{`${job.resolution} / ${job.fps}fps`}</StudioTag>
-                      {job.ai_watermark_applied && <StudioTag tone="warning">{t('强制 AI 生成水印')}</StudioTag>}
-                      <StudioTag>{job.status}</StudioTag>
-                    </div>
-                    <div style={{ marginTop: 6, fontSize: 13 }}>{job.script_text}</div>
+                    {jobs
+                      .slice(
+                        (Math.min(jobsPage, Math.max(1, Math.ceil(jobs.length / AVATAR_JOBS_PAGE_SIZE))) - 1) *
+                          AVATAR_JOBS_PAGE_SIZE,
+                        Math.min(jobsPage, Math.max(1, Math.ceil(jobs.length / AVATAR_JOBS_PAGE_SIZE))) *
+                          AVATAR_JOBS_PAGE_SIZE,
+                      )
+                      .map((job) => (
+                        <div
+                          key={job.id}
+                          data-testid={`avatar-job-card-${job.id}`}
+                          style={{
+                            padding: 10,
+                            border: '1px solid var(--studio-hairline)',
+                            borderRadius: 8,
+                            background: 'var(--studio-canvas)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <StudioTag tone="success">{job.engine_mode}</StudioTag>
+                              <StudioTag>{`${job.resolution} / ${job.fps}fps`}</StudioTag>
+                              {job.ai_watermark_applied && <StudioTag tone="warning">{t('强制 AI 生成水印')}</StudioTag>}
+                              <StudioTag>{job.status}</StudioTag>
+                            </div>
+                            <StudioButton
+                              size="small"
+                              data-testid={`avatar-job-detail-${job.id}`}
+                              onClick={() => setDetailJob(job)}
+                            >
+                              {t('查看详情')}
+                            </StudioButton>
+                          </div>
+                          <div className="studio-line-clamp-2" style={{ fontSize: 13 }} title={job.script_text}>
+                            {job.script_text}
+                          </div>
+                        </div>
+                      ))}
                   </div>
-                ))
+                  {jobs.length > AVATAR_JOBS_PAGE_SIZE && (
+                    <div
+                      data-testid="avatar-jobs-pagination"
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--studio-hairline)',
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                        {`${t('共')} ${jobs.length} ${t('条记录')} · ${t('页码')} ${Math.min(
+                          jobsPage,
+                          Math.ceil(jobs.length / AVATAR_JOBS_PAGE_SIZE),
+                        )} / ${Math.ceil(jobs.length / AVATAR_JOBS_PAGE_SIZE)}`}
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <StudioButton
+                          size="small"
+                          disabled={jobsPage <= 1}
+                          onClick={() => setJobsPage((p) => Math.max(1, p - 1))}
+                        >
+                          {t('上一页')}
+                        </StudioButton>
+                        <StudioButton
+                          size="small"
+                          disabled={jobsPage >= Math.ceil(jobs.length / AVATAR_JOBS_PAGE_SIZE)}
+                          onClick={() =>
+                            setJobsPage((p) => Math.min(Math.ceil(jobs.length / AVATAR_JOBS_PAGE_SIZE), p + 1))
+                          }
+                        >
+                          {t('下一页')}
+                        </StudioButton>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </StudioCard>
@@ -622,7 +704,19 @@ export function AvatarStudioPage() {
                 </div>
 
                 {activeLive.danmaku_queue.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div
+                    className="studio-scroll-panel"
+                    role="region"
+                    tabIndex={0}
+                    aria-label={t('高优弹幕插播内容')}
+                    style={{
+                      maxBlockSize: 220,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      paddingInlineEnd: 4,
+                    }}
+                  >
                     {activeLive.danmaku_queue.map((dm) => (
                       <div key={dm.id} style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
                         {`[P${dm.priority}] ${dm.author}: ${dm.content}`}
@@ -634,6 +728,58 @@ export function AvatarStudioPage() {
             )}
           </StudioCard>
         </div>
+      )}
+
+      {detailJob && (
+        <StudioDialog
+          title={`${t('成片任务详情')} · ${detailJob.id}`}
+          width={720}
+          onClose={() => setDetailJob(null)}
+        >
+          <div data-testid="avatar-job-detail-dialog">
+            <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <StudioTag tone="success">{detailJob.engine_mode}</StudioTag>
+                <StudioTag>{`${detailJob.resolution} / ${detailJob.fps}fps`}</StudioTag>
+                <StudioTag>{detailJob.status}</StudioTag>
+                {detailJob.ai_watermark_applied && <StudioTag tone="warning">{t('强制 AI 生成水印')}</StudioTag>}
+              </div>
+              <dl className="studio-detail-kv">
+                <div className="studio-detail-kv-item">
+                  <dt>{t('任务编号')}</dt>
+                  <dd className="studio-mono">{detailJob.id}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('创建时间')}</dt>
+                  <dd className="studio-tabular">
+                    {detailJob.created_at ? formatDate(detailJob.created_at) : '—'}
+                  </dd>
+                </div>
+              </dl>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                  {t('完整口播文稿')}
+                </span>
+                <div className="studio-detail-prompt-box" data-testid="avatar-job-detail-script">
+                  {detailJob.script_text}
+                </div>
+              </div>
+              {detailJob.output_url && isRenderableMediaUrl(detailJob.output_url) && (
+                <video
+                  controls
+                  crossOrigin="use-credentials"
+                  src={resolveMediaUrl(detailJob.output_url)}
+                  style={{ width: '100%', maxHeight: 280, borderRadius: 8 }}
+                />
+              )}
+            </div>
+            <div className="studio-dialog-actions">
+              <StudioButton size="small" onClick={() => setDetailJob(null)}>
+                {t('关闭')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
       )}
     </div>
   )

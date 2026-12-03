@@ -52,7 +52,7 @@ export function findActivePreviewAtTime(
     for (const tr of tracks) {
       if (tr.kind !== kind || tr.muted) continue
       const match = tr.clips.find(
-        (c) => playheadMs >= c.start_ms && playheadMs <= c.start_ms + c.duration_ms,
+        (c) => playheadMs >= c.start_ms && playheadMs < c.start_ms + c.duration_ms,
       )
       if (match) return match
     }
@@ -102,8 +102,10 @@ export class TimelinePreviewAudioEngine {
     let src = currentSrc
     if (!el || src !== url) {
       if (el) el.pause()
-      el = new Audio(url)
-      el.crossOrigin = 'use-credentials'
+      el = new Audio()
+      if (clip.media_url?.startsWith('/api/v1/media/')) el.crossOrigin = 'use-credentials'
+      el.preload = 'metadata'
+      el.src = url
       src = url
     }
     el.volume = Math.max(0, Math.min(1, (clip.volume ?? 1) * volumeMultiplier))

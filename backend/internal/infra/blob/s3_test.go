@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -167,5 +168,55 @@ func TestOpenFromEnvLocalAndS3(t *testing.T) {
 	st, kind, err = OpenFromEnv(t.TempDir())
 	if err != nil || kind != "s3" || st == nil {
 		t.Fatalf("expected s3 store, got kind=%q err=%v", kind, err)
+	}
+}
+
+func TestS3StoreProbeAndCanonicalHost(t *testing.T) {
+	if got := canonicalHostForSign(&url.URL{Scheme: "http", Host: "silo.local:80"}); got != "silo.local" {
+		t.Fatalf("expected :80 stripped, got %q", got)
+	}
+	if got := canonicalHostForSign(&url.URL{Scheme: "https", Host: "silo.local:443"}); got != "silo.local" {
+		t.Fatalf("expected :443 stripped, got %q", got)
+	}
+	if got := canonicalHostForSign(&url.URL{Scheme: "http", Host: "minio:9000"}); got != "minio:9000" {
+		t.Fatalf("expected :9000 preserved, got %q", got)
+	}
+
+	var headStatus int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/studio-assets" {
+			t.Fatalf("unexpected probe request %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(headStatus)
+	}))
+	defer srv.Close()
+
+	store, err := NewS3Store(S3Config{
+		Endpoint:          srv.URL,
+		Bucket:            "studio-assets",
+		AccessKey:         "AKIA_TEST",
+		SecretKey:         "SECRET_TEST",
+		UsePathStyle:      true,
+		AllowLoopbackHTTP: true,
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("NewS3Store failed: %v", err)
+	}
+
+	headStatus = http.StatusOK
+	if err := store.Probe(context.Background()); err != nil {
+		t.Fatalf("expected nil on 200 probe, got %v", err)
+	}
+
+	headStatus = http.StatusNotFound
+	if err := store.Probe(context.Background()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist on 404 probe, got %v", err)
+	}
+
+	headStatus = http.StatusForbidden
+	err = store.Probe(context.Background())
+	var stErr *StatusError
+	if !errors.As(err, &stErr) || stErr.StatusCode != http.StatusForbidden || ClassifyError(err) != "access_denied" {
+		t.Fatalf("expected 403 StatusError / access_denied, got %v", err)
 	}
 }

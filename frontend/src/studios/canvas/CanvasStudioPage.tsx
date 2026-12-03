@@ -1442,7 +1442,7 @@ export function CanvasStudioPage() {
         <MaskInpaintModal
           nodeTitle={inpaintingNode.title || inpaintingNode.id}
           imageUrl={resolveMediaUrl(
-            String(inpaintingNode.data_json?.asset_url ?? inpaintingNode.data_json?.image_url ?? ''),
+            String(inpaintingNode.data_json?.asset_url || inpaintingNode.data_json?.image_url || inpaintingNode.data_json?.original_asset_url || ''),
           )}
           defaultPrompt={prompt}
           busy={busy}

@@ -1,4 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { PNG } from 'pngjs'
+
+const heroImage = new PNG({ width: 640, height: 512 })
+heroImage.data.fill(255)
+const heroSrc = `data:image/png;base64,${PNG.sync.write(heroImage).toString('base64')}`
+const previewVideo = readFileSync(new URL('../../docs/demo/synthetic-demo.mp4', import.meta.url))
 
 const ADMIN_SESSION = {
   authenticated: true,
@@ -34,12 +41,36 @@ const ADMIN_SESSION = {
 }
 
 async function mockStudioApis(page: Page) {
+  let directorTurns = 0
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     const path = url.pathname
     const method = req.method().toUpperCase()
 
+    if (path === '/api/v1/copilot/runs' && method === 'POST') {
+      const request = req.postDataJSON()
+      directorTurns++
+      if (directorTurns === 2) expect(request.history_run_ids).toEqual(['director_e2e_1'])
+      return route.fulfill({ json: {
+        id: `director_e2e_${directorTurns}`, status: 'completed', studio_domain: 'image',
+        workspace_id: 'ws_e2e', prompt: request.prompt,
+        output_text: directorTurns === 1 ? '请选择海报画幅。' : '采用竖版海报构图。',
+      } })
+    }
+    if (path === '/api/v1/media/editor-preview.mp4') {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers().range ?? '')
+      const start = Number(range?.[1] ?? 0)
+      const end = range?.[2] ? Math.min(Number(range[2]), previewVideo.length - 1) : previewVideo.length - 1
+      const headers: Record<string, string> = {
+        'Access-Control-Allow-Origin': 'http://127.0.0.1:4173',
+        'Access-Control-Allow-Credentials': 'true',
+        'Accept-Ranges': 'bytes',
+      }
+      if (range) headers['Content-Range'] = `bytes ${start}-${end}/${previewVideo.length}`
+      return route.fulfill({ status: range ? 206 : 200, body: previewVideo.subarray(start, end + 1),
+        contentType: 'video/mp4', headers })
+    }
     if (path === '/api/v1/auth/session') {
       return route.fulfill({ json: ADMIN_SESSION })
     }
@@ -148,7 +179,7 @@ async function mockStudioApis(page: Page) {
               width: 280,
               height: 220,
               locked: false,
-              data_json: { asset_name: 'hero.png' },
+              data_json: { asset_name: 'hero.png', asset_url: heroSrc },
               created_at: '',
               updated_at: '',
             },
@@ -311,6 +342,10 @@ async function mockStudioApis(page: Page) {
       })
     }
 
+    if (path === '/api/v1/drama/episodes/ep_e2e_llm/push-editor' && method === 'POST') {
+      return route.fulfill({ status: 201, json: { editor_project_id: 'ed_e2e', clips_count: 1 } })
+    }
+
     // Editor APIs
     const editorProj = {
       id: 'ed_e2e',
@@ -332,7 +367,7 @@ async function mockStudioApis(page: Page) {
             {
               id: 'vc1',
               label: 'E2E 开场画面',
-              media_url: 's3://studio/v.mp4',
+              media_url: '/api/v1/media/editor-preview.mp4',
               start_ms: 0,
               duration_ms: 4000,
               trim_in_ms: 0,
@@ -353,6 +388,9 @@ async function mockStudioApis(page: Page) {
     }
     if (path === '/api/v1/editor/projects/ed_e2e') {
       return route.fulfill({ json: editorProj })
+    }
+    if (path === '/api/v1/editor/projects/ed_e2e/rough-cut' && method === 'POST') {
+      return route.fulfill({ status: 201, json: { ...editorProj, id: 'ed_ai_rough_cut', title: 'E2E AI 粗剪' } })
     }
     if (path === '/api/v1/editor/projects/ed_e2e/export/jianying') {
       return route.fulfill({
@@ -444,7 +482,10 @@ test('PC desktop studios interactive workflows & OBS clean window', async ({ pag
 
   await expect(page.getByText('Hero Artboard')).toBeVisible()
   await page.getByRole('button', { name: '局部重绘' }).click()
-  await expect(page.getByTestId('inpaint-mask-canvas')).toBeVisible()
+  const mask = page.getByTestId('inpaint-mask-canvas')
+  await expect(mask).toHaveAttribute('width', '640')
+  await mask.click({ position: { x: 60, y: 60 } })
+  await page.getByLabel('重绘提示词').fill('将杯沿改为银色')
   await page.getByRole('button', { name: '提交局部重绘' }).click()
   await expect(page.getByText(/task_inpaint_e2e/)).toBeVisible()
 
@@ -454,6 +495,13 @@ test('PC desktop studios interactive workflows & OBS clean window', async ({ pag
   await page.getByText('商业产品主视觉').click()
   await page.getByRole('button', { name: '生成图像' }).click()
   await expect(page.getByText('tsk_e2e_img')).toBeVisible()
+  await page.getByText('AI 导演', { exact: true }).click()
+  await page.getByLabel('导演指令').fill('请设计一张产品海报')
+  await page.getByRole('button', { name: '发送给 AI 导演' }).click()
+  await expect(page.getByText('请选择海报画幅。')).toBeVisible()
+  await page.getByLabel('回复 AI 导演').fill('竖版')
+  await page.getByRole('button', { name: '发送给 AI 导演' }).click()
+  await expect(page.getByText('采用竖版海报构图。')).toBeVisible()
 
   // 2. Audio Studio: Waveform Canvas + Push to Editor
   await page.goto('/studio/audio')
@@ -464,7 +512,18 @@ test('PC desktop studios interactive workflows & OBS clean window', async ({ pag
 
   // 3. Editor Studio: Live Preview Canvas + Jianying Zip export
   await page.goto('/studio/editor')
-  await expect(page.getByTestId('editor-preview-canvas')).toBeVisible()
+  const editorVideo = page.locator('.studio-editor-viewport video')
+  await expect(editorVideo).toBeVisible()
+  await expect.poll(() => editorVideo.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(2)
+  await page.getByRole('button', { name: '播放时间轴' }).click()
+  await expect.poll(() => editorVideo.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0.05)
+  await page.getByRole('button', { name: '暂停预监' }).click()
+  const playhead = page.getByRole('slider', { name: '时间轴播放指针' })
+  await playhead.fill('3990')
+  await page.getByRole('button', { name: '播放时间轴' }).click()
+  await expect(playhead).toHaveValue('4000')
+  await expect(page.getByRole('button', { name: '播放时间轴' })).toBeVisible()
+  await expect(editorVideo).toBeVisible()
   await page.getByRole('button', { name: '导出剪映草稿包' }).click()
   await expect(page.getByText(/已生成剪映专业版草稿压缩包/)).toBeVisible()
 
@@ -474,6 +533,11 @@ test('PC desktop studios interactive workflows & OBS clean window', async ({ pag
   await page.getByLabel('输入简单场景创意').fill('空间站深夜能源异常警报')
   await page.getByRole('button', { name: 'LLM 一键生成剧本与全套分镜' }).click()
   await expect(page.getByText('#1 E2E 自动分镜 1')).toBeVisible()
+  await expect(page.getByRole('button', { name: /批量生成对白配音/ })).toBeEnabled()
+  await page.getByRole('button', { name: '一键推送至剪辑台' }).click()
+  await expect(page).toHaveURL(/\/studio\/editor\?project=ed_e2e$/)
+  await page.getByRole('button', { name: '一键 AI 剪辑' }).click()
+  await expect(page.getByText('AI 粗剪已保存，可播放预览')).toBeVisible()
 
   // 4. Avatar Studio + Chromeless OBS Clean Stage
   await page.goto('/studio/avatar')

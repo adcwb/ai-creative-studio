@@ -222,6 +222,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/editor/projects", handleCreateEditorProject(cfg.EditorService))
 	mux.HandleFunc("GET /api/v1/editor/projects/{id}", handleGetEditorProject(cfg.EditorService))
 	mux.HandleFunc("PUT /api/v1/editor/projects/{id}", handleUpdateEditorProject(cfg.EditorService))
+	mux.HandleFunc("POST /api/v1/editor/projects/{id}/rough-cut", handleEditorRoughCut(cfg.EditorService))
 	mux.HandleFunc("POST /api/v1/editor/projects/{id}/render", handleTriggerEditorRender(cfg.EditorService))
 	mux.HandleFunc("GET /api/v1/editor/projects/{id}/export/jianying", handleExportJianYingDraft(cfg.EditorService))
 

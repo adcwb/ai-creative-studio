@@ -445,7 +445,21 @@ FROM agent_copilot_runs WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2`, use
 		}
 		out = append(out, *run)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].Status != agentic.RunInterrupted {
+			continue
+		}
+		run, err := r.GetCopilotRun(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].PendingInterrupt = run.PendingInterrupt
+	}
+	return out, nil
 }
 
 func (r *AgentRepo) UpdateCopilotRunState(ctx context.Context, runID string, status agentic.RunStatus, events []agentic.CopilotEvent, outputText, errCode string, updatedAt time.Time) error {

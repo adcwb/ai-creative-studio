@@ -1,8 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../../design-system/StudioTheme'
 import { DramaStudioPage } from './DramaStudioPage'
+
+function EditorDestination() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  return <><div>{location.pathname}{location.search}</div><button onClick={() => navigate(-1)}>返回漫剧工坊</button></>
+}
 
 function renderDramaPage() {
   return render(
@@ -11,6 +17,7 @@ function renderDramaPage() {
         <Routes>
           <Route element={<Outlet context={{ activeWorkspace: { id: 'ws_demo', name: 'Demo' } }} />}>
             <Route path="/studio/drama" element={<DramaStudioPage />} />
+            <Route path="/studio/editor" element={<EditorDestination />} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -278,7 +285,7 @@ describe('DramaStudioPage', () => {
     await waitFor(() => expect(screen.getByText(/全景 · 平视 · 缓慢推进 · 逆光轮廓光/)).toBeTruthy())
 
     // Generate image & video shot candidates separately
-    fireEvent.click(screen.getByRole('button', { name: '生成首尾帧' }))
+    fireEvent.click(screen.getByRole('button', { name: /批量生成分镜图/ }))
     await waitFor(() => expect(screen.getByText(/1 组候选生成/)).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '生成镜头视频' }))
     await waitFor(() =>
@@ -295,12 +302,10 @@ describe('DramaStudioPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '连续性冲突检查' }))
     await waitFor(() => expect(screen.getByText(/连续性检查通过/)).toBeTruthy())
 
-    // Push to Editor
-    const pushEditorBtn = await waitFor(() =>
-      screen.getByRole('button', { name: /一键推送至剪辑台/ }),
-    )
-    fireEvent.click(pushEditorBtn)
-    await waitFor(() => expect(screen.getByText(/ed_proj_88/)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /一键推送至剪辑台/ }))
+    expect(await screen.findByText('/studio/editor?project=ed_proj_88')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '返回漫剧工坊' }))
+    await screen.findByText('#1 推进全景')
 
     // LLM one-click scene -> script + storyboard generation
     fireEvent.change(screen.getByLabelText('输入简单场景创意'), {

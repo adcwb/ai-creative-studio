@@ -1272,3 +1272,100 @@ func TestWithOriginSetsVaryOriginWithoutOriginHeader(t *testing.T) {
 		t.Fatalf("expected Content-Range exposed, got %q", recOrigin.Header().Get("Access-Control-Expose-Headers"))
 	}
 }
+
+type failingPutBlobAdapter struct{}
+
+func (failingPutBlobAdapter) PutStream(context.Context, string, io.Reader, string) (assetapp.BlobObjectInfo, error) {
+	return assetapp.BlobObjectInfo{}, fmt.Errorf("dial tcp: lookup mino: no such host")
+}
+
+func (failingPutBlobAdapter) GetStream(context.Context, string) (io.ReadCloser, error) {
+	return nil, os.ErrNotExist
+}
+
+func (failingPutBlobAdapter) Stat(context.Context, string) (assetapp.BlobObjectInfo, error) {
+	return assetapp.BlobObjectInfo{}, os.ErrNotExist
+}
+
+func (failingPutBlobAdapter) Delete(context.Context, string) error { return nil }
+
+func TestUploadPartBlobFailureReturnsAssetStorageErrorHTTP(t *testing.T) {
+	repo := newHTTPMockRepo()
+	hasher, err := crypto.NewArgon2HasherWithParams(crypto.Argon2Params{
+		Memory: 4096, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.seedSuperAdmin(t, hasher)
+
+	iamSvc := iamapp.NewService(repo, hasher, httpTestTokens{}, HashSessionToken, iamapp.Config{
+		SessionTTL: SessionCookieTTL,
+	})
+	assetStore := newHTTPAssetUploadStore()
+	assetSvc := assetapp.NewService(assetStore, httpTestTokens{})
+	assetSvc.SetBlobTransfer(failingPutBlobAdapter{})
+
+	router := NewRouter(RouterConfig{
+		HealthService:  healthapp.NewService("v2-test", nil),
+		IAMService:     iamSvc,
+		AssetService:   assetSvc,
+		TrustedOrigins: testTrustedOrigins(t),
+		SecureCookie:   false,
+	})
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"identifier":"admin@corp.test","password":"super-admin-password-2026"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	router.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == SessionCookieName {
+			sessionCookie = c
+		}
+	}
+	var sess iamapp.SessionPayload
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &sess)
+
+	initReq := httptest.NewRequest(http.MethodPost, "/api/v1/assets/uploads", strings.NewReader(
+		`{"workspace_id":"ws_demo","scope":"self","kind":"image","name":"broken.png","filename":"broken.png","total_size":4,"chunk_size":4}`,
+	))
+	initReq.Header.Set("Content-Type", "application/json")
+	initReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+	initReq.AddCookie(sessionCookie)
+	initRec := httptest.NewRecorder()
+	router.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusCreated {
+		t.Fatalf("init failed: %d %s", initRec.Code, initRec.Body.String())
+	}
+	var detail asset.UploadSessionDetail
+	_ = json.Unmarshal(initRec.Body.Bytes(), &detail)
+
+	putReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/v1/assets/uploads/%s/parts/1", detail.Session.ID), strings.NewReader("test"))
+	putReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+	putReq.AddCookie(sessionCookie)
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected HTTP 500, got %d %s", putRec.Code, putRec.Body.String())
+	}
+	var errResp struct {
+		Error struct {
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+			Category string `json:"category"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(putRec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("unmarshal error body failed: %v", err)
+	}
+	if errResp.Error.Code != "storage_error" || errResp.Error.Category != "storage" {
+		t.Fatalf("unexpected error metadata: %+v", errResp.Error)
+	}
+	if !strings.Contains(errResp.Error.Message, "对象存储") || strings.Contains(errResp.Error.Message, "模型与算力目录") {
+		t.Fatalf("expected asset storage message without catalog cross-domain wording, got %q", errResp.Error.Message)
+	}
+}

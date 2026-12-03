@@ -38,7 +38,7 @@ func writeDramaError(w http.ResponseWriter, err error) {
 		writeIAMError(w, err)
 		return
 	}
-	writeCatalogError(w, err)
+	writeDomainStorageError(w, err, "漫剧存储或数据库写入失败")
 }
 
 func handleListDramaSeries(svc *dramaapp.Service) http.HandlerFunc {

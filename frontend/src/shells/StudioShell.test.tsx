@@ -58,12 +58,31 @@ const superAdminSession: SessionPayload = {
   is_super_admin: true,
 }
 
+function setMockViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: width,
+  })
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: width <= 1024 && query.includes('1024'),
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+
 function renderShell(session: SessionPayload, initialPath = '/studio') {
   useSessionStore.setState({ status: 'ready', session, error: undefined })
   useShellStore.setState({
     paletteOpen: false,
     assetDrawerOpen: false,
     inspectorCollapsed: false,
+    inspectorTouchedByUser: false,
     inspectorTab: 'copilot',
     workspaceId: null,
   })
@@ -84,6 +103,7 @@ function renderShell(session: SessionPayload, initialPath = '/studio') {
 describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer', () => {
   beforeEach(() => {
     localStorage.clear()
+    setMockViewportWidth(1440)
   })
 
   it('hides ADM digital human icon and /admin entry from regular designers', () => {
@@ -223,6 +243,7 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
       paletteOpen: false,
       assetDrawerOpen: false,
       inspectorCollapsed: false,
+      inspectorTouchedByUser: false,
       inspectorTab: 'copilot',
       workspaceId: null,
     })
@@ -255,5 +276,19 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
       '旗舰钛金属耳机海报提示词',
     )
     expect(mountCount).toBe(1)
+  })
+
+  it('defaults AI Director panel collapsed on <=1024px viewports while preserving manual expand', () => {
+    setMockViewportWidth(768)
+    renderShell(designerSession)
+
+    expect(screen.queryByTestId('ai-copilot-panel')).toBeNull()
+    expect(screen.queryByTestId('inspector-collapse-btn')).toBeNull()
+    expect(screen.getByTestId('inspector-expand-btn')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('inspector-expand-btn'))
+    expect(screen.getByTestId('ai-copilot-panel')).toBeTruthy()
+    expect(screen.getByTestId('inspector-collapse-btn')).toBeTruthy()
+    expect(useShellStore.getState().inspectorTouchedByUser).toBe(true)
   })
 })

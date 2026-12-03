@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/editorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
@@ -36,7 +37,7 @@ func writeEditorError(w http.ResponseWriter, err error) {
 		writeIAMError(w, err)
 		return
 	}
-	writeCatalogError(w, err)
+	writeDomainStorageError(w, err, "剪辑工程存储或数据库写入失败")
 }
 
 func handleListEditorProjects(svc *editorapp.Service) http.HandlerFunc {
@@ -120,6 +121,26 @@ func handleUpdateEditorProject(svc *editorapp.Service) http.HandlerFunc {
 			return
 		}
 		WriteJSON(w, http.StatusOK, updated)
+	}
+}
+
+func handleEditorRoughCut(svc *editorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireEditorService(w, svc) {
+			return
+		}
+		actor, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+		project, err := svc.CreateRoughCut(r.Context(), actor, r.PathValue("id"))
+		if err != nil {
+			writeEditorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, project)
 	}
 }
 

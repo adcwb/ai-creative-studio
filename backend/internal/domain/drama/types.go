@@ -131,12 +131,13 @@ type ContinuityConflict struct {
 }
 
 type PushTimelineClip struct {
-	ShotID      string `json:"shot_id"`
-	Title       string `json:"title"`
-	MediaURL    string `json:"media_url"`
-	DurationMS  int    `json:"duration_ms"`
-	Dialogue    string `json:"dialogue,omitempty"`
-	VoiceID     string `json:"voice_id,omitempty"`
-	AspectRatio string `json:"aspect_ratio"`
-	SequenceNo  int    `json:"sequence_no"`
+	ShotID        string `json:"shot_id"`
+	Title         string `json:"title"`
+	MediaURL      string `json:"media_url"`
+	DurationMS    int    `json:"duration_ms"`
+	Dialogue      string `json:"dialogue,omitempty"`
+	VoiceID       string `json:"voice_id,omitempty"`
+	AspectRatio   string `json:"aspect_ratio"`
+	SequenceNo    int    `json:"sequence_no"`
+	VoiceAudioURL string `json:"voice_audio_url,omitempty"`
 }

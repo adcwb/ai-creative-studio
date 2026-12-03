@@ -87,7 +87,27 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 	}
 
 	if executor != nil {
-		res, latencyMS, execErr := executor(ctx, task)
+		execCtx, cancel := context.WithCancel(ctx)
+		leaseDone := make(chan struct{})
+		go func() {
+			defer close(leaseDone)
+			tick := time.NewTicker(time.Minute)
+			defer tick.Stop()
+			for {
+				select {
+				case <-execCtx.Done():
+					return
+				case now := <-tick.C:
+					if err := store.RenewTaskLease(execCtx, task.ID, leaseToken, 4*time.Minute, now); err != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		res, latencyMS, execErr := executor(execCtx, task)
+		cancel()
+		<-leaseDone
 		if latencyMS <= 0 {
 			latencyMS = 42
 		}
@@ -232,9 +252,21 @@ func run(parent context.Context) (resultErr error) {
 		slog.Warn("worker blob store unavailable; generated images will keep upstream URLs", "error", blobErr)
 	} else {
 		slog.Info("worker blob storage ready", "backend", blobBackend)
+		if prober, ok := blobStore.(interface{ Probe(context.Context) error }); ok && blobBackend == "s3" {
+			probeCtx, cancelProbe := context.WithTimeout(ctx, 5*time.Second)
+			if probeErr := prober.Probe(probeCtx); probeErr != nil {
+				slog.Warn("s3 bucket probe failed; verify BLOB_S3_ENDPOINT, BLOB_S3_BUCKET, and credentials", "backend", blobBackend, "reason", blob.ClassifyError(probeErr))
+			}
+			cancelProbe()
+		}
 	}
 
-	imageHTTPClient := &http.Client{Timeout: 180 * time.Second}
+	imageHTTPClient := &http.Client{Timeout: 180 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return netguard.ValidateOutboundEndpoint(req.URL.String())
+	}}
 	executor := buildLiveTaskExecutorWithStore(catalogService, imageHTTPClient, blobStore, blobBackend)
 
 	component = "serve"
@@ -405,25 +437,28 @@ func buildLiveTaskExecutorWithStore(
 
 		slotLooksLikeImage := isImageGenerationSlotCode(task.SlotCode)
 		slotLooksLikeVideo := isVideoGenerationSlotCode(task.SlotCode)
+		extra := taskPayloadExtra(task.Payload)
+		shotVoice := task.SlotCode == "audio.tts_clone" && extra["kind"] == "audio"
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 		if err != nil {
 			if slotLooksLikeImage {
 				return nil, 1, fmt.Errorf("图像任务无法解析模型配置: %w", err)
 			}
-			if slotLooksLikeVideo {
+			if slotLooksLikeVideo || shotVoice {
 				return nil, 1, fmt.Errorf("视频任务无法解析模型配置: %w", err)
 			}
 			return nil, 0, nil
 		}
 		if execSlot == nil {
-			if slotLooksLikeVideo {
+			if slotLooksLikeVideo || shotVoice {
 				return nil, 1, errors.New("视频生成槽位未绑定可用模型，无法生成视频产物")
 			}
 			return nil, 0, nil
 		}
 		mod := execSlot.Capability.Modality
-		if mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo {
-			return nil, 1, errors.New("当前 Worker 尚未接入视频模型直连执行，请改用图像分镜生成槽位或配置外部视频适配器")
+		isVideoTask := mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo
+		if isVideoTask && !strings.HasPrefix(execSlot.Model.ModelCode, "wan3.0-video") {
+			return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 视频模型")
 		}
 		var isImageTask bool
 		switch mod {
@@ -434,7 +469,7 @@ func buildLiveTaskExecutorWithStore(
 		default:
 			isImageTask = false
 		}
-		if !isImageTask {
+		if !isImageTask && !isVideoTask && !shotVoice {
 			return nil, 0, nil
 		}
 		if execSlot.Provider.HasCredential && strings.TrimSpace(execSlot.APIKey) == "" {
@@ -453,7 +488,62 @@ func buildLiveTaskExecutorWithStore(
 		}
 
 		started := time.Now()
-		res, genErr := providers.GenerateImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req)
+		for i, ref := range req.ReferenceURLs {
+			media, err := modelImageInput(ctx, blobStore, ref)
+			if err != nil {
+				return nil, 1, err
+			}
+			req.ReferenceURLs[i] = media
+		}
+		if isVideoTask || shotVoice {
+			if blobStore == nil {
+				return nil, 1, errors.New("保存漫剧素材需要对象存储")
+			}
+			kind := "video"
+			var mediaURL string
+			var err error
+			if shotVoice {
+				kind = "audio"
+				voice, _ := extra["voice_id"].(string)
+				if voice == "" {
+					voice = "Cherry"
+				}
+				mediaURL, err = providers.GenerateShotVoice(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
+			} else {
+				params, _ := task.Payload["params"].(map[string]any)
+				if params == nil {
+					params = task.Payload
+				}
+				seconds, _ := params["duration_seconds"].(float64)
+				firstFrame, _ := extra["first_frame"].(bool)
+				mediaURL, err = providers.GenerateShotVideo(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req, int(seconds), firstFrame)
+			}
+			if err != nil {
+				return nil, int(time.Since(started).Milliseconds()), err
+			}
+			media, err := persistGeneratedMedia(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, mediaURL, kind)
+			if err != nil {
+				return nil, int(time.Since(started).Milliseconds()), err
+			}
+			storedURL := "/api/v1/media/" + media.Key
+			return map[string]any{"media_url": storedURL, "output_url": storedURL, "model_code": execSlot.Model.ModelCode, "storage_key": media.Key, "storage_backend": blobBackend}, int(time.Since(started).Milliseconds()), nil
+		}
+		var res *providers.ImageGenResult
+		var genErr error
+		model := execSlot.Model.ModelCode
+		qwenCutout := mod == catalog.ModalityImageCutout && strings.HasPrefix(model, "qwen-image")
+		if mod == catalog.ModalityImageInpaint || task.SlotCode == "canvas.image_inpaint" {
+			req.MaskData, _ = extra["mask_data"].(string)
+			res, genErr = providers.GenerateMaskedImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
+		} else {
+			if qwenCutout {
+				req.Prompt = "Preserve the original foreground subject and framing. Replace only the background with flat pure chroma green (#00FF00), including the edges, without shadows or gradients."
+			}
+			res, genErr = providers.GenerateImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
+			if genErr == nil && qwenCutout {
+				res.MediaURL, genErr = keyCutoutBackground(ctx, httpClient, res.MediaURL)
+			}
+		}
 		latencyMS := int(time.Since(started).Milliseconds())
 		if latencyMS <= 0 {
 			latencyMS = 1
@@ -593,6 +683,15 @@ func persistGeneratedImage(
 		ext,
 	)
 	return store.PutStream(ctx, key, bytes.NewReader(imgBytes), contentType)
+}
+
+func taskPayloadExtra(payload map[string]any) map[string]any {
+	if params, ok := payload["params"].(map[string]any); ok {
+		extra, _ := params["extra"].(map[string]any)
+		return extra
+	}
+	extra, _ := payload["extra"].(map[string]any)
+	return extra
 }
 
 func extractImageRequestFromPayload(payload map[string]any) providers.ImageGenRequest {

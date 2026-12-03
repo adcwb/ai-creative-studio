@@ -400,3 +400,40 @@ LIMIT $2`, seriesID, limit)
 	}
 	return out, rows.Err()
 }
+
+func (r *DramaRepo) AppendShotCandidate(ctx context.Context, episodeID, shotID string, candidate drama.ShotCandidate) (*drama.Shot, error) {
+	raw, err := json.Marshal([]drama.ShotCandidate{candidate})
+	if err != nil {
+		return nil, err
+	}
+	row := r.pool.QueryRow(ctx, `
+UPDATE drama_shots
+SET candidates_json = (CASE WHEN jsonb_typeof(candidates_json) = 'array' THEN candidates_json ELSE '[]'::jsonb END) || $3::jsonb,
+    status = CASE WHEN status = 'ready' THEN status ELSE 'queued' END,
+    updated_at = clock_timestamp()
+WHERE episode_id = $1 AND id = $2
+RETURNING id, episode_id, sequence_no, source_paragraph_id, title, ten_elements_json, pinned_assets_json, candidates_json, selected_candidate_id, status, created_at, updated_at`, episodeID, shotID, raw)
+	shot, err := scanDramaShot(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, drama.ErrNotFound("分镜镜头不存在")
+	}
+	return shot, err
+}
+
+func (r *DramaRepo) UpdateShotCandidates(ctx context.Context, shot drama.Shot, expected time.Time) (*drama.Shot, error) {
+	raw, err := json.Marshal(shot.Candidates)
+	if err != nil {
+		return nil, err
+	}
+	row := r.pool.QueryRow(ctx, `
+UPDATE drama_shots
+SET candidates_json=$3::jsonb, selected_candidate_id=$4, status=$5, updated_at=clock_timestamp()
+WHERE episode_id=$1 AND id=$2 AND updated_at=$6
+RETURNING id, episode_id, sequence_no, source_paragraph_id, title, ten_elements_json, pinned_assets_json, candidates_json, selected_candidate_id, status, created_at, updated_at`,
+		shot.EpisodeID, shot.ID, raw, shot.SelectedCandidateID, shot.Status, expected)
+	result, err := scanDramaShot(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, drama.ErrConflict("conflict", "镜头候选已更新，请刷新后重试")
+	}
+	return result, err
+}

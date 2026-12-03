@@ -651,19 +651,23 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 		return nil, canvas.NewError(503, "provider_not_ready", "任务调度网关未就绪")
 	}
 	slot := strings.TrimSpace(req.SlotCode)
-	if slot == "" {
-		if req.Mode == "cutout" {
-			slot = "canvas.image_cutout"
-		} else {
-			slot = "canvas.image_inpaint"
-		}
+	expectedSlot := "canvas.image_inpaint"
+	if req.Mode == "cutout" {
+		expectedSlot = "canvas.image_cutout"
 	}
+	if slot != "" && slot != expectedSlot {
+		return nil, canvas.ErrInvalidInput("slot_code", "请选择与当前图像操作匹配的业务槽位")
+	}
+	slot = expectedSlot
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" && req.Mode == "cutout" {
-		prompt = "remove background, isolate main subject cleanly"
+		prompt = "Remove the background and preserve the main subject with a transparent background."
 	}
 	if req.Mode == "inpaint" && prompt == "" {
 		return nil, canvas.ErrInvalidInput("prompt", "局部重绘必须输入替换内容提示词")
+	}
+	if req.Mode == "inpaint" && !strings.HasPrefix(req.MaskData, "data:image/png;base64,") {
+		return nil, canvas.ErrInvalidInput("mask_data", "请在原图上涂抹需要重绘的区域")
 	}
 	idem, err := s.newID("inp_")
 	if err != nil {

@@ -192,13 +192,15 @@ func buildOpenAIRequestBody(modelCode string, input []*schema.Message, tools []*
 			if ti == nil {
 				continue
 			}
-			toolsPayload = append(toolsPayload, map[string]any{
-				"type": "function",
-				"function": map[string]any{
-					"name":        ti.Name,
-					"description": ti.Desc,
-				},
-			})
+			fn := map[string]any{"name": ti.Name, "description": ti.Desc}
+			if ti.ParamsOneOf != nil {
+				params, err := ti.ParamsOneOf.ToJSONSchema()
+				if err != nil {
+					return nil, err
+				}
+				fn["parameters"] = params
+			}
+			toolsPayload = append(toolsPayload, map[string]any{"type": "function", "function": fn})
 		}
 		if len(toolsPayload) > 0 {
 			bodyMap["tools"] = toolsPayload

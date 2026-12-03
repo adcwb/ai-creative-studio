@@ -25,7 +25,7 @@ func subjectFromRequest(r *http.Request) (iam.SubjectContext, []string, bool) {
 	return resolved.Subject, resolved.User.RoleCodes, true
 }
 
-func writeCatalogError(w http.ResponseWriter, err error) {
+func writeDomainStorageError(w http.ResponseWriter, err error, fallbackMessage string) {
 	if err == nil {
 		return
 	}
@@ -43,7 +43,11 @@ func writeCatalogError(w http.ResponseWriter, err error) {
 		writeIAMError(w, err)
 		return
 	}
-	WriteError(w, http.StatusInternalServerError, "storage_error", "模型与算力目录处理失败")
+	WriteError(w, http.StatusInternalServerError, "storage_error", fallbackMessage)
+}
+
+func writeCatalogError(w http.ResponseWriter, err error) {
+	writeDomainStorageError(w, err, "模型与算力目录处理失败")
 }
 
 func handleListProviders(svc *catalogapp.Service) http.HandlerFunc {

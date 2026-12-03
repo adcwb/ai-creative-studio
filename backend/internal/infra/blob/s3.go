@@ -28,6 +28,42 @@ const (
 	defaultS3Region = "us-east-1"
 )
 
+// StatusError records a non-2xx S3 HTTP status and optional bounded XML S3 error code.
+type StatusError struct {
+	Op         string
+	StatusCode int
+	S3Code     string
+}
+
+func (e *StatusError) Error() string {
+	if e.S3Code != "" {
+		return fmt.Sprintf("s3 %s status %d (%s)", e.Op, e.StatusCode, e.S3Code)
+	}
+	return fmt.Sprintf("s3 %s status %d", e.Op, e.StatusCode)
+}
+
+func (e *StatusError) HTTPStatus() int { return e.StatusCode }
+
+func parseS3ErrorCode(body []byte) string {
+	raw := string(body)
+	start := strings.Index(raw, "<Code>")
+	if start < 0 {
+		return ""
+	}
+	rest := raw[start+len("<Code>"):]
+	end := strings.Index(rest, "</Code>")
+	if end <= 0 || end > 64 {
+		return ""
+	}
+	code := strings.TrimSpace(rest[:end])
+	for _, r := range code {
+		if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.') {
+			return ""
+		}
+	}
+	return code
+}
+
 // S3Store implements Store against any S3-compatible object storage (Silo, MinIO, AWS S3, Aliyun OSS, R2)
 // using pure-stdlib AWS Signature Version 4 signing.
 type S3Store struct {
@@ -189,12 +225,48 @@ func (s *S3Store) objectURL(cleanKey string) *url.URL {
 	return &u
 }
 
+func (s *S3Store) bucketURL() *url.URL {
+	basePath := strings.TrimRight(s.endpoint.Path, "/")
+	u := *s.endpoint
+	if s.usePathStyle {
+		u.RawPath = basePath + "/" + awsPercentEncode(s.bucket)
+		u.Path = basePath + "/" + s.bucket
+		return &u
+	}
+	u.Host = s.bucket + "." + s.endpoint.Host
+	if basePath == "" {
+		u.RawPath = "/"
+		u.Path = "/"
+	} else {
+		u.RawPath = basePath
+		u.Path = basePath
+	}
+	return &u
+}
+
+func canonicalHostForSign(u *url.URL) string {
+	host := u.Host
+	h, port, err := net.SplitHostPort(host)
+	if err != nil {
+		return host
+	}
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		if strings.Contains(h, ":") {
+			return "[" + h + "]"
+		}
+		return h
+	}
+	return host
+}
+
 func (s *S3Store) signRequest(req *http.Request, payloadHash string) {
 	now := s.now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
 
-	req.Header.Set("Host", req.URL.Host)
+	signHost := canonicalHostForSign(req.URL)
+	req.Host = signHost
+	req.Header.Set("Host", signHost)
 	req.Header.Set("x-amz-date", amzDate)
 	req.Header.Set("x-amz-content-sha256", payloadHash)
 	if s.sessionToken != "" {
@@ -202,7 +274,7 @@ func (s *S3Store) signRequest(req *http.Request, payloadHash string) {
 	}
 
 	headersToSign := map[string]string{
-		"host":                 req.URL.Host,
+		"host":                 signHost,
 		"x-amz-content-sha256": payloadHash,
 		"x-amz-date":           amzDate,
 	}
@@ -307,8 +379,8 @@ func (s *S3Store) PutStream(ctx context.Context, key string, r io.Reader, conten
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return ObjectInfo{}, fmt.Errorf("s3 PUT %s status %d: %s", cleanKey, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return ObjectInfo{}, &StatusError{Op: "PUT", StatusCode: resp.StatusCode, S3Code: parseS3ErrorCode(snippet)}
 	}
 	return ObjectInfo{
 		Key:         cleanKey,
@@ -338,9 +410,9 @@ func (s *S3Store) GetStream(ctx context.Context, key string) (io.ReadCloser, err
 		return nil, os.ErrNotExist
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("s3 GET %s status %d: %s", cleanKey, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return nil, &StatusError{Op: "GET", StatusCode: resp.StatusCode, S3Code: parseS3ErrorCode(snippet)}
 	}
 	return resp.Body, nil
 }
@@ -366,7 +438,7 @@ func (s *S3Store) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 		return ObjectInfo{}, os.ErrNotExist
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ObjectInfo{}, fmt.Errorf("s3 HEAD %s status %d", cleanKey, resp.StatusCode)
+		return ObjectInfo{}, &StatusError{Op: "HEAD", StatusCode: resp.StatusCode}
 	}
 	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if ct == "" {
@@ -420,9 +492,9 @@ func (s *S3Store) GetRange(ctx context.Context, key string, start, end int64) (i
 		return nil, ObjectInfo{}, ErrInvalidRange
 	}
 	if resp.StatusCode != http.StatusPartialContent && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		_ = resp.Body.Close()
-		return nil, ObjectInfo{}, fmt.Errorf("s3 GET range %s status %d: %s", cleanKey, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return nil, ObjectInfo{}, &StatusError{Op: "GET_RANGE", StatusCode: resp.StatusCode, S3Code: parseS3ErrorCode(snippet)}
 	}
 	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if ct == "" {
@@ -464,8 +536,63 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("s3 DELETE %s status %d: %s", cleanKey, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return &StatusError{Op: "DELETE", StatusCode: resp.StatusCode, S3Code: parseS3ErrorCode(snippet)}
 	}
 	return nil
+}
+
+// Probe verifies bucket reachability and credentials with a signed HEAD bucket request.
+func (s *S3Store) Probe(ctx context.Context) error {
+	targetURL := s.bucketURL()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL.String(), nil)
+	if err != nil {
+		return err
+	}
+	s.signRequest(req, emptySHA256Hex)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return os.ErrNotExist
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &StatusError{Op: "HEAD_BUCKET", StatusCode: resp.StatusCode}
+	}
+	return nil
+}
+
+// ClassifyError maps a blob/storage error into a bounded, non-sensitive diagnostic reason.
+func ClassifyError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return "bucket_or_object_not_found"
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return "permission_denied"
+	}
+	var stErr *StatusError
+	if errors.As(err, &stErr) {
+		switch stErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "access_denied"
+		case http.StatusNotFound:
+			return "bucket_or_object_not_found"
+		default:
+			return "s3_http_error"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return "network_or_dns"
+	}
+	return "storage_io_error"
 }

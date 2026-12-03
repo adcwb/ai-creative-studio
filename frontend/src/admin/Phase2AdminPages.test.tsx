@@ -7,6 +7,8 @@ import { ModelsPage } from './ModelsPage'
 import { ProvidersPage } from './ProvidersPage'
 import { SkillsPage } from './SkillsPage'
 import { SlotsPage } from './SlotsPage'
+import { TasksPage } from './TasksPage'
+import { TaskCenterPanel } from '../copilot/TaskCenterPanel'
 
 function mockFetchJSON(routes: Record<string, unknown>) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -344,5 +346,59 @@ describe('Phase 2 Admin Catalog & Agent Consoles', () => {
         supportsToolCalling: false,
       },
     })
+  })
+
+  it('bounds TasksPage and TaskCenterPanel with pagination and detail dialogs', async () => {
+    const sampleTasks = Array.from({ length: 12 }, (_, idx) => ({
+      id: `tsk_adm_${idx + 1}`,
+      idempotency_key: `idem_${idx + 1}`,
+      user_id: 'u1',
+      dept_id: 'dept_eng',
+      workspace_id: 'ws_demo',
+      slot_code: 'canvas.image_hq',
+      status: idx === 11 ? 'failed' : 'succeeded',
+      priority: 0,
+      payload_json: { params: { prompt: `后台与任务中心长提示词测试记录_${idx + 1}` } },
+      error_message: idx === 11 ? 'worker timeout' : undefined,
+      attempt: 1,
+      max_attempts: 3,
+      created_at: '2026-12-03T01:00:00Z',
+      updated_at: '2026-12-03T01:00:00Z',
+    }))
+
+    mockFetchJSON({
+      '/admin/ops/tasks': { items: sampleTasks },
+      '/admin/ops/usage': { items: [] },
+      '/tasks': { items: sampleTasks },
+    })
+
+    render(
+      <StudioTheme appearance="dark">
+        <MemoryRouter>
+          <TasksPage />
+          <TaskCenterPanel />
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('admin-task-detail-tsk_adm_1')).toBeTruthy())
+    expect(screen.queryByTestId('admin-task-detail-tsk_adm_11')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('admin-task-detail-tsk_adm_1'))
+    await waitFor(() => expect(screen.getByTestId('admin-task-detail-dialog')).toBeTruthy())
+    expect(screen.getByTestId('admin-task-detail-dialog').textContent).toContain(
+      '后台与任务中心长提示词测试记录_1',
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0])
+    await waitFor(() => expect(screen.queryByTestId('admin-task-detail-dialog')).toBeNull())
+
+    await waitFor(() => expect(screen.getByTestId('task-center-detail-tsk_adm_1')).toBeTruthy())
+    expect(screen.queryByTestId('task-center-detail-tsk_adm_9')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('task-center-detail-tsk_adm_1'))
+    await waitFor(() => expect(screen.getByTestId('task-center-detail-dialog')).toBeTruthy())
+    expect(screen.getByTestId('task-center-detail-dialog').textContent).toContain(
+      '后台与任务中心长提示词测试记录_1',
+    )
   })
 })

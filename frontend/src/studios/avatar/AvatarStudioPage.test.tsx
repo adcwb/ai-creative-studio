@@ -272,4 +272,46 @@ describe('AvatarStudioPage', () => {
       expect(img.src).toContain('/api/v1/media/assets/ws_demo/ast_av_1/v1.png')
     })
   })
+
+  it('bounds avatar synthesis jobs with pagination and opens full script detail dialog', async () => {
+    const longScript = '科普长文稿：今日解析高精度光学成像与企业私有大模型在视觉生成链路中的端到端加速原理。'
+    const sampleJobs = Array.from({ length: 8 }, (_, idx) => ({
+      id: `av_job_${idx + 1}`,
+      workspace_id: 'ws_demo',
+      owner_user_id: 'usr_admin',
+      avatar_profile_id: 'av_1',
+      script_text: idx === 0 ? longScript : `口播文稿_${idx + 1}`,
+      engine_mode: 'musetalk_1_5',
+      resolution: '1080p',
+      fps: 25,
+      ai_watermark_applied: true,
+      status: 'succeeded',
+      created_at: '2026-12-03T01:00:00Z',
+      updated_at: '2026-12-03T01:00:00Z',
+    }))
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.includes('/api/v1/avatars/jobs')) {
+        return Response.json({ items: sampleJobs })
+      }
+      return Response.json({ items: [] })
+    }) as typeof fetch
+
+    renderAvatarPage(true)
+
+    await waitFor(() => expect(screen.getByTestId('avatar-job-card-av_job_1')).toBeTruthy())
+    expect(screen.queryByTestId('avatar-job-card-av_job_7')).toBeNull()
+    expect(screen.getByTestId('avatar-jobs-pagination').textContent).toContain('页码 1 / 2')
+
+    fireEvent.click(screen.getByTestId('avatar-job-detail-av_job_1'))
+    await waitFor(() => expect(screen.getByTestId('avatar-job-detail-dialog')).toBeTruthy())
+    expect(screen.getByTestId('avatar-job-detail-script').textContent).toBe(longScript)
+
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0])
+    await waitFor(() => expect(screen.queryByTestId('avatar-job-detail-dialog')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    await waitFor(() => expect(screen.getByTestId('avatar-job-card-av_job_7')).toBeTruthy())
+  })
 })

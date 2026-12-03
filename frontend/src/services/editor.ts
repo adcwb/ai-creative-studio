@@ -105,6 +105,13 @@ export async function updateEditorProject(
   })
 }
 
+export function createEditorRoughCut(projectId: string): Promise<EditorProject> {
+  return request<EditorProject>(`/editor/projects/${encodeURIComponent(projectId)}/rough-cut`, {
+    method: 'POST',
+    timeoutMs: 240000,
+  })
+}
+
 export async function triggerEditorRender(
   projectId: string,
 ): Promise<{ task_id: string; project: EditorProject }> {

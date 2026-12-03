@@ -1,5 +1,5 @@
 import { Alert } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioCard } from '../design-system/components/StudioCard'
 import { StudioError } from '../design-system/components/StudioError'
@@ -9,6 +9,7 @@ import { StudioSelect } from '../design-system/components/StudioSelect'
 import { StudioTag } from '../design-system/components/StudioTag'
 import { useI18n } from '../i18n'
 import {
+  listCopilotRuns,
   listVisibleMCPServers,
   listVisibleSkills,
   rejectCopilotRun,
@@ -24,9 +25,11 @@ import { useShellStore } from '../stores/shell'
 export function CopilotPanel({
   studioDomain,
   workspaceId,
+  userId = '',
 }: {
   studioDomain: string
   workspaceId: string
+  userId?: string
 }) {
   const { t } = useI18n()
   const selectedSkillSlug = useShellStore((s) => s.selectedSkillSlug)
@@ -38,7 +41,35 @@ export function CopilotPanel({
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [running, setRunning] = useState(false)
   const [streamEvents, setStreamEvents] = useState<CopilotEvent[]>([])
-  const [activeRun, setActiveRun] = useState<CopilotRun | null>(null)
+  const [runs, setRuns] = useState<CopilotRun[]>([])
+  const activeRun = runs.at(-1)
+  const logEnd = useRef<HTMLDivElement>(null)
+  const storageKey = `studio:director:${userId}:${workspaceId}:${studioDomain}`
+
+  useEffect(() => {
+    const ids = sessionStorage.getItem(storageKey)?.split(',')
+    if (!ids) return
+    let mounted = true
+    void listCopilotRuns().then((items) => {
+      if (!mounted) return
+      const saved = ids.flatMap((id) => items.filter((run) =>
+        run.id === id && run.workspace_id === workspaceId && run.studio_domain === studioDomain,
+      ))
+      setRuns((current) => current.length ? current : saved)
+    }).catch(() => {})
+    return () => { mounted = false }
+  }, [storageKey, studioDomain, workspaceId])
+
+  useEffect(() => {
+    logEnd.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [runs, streamEvents])
+
+  function recordRun(run: CopilotRun) {
+    const next = [...runs.filter((previous) => previous.id !== run.id), run]
+    sessionStorage.setItem(storageKey, next.slice(-9).map((item) => item.id).join(','))
+    setRuns(next)
+    setStreamEvents([])
+  }
   const [error, setError] = useState<unknown>(undefined)
 
   useEffect(() => {
@@ -56,6 +87,8 @@ export function CopilotPanel({
       mounted = false
     }
   }, [])
+
+  const orderedSkills = [...skills].sort((a, b) => Number(b.studio_domain === studioDomain) - Number(a.studio_domain === studioDomain))
 
   const activeSkill = useMemo(
     () => skills.find((s) => s.slug === selectedSkillSlug) ?? null,
@@ -76,7 +109,7 @@ export function CopilotPanel({
   }
 
   async function onSend() {
-    if (!prompt.trim() && !selectedSkillSlug) return
+    if (running || activeRun?.pending_interrupt || (!prompt.trim() && (!selectedSkillSlug || runs.length))) return
     setRunning(true)
     setError(undefined)
     setStreamEvents([])
@@ -88,13 +121,16 @@ export function CopilotPanel({
           skill_slug: selectedSkillSlug ?? undefined,
           prompt: prompt.trim() || activeSkill?.description || '',
           inputs_json: inputs,
+          history_run_ids: runs.filter((run) => run.status === 'completed' || run.status === 'rejected')
+            .slice(-8).map((run) => run.id),
         },
         (eventType, data) => {
           const ev = data as CopilotEvent
           setStreamEvents((prev) => [...prev, { ...ev, type: eventType as CopilotEvent['type'] }])
         },
       )
-      setActiveRun(run)
+      recordRun(run)
+      setPrompt('')
     } catch (err) {
       setError(err)
     } finally {
@@ -115,9 +151,12 @@ export function CopilotPanel({
           setStreamEvents((prev) => [...prev, { ...ev, type: eventType as CopilotEvent['type'] }])
         },
       )
-      setActiveRun(next)
+      recordRun(next)
     } catch (err) {
       setError(err)
+      const refreshed = await listCopilotRuns().catch(() => [])
+      const updated = refreshed?.find((run) => run.id === activeRun.id)
+      if (updated) recordRun(updated)
     } finally {
       setRunning(false)
     }
@@ -132,7 +171,7 @@ export function CopilotPanel({
         checkpoint_id: activeRun.pending_interrupt.checkpoint_id,
         note: 'user_rejected',
       })
-      setActiveRun(next)
+      recordRun(next)
     } catch (err) {
       setError(err)
     } finally {
@@ -158,7 +197,7 @@ export function CopilotPanel({
             onChange={onSelectSkill}
             options={[
               { value: '', label: t('自由导演对话（不使用特定 Skill）') },
-              ...skills.map((s) => ({ value: s.slug, label: `@${s.slug} · ${s.name}` })),
+              ...orderedSkills.map((s) => ({ value: s.slug, label: `@${s.slug} · ${s.name}` })),
             ]}
           />
         )}
@@ -176,21 +215,47 @@ export function CopilotPanel({
         </StudioField>
       ))}
 
-      <StudioField label={t('导演指令')}>
-        {(p) => (
-          <StudioTextArea
-            {...p}
-            value={prompt}
-            onChange={setPrompt}
-            rows={3}
-            placeholder={t('输入创作要求、分镜拆解指令或批量修改要求…')}
-          />
-        )}
-      </StudioField>
+      {(runs.length > 0 || streamEvents.length > 0) && (
+        <div className="studio-form-stack studio-scroll-panel studio-director-log"
+          data-testid="copilot-output-log" role="log" aria-label={t('AI 导演')} tabIndex={0}>
+          {runs.map((run) => (
+            <div className="studio-form-stack" key={run.id}>
+              <div className="studio-director-user">{run.prompt}</div>
+              {run.output_text && <div>{run.output_text}</div>}
+              {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
+            </div>
+          ))}
+          {streamEvents.filter((ev) => ev.type === 'token').map((ev) => ev.text).join('')}
+          <div ref={logEnd} />
+        </div>
+      )}
 
-      <StudioButton variant="primary" disabled={running} onClick={() => void onSend()}>
-        {running ? t('AI 导演思考中…') : t('发送给 AI 导演')}
-      </StudioButton>
+      <div className="studio-director-composer">
+        <StudioField label={runs.length ? t('回复 AI 导演') : t('导演指令')}>
+          {(p) => (
+            <StudioTextArea
+              {...p}
+              value={prompt}
+              onChange={setPrompt}
+              rows={3}
+              placeholder={t('输入创作要求、分镜拆解指令或批量修改要求…')}
+            />
+          )}
+        </StudioField>
+
+        <div className="studio-director-actions">
+          <StudioButton variant="primary" disabled={running || !!activeRun?.pending_interrupt || (!prompt.trim() && (!selectedSkillSlug || runs.length > 0))} onClick={() => void onSend()}>
+            {running ? t('AI 导演思考中…') : t('发送给 AI 导演')}
+          </StudioButton>
+          {runs.length > 0 && <StudioButton disabled={running || !!activeRun?.pending_interrupt} onClick={() => {
+            sessionStorage.removeItem(storageKey)
+            setRuns([])
+            setPrompt('')
+            setStreamEvents([])
+            setError(undefined)
+          }}>{t('新对话')}</StudioButton>}
+        </div>
+      </div>
 
       {error !== undefined && <StudioError error={error} />}
 
@@ -223,28 +288,6 @@ export function CopilotPanel({
         </StudioCard>
       )}
 
-      {(streamEvents.length > 0 || activeRun?.output_text) && (
-        <div
-          className="studio-form-stack"
-          data-testid="copilot-output-log"
-          style={{
-            padding: 10,
-            borderRadius: 6,
-            border: '1px solid var(--studio-hairline)',
-            background: 'var(--studio-surface-2)',
-            fontSize: 12,
-          }}
-        >
-          {streamEvents.map((ev, idx) => (
-            <div key={idx} style={{ color: ev.type === 'token' ? 'var(--studio-ink)' : 'var(--studio-muted)' }}>
-              {ev.tool_name && <StudioTag>{ev.tool_name}</StudioTag>} {ev.text || ev.step}
-            </div>
-          ))}
-          {activeRun?.output_text && (
-            <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{activeRun.output_text}</div>
-          )}
-        </div>
-      )}
     </div>
   )
 }

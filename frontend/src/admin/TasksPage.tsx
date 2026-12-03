@@ -2,9 +2,10 @@ import { Alert, Table } from 'antd'
 import { useCallback, useState } from 'react'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioCard } from '../design-system/components/StudioCard'
+import { StudioDialog } from '../design-system/components/StudioDialog'
 import { StudioError } from '../design-system/components/StudioError'
 import { StudioSkeleton } from '../design-system/components/StudioSkeleton'
-import { StudioStatusTag, type StudioTaskStatus } from '../design-system/components/StudioTag'
+import { StudioStatusTag, StudioTag, type StudioTaskStatus } from '../design-system/components/StudioTag'
 import { useLoad } from '../hooks/useLoad'
 import { useI18n } from '../i18n'
 import {
@@ -19,6 +20,17 @@ function normalizeTagStatus(st: TaskItem['status']): StudioTaskStatus {
   return st === 'leased' ? 'running' : st
 }
 
+function extractAdminTaskSummary(task: TaskItem): string {
+  const payload = task.payload_json ?? {}
+  const params =
+    payload.params && typeof payload.params === 'object'
+      ? (payload.params as Record<string, unknown>)
+      : payload
+  const raw = params.prompt ?? payload.prompt ?? params.script ?? params.text
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  return task.error_message || '—'
+}
+
 export function TasksPage() {
   const { t, formatDate } = useI18n()
   const loadAll = useCallback(async () => {
@@ -30,6 +42,7 @@ export function TasksPage() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState<unknown>(undefined)
+  const [detailTask, setDetailTask] = useState<TaskItem | null>(null)
 
   async function onReclaim() {
     setBusy(true)
@@ -72,19 +85,28 @@ export function TasksPage() {
             <Table<TaskItem>
               rowKey="id"
               size="small"
-              pagination={false}
+              pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'] }}
+              scroll={{ x: 960, y: 440 }}
               dataSource={data.tasks}
               columns={[
-                { title: t('任务编号'), dataIndex: 'id' },
-                { title: t('业务槽位'), dataIndex: 'slot_code' },
+                { title: t('任务编号'), dataIndex: 'id', width: 170, ellipsis: true },
+                { title: t('业务槽位'), dataIndex: 'slot_code', width: 160, ellipsis: true },
+                {
+                  title: t('提示词 / 摘要'),
+                  key: 'summary',
+                  ellipsis: true,
+                  render: (_, r) => extractAdminTaskSummary(r),
+                },
                 {
                   title: t('状态'),
                   dataIndex: 'status',
+                  width: 100,
                   render: (val: TaskItem['status']) => <StudioStatusTag status={normalizeTagStatus(val)} />,
                 },
                 {
                   title: t('重试次数'),
                   key: 'att',
+                  width: 90,
                   render: (_, r) => (
                     <span className="studio-tabular">
                       {r.attempt} / {r.max_attempts}
@@ -94,12 +116,29 @@ export function TasksPage() {
                 {
                   title: t('异常码'),
                   dataIndex: 'error_code',
+                  width: 120,
+                  ellipsis: true,
                   render: (val?: string) => <code className="studio-tabular">{val || '—'}</code>,
                 },
                 {
                   title: t('创建时间'),
                   dataIndex: 'created_at',
+                  width: 160,
                   render: (val: string) => <span className="studio-tabular">{formatDate(val)}</span>,
+                },
+                {
+                  title: t('操作'),
+                  key: 'actions',
+                  width: 84,
+                  render: (_, r) => (
+                    <StudioButton
+                      size="small"
+                      data-testid={`admin-task-detail-${r.id}`}
+                      onClick={() => setDetailTask(r)}
+                    >
+                      {t('详情')}
+                    </StudioButton>
+                  ),
                 },
               ]}
             />
@@ -109,7 +148,8 @@ export function TasksPage() {
             <Table<UsageSummaryItem>
               rowKey={(r) => `${r.dept_id}-${r.slot_code}-${r.model_id}`}
               size="small"
-              pagination={false}
+              pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'] }}
+              scroll={{ x: 860, y: 400 }}
               dataSource={data.usage}
               columns={[
                 { title: t('部门编号'), dataIndex: 'dept_id' },
@@ -138,6 +178,78 @@ export function TasksPage() {
             />
           </StudioCard>
         </>
+      )}
+
+      {detailTask && (
+        <StudioDialog
+          title={`${t('任务详情')} · ${detailTask.id}`}
+          width={780}
+          onClose={() => setDetailTask(null)}
+        >
+          <div data-testid="admin-task-detail-dialog">
+            <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <StudioStatusTag status={normalizeTagStatus(detailTask.status)} />
+                <StudioTag>{detailTask.slot_code}</StudioTag>
+                <StudioTag>{`${t('重试次数')}: ${detailTask.attempt} / ${detailTask.max_attempts}`}</StudioTag>
+              </div>
+              <dl className="studio-detail-kv">
+                <div className="studio-detail-kv-item">
+                  <dt>{t('任务编号')}</dt>
+                  <dd className="studio-mono">{detailTask.id}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('部门编号')}</dt>
+                  <dd className="studio-mono">{detailTask.dept_id || '—'}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('创建时间')}</dt>
+                  <dd className="studio-tabular">
+                    {detailTask.created_at ? formatDate(detailTask.created_at) : '—'}
+                  </dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('异常码')}</dt>
+                  <dd className="studio-mono">{detailTask.error_code || '—'}</dd>
+                </div>
+              </dl>
+              {(detailTask.error_message || detailTask.error_code) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-danger)' }}>
+                    {t('异常信息')}
+                  </span>
+                  <div
+                    className="studio-detail-prompt-box"
+                    style={{ borderColor: 'var(--studio-danger)', color: 'var(--studio-danger)' }}
+                  >
+                    {detailTask.error_message || detailTask.error_code}
+                  </div>
+                </div>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                  {t('原始参数 (JSON)')}
+                </span>
+                <pre className="studio-detail-prompt-box studio-mono" style={{ margin: 0, fontSize: 11 }}>
+                  {JSON.stringify(detailTask.payload_json ?? {}, null, 2)}
+                </pre>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                  {t('返回结果 (JSON)')}
+                </span>
+                <pre className="studio-detail-prompt-box studio-mono" style={{ margin: 0, fontSize: 11 }}>
+                  {JSON.stringify(detailTask.result_json ?? {}, null, 2)}
+                </pre>
+              </div>
+            </div>
+            <div className="studio-dialog-actions">
+              <StudioButton size="small" onClick={() => setDetailTask(null)}>
+                {t('关闭')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
       )}
     </div>
   )

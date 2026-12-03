@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
@@ -12,6 +12,7 @@ import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import {
   createEditorProject,
+  createEditorRoughCut,
   exportJianYingDraft,
   getEditorProject,
   listEditorProjects,
@@ -32,11 +33,13 @@ import {
 
 function isImageMediaUrl(url?: string): boolean {
   if (!url) return false
-  return /\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(url)
+  return /^data:image\//i.test(url) || /\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(url)
 }
 
 export function EditorStudioPage() {
   const { t } = useI18n()
+  const [searchParams] = useSearchParams()
+  const requestedProject = searchParams.get('project')
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
@@ -44,11 +47,17 @@ export function EditorStudioPage() {
   const [projects, setProjects] = useState<EditorProject[]>([])
   const [activeProject, setActiveProject] = useState<EditorProject | null>(null)
   const [newTitle, setNewTitle] = useState('')
-  const [playheadMs, setPlayheadMs] = useState(0)
+  const [playheadMs, setPlayheadState] = useState(0)
+  const playheadRef = useRef(0)
+  const setPlayheadMs = useCallback((value: number) => {
+    playheadRef.current = value
+    setPlayheadState(Math.round(value))
+  }, [])
   const [playing, setPlaying] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  const [roughCutRunning, setRoughCutRunning] = useState(false)
   const [rendering, setRendering] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [mediaDecodeError, setMediaDecodeError] = useState('')
@@ -88,7 +97,7 @@ export function EditorStudioPage() {
         if (workspaceSeqRef.current === seq) setError(err)
       }
     },
-    [],
+    [setPlayheadMs],
   )
 
   useEffect(() => {
@@ -108,14 +117,13 @@ export function EditorStudioPage() {
       .then((items) => {
         if (workspaceSeqRef.current !== seq) return
         setProjects(items)
-        if (items[0]?.id) {
-          void selectProject(items[0].id, seq)
-        }
+        const target = items.find((project) => project.id === requestedProject) ?? items[0]
+        if (target) void selectProject(target.id, seq)
       })
       .catch((err) => {
         if (workspaceSeqRef.current === seq) setError(err)
       })
-  }, [selectProject, workspaceId])
+  }, [requestedProject, selectProject, setPlayheadMs, workspaceId])
 
   const totalMS = useMemo(
     () => (activeProject ? computeTotalDurationMS(activeProject.tracks_json) : 0),
@@ -127,22 +135,25 @@ export function EditorStudioPage() {
     let lastTs = performance.now()
     let rafId = 0
     const tick = (now: number) => {
-      const delta = Math.max(16, Math.min(100, now - lastTs))
+      const delta = Math.max(0, now - lastTs)
       lastTs = now
-      setPlayheadMs((prev) => {
-        const next = prev + delta
-        return next > totalMS ? 0 : Math.round(next)
-      })
+      const next = Math.min(totalMS, playheadRef.current + delta)
+      setPlayheadMs(next)
+      if (next >= totalMS) {
+        setPlaying(false)
+        return
+      }
       rafId = window.requestAnimationFrame(tick)
     }
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }, [playing, totalMS])
+  }, [playing, setPlayheadMs, totalMS])
 
   const preview = useMemo(() => {
     if (!activeProject) return null
-    return findActivePreviewAtTime(playheadMs, activeProject.tracks_json, activeProject.ducking_json)
-  }, [activeProject, playheadMs])
+    const sampleTime = Math.min(playheadMs, Math.max(0, totalMS - 1))
+    return findActivePreviewAtTime(sampleTime, activeProject.tracks_json, activeProject.ducking_json)
+  }, [activeProject, playheadMs, totalMS])
 
   useEffect(() => {
     if (!audioEngineRef.current) {
@@ -163,16 +174,21 @@ export function EditorStudioPage() {
     if (!v || !vClip || !isRenderableMediaUrl(vClip.media_url) || isImageMediaUrl(vClip.media_url)) {
       return
     }
-    const targetSec = Math.max(0, (playheadMs - vClip.start_ms + (vClip.trim_in_ms ?? 0)) / 1000)
-    if (Number.isFinite(v.currentTime) && Math.abs(v.currentTime - targetSec) > 0.35) {
+    const clipTime = Math.max(0, (playheadMs - vClip.start_ms + (vClip.trim_in_ms ?? 0)) / 1000)
+    const targetSec = Number.isFinite(v.duration) ? Math.min(clipTime, Math.max(0, v.duration - 0.01)) : clipTime
+    v.volume = Math.max(0, Math.min(1, vClip.volume ?? 1))
+    const seekTolerance = playing ? 0.35 : 0.025
+    if (v.readyState >= 1 && Math.abs(v.currentTime - targetSec) > seekTolerance) {
       try {
         v.currentTime = targetSec
       } catch {
         // ignore seek before metadata
       }
     }
-    if (playing && v.paused) {
-      void v.play().catch(() => {})
+    if (playing && v.paused && (!v.ended || targetSec < v.duration)) {
+      void v.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') v.muted = true
+      })
     } else if (!playing && !v.paused) {
       v.pause()
     }
@@ -223,6 +239,8 @@ export function EditorStudioPage() {
   }, [activeProject, playheadMs, preview, totalMS])
 
   const syncInspectorFromClip = (trackId: string, clip: TimelineClip) => {
+    setMediaDecodeError('')
+    setPlayheadMs(clip.start_ms)
     setSelectedClipRef({ trackId, clipId: clip.id })
     setClipLabel(clip.label)
     setClipStartMs(String(clip.start_ms))
@@ -460,6 +478,35 @@ export function EditorStudioPage() {
   const activeVideoUrl = activeVideoClip?.media_url
   const activeVideoRenderable = isRenderableMediaUrl(activeVideoUrl)
   const activeVideoIsLegacy = isLegacyS3Url(activeVideoUrl)
+  const fade = activeVideoClip?.transition
+  const mediaOpacity = fade?.kind === 'fade_black' && activeVideoClip
+    ? Math.min(1, (playheadMs - activeVideoClip.start_ms) / Math.max(1, fade.duration_ms))
+    : 1
+  const canRoughCut = activeProject?.tracks_json.some((track) =>
+    track.kind === 'video' && !track.muted && track.clips.some((clip) => isRenderableMediaUrl(clip.media_url)),
+  )
+
+  const handleRoughCut = async () => {
+    if (!activeProject || !canRoughCut || roughCutRunning) return
+    const seq = workspaceSeqRef.current
+    setRoughCutRunning(true)
+    setError(null)
+    try {
+      const draft = await createEditorRoughCut(activeProject.id)
+      if (workspaceSeqRef.current !== seq) return
+      setProjects((current) => [draft, ...current])
+      setActiveProject(draft)
+      setSelectedClipRef(null)
+      setPlaying(false)
+      setPlayheadMs(0)
+      setMediaDecodeError('')
+      setNotice(t('AI 粗剪已保存，可播放预览'))
+    } catch (err) {
+      if (workspaceSeqRef.current === seq) setError(err)
+    } finally {
+      setRoughCutRunning(false)
+    }
+  }
 
   return (
     <div
@@ -475,6 +522,7 @@ export function EditorStudioPage() {
       <div className="studio-editor-topbar">
         <div className="studio-editor-group">
           <StudioSelect
+            disabled={roughCutRunning}
             value={activeProject?.id ?? ''}
             aria-label={t('选择剪辑工程')}
             options={projects.map((p) => ({ label: p.title, value: p.id }))}
@@ -492,6 +540,8 @@ export function EditorStudioPage() {
         </div>
 
         <div className="studio-editor-group">
+          <StudioButton variant="primary" disabled={!canRoughCut || busy} loading={roughCutRunning}
+            onClick={() => void handleRoughCut()}>{t('一键 AI 剪辑')}</StudioButton>
           <StudioButton
             disabled={!activeProject}
             variant={activeProject?.ducking_json.enabled ? 'primary' : 'default'}
@@ -535,23 +585,33 @@ export function EditorStudioPage() {
                 <span className="studio-mono">{`${playheadMs} / ${totalMS} ms`}</span>
               </div>
               {activeVideoRenderable && (
-                <div style={{ marginTop: 8 }}>
+                <div className="studio-editor-picture" style={{ aspectRatio: `${activeProject.width} / ${activeProject.height}` }}>
                   {isImageMediaUrl(activeVideoUrl) ? (
                     <img
                       src={resolveMediaUrl(activeVideoUrl)}
                       alt={activeVideoClip?.label ?? t('媒体预览')}
                       onError={() => setMediaDecodeError(t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频'))}
-                      style={{ width: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 8, background: '#0b1220' }}
+                      style={{ opacity: mediaOpacity }}
                     />
                   ) : (
                     <video
+                      key={activeVideoUrl}
                       ref={videoPreviewRef}
-                      crossOrigin="use-credentials"
+                      width={activeProject.width}
+                      height={activeProject.height}
+                      aria-label={activeVideoClip?.label ?? t('媒体预览')}
+                      preload="metadata"
+                      crossOrigin={activeVideoUrl?.startsWith('/api/v1/media/') ? 'use-credentials' : undefined}
                       src={resolveMediaUrl(activeVideoUrl)}
-                      muted
                       playsInline
+                      onLoadedMetadata={(event) => {
+                        if (!activeVideoClip) return
+                        const offset = (playheadMs - activeVideoClip.start_ms + activeVideoClip.trim_in_ms) / 1000
+                        if (offset > 0.025) event.currentTarget.currentTime = offset
+                        setMediaDecodeError('')
+                      }}
                       onError={() => setMediaDecodeError(t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频'))}
-                      style={{ width: '100%', maxHeight: 220, borderRadius: 8, background: '#0b1220' }}
+                      style={{ opacity: mediaOpacity }}
                     />
                   )}
                 </div>
@@ -561,19 +621,19 @@ export function EditorStudioPage() {
                   {mediaDecodeError || t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频')}
                 </div>
               )}
-              <canvas
+              {!activeVideoRenderable && <canvas
                 ref={previewCanvasRef}
                 data-testid="editor-preview-canvas"
                 width={640}
                 height={360}
                 style={{
                   width: '100%',
-                  maxHeight: activeVideoRenderable ? 120 : 220,
+                  maxHeight: 220,
                   borderRadius: 8,
                   marginTop: 8,
                   background: '#0b1220',
                 }}
-              />
+              />}
               <div style={{ textAlign: 'center', margin: '10px 0' }}>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>
                   {preview?.videoClip ? preview.videoClip.label : t('等待视频轨画面输入')}
@@ -589,8 +649,16 @@ export function EditorStudioPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <StudioButton variant="primary" onClick={() => setPlaying((prev) => !prev)}>
-                  {playing ? t('暂停预监') : t('WebCodecs 实时预监')}
+                <StudioButton variant="primary" disabled={!totalMS} onClick={() => {
+                  if (!playing && playheadMs >= totalMS) setPlayheadMs(0)
+                  if (!playing && videoPreviewRef.current) {
+                    const media = videoPreviewRef.current
+                    media.muted = false
+                    void media.play().catch(() => {})
+                  }
+                  setPlaying(!playing)
+                }}>
+                  {playing ? t('暂停预监') : t('播放时间轴')}
                 </StudioButton>
                 {preview?.ducked ? (
                   <StudioTag tone="warning">
@@ -604,10 +672,10 @@ export function EditorStudioPage() {
                 type="range"
                 aria-label={t('时间轴播放指针')}
                 min={0}
-                max={Math.max(100, totalMS)}
-                step={100}
+                max={Math.max(1, totalMS)}
+                step={1}
                 value={playheadMs}
-                onChange={(e) => setPlayheadMs(Number(e.target.value))}
+                onChange={(e) => { setMediaDecodeError(''); setPlayheadMs(Number(e.target.value)) }}
               />
               {activeProject.last_render_url && (
                 <div className="studio-mono" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
@@ -701,31 +769,27 @@ export function EditorStudioPage() {
                     const isSelected =
                       selectedClipRef?.trackId === track.id && selectedClipRef.clipId === clip.id
                     return (
-                      <div
+                      <button
                         key={clip.id}
-                        role="button"
-                        tabIndex={0}
+                        type="button"
+                        aria-pressed={isSelected}
+                        title={clip.label}
                         data-testid={`editor-clip-${clip.id}`}
                         className="studio-track-clip"
-                        style={
-                          isSelected
-                            ? { outline: '2px solid var(--studio-accent)', background: 'var(--studio-surface-2)' }
-                            : undefined
-                        }
-                        onClick={() => syncInspectorFromClip(track.id, clip)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            syncInspectorFromClip(track.id, clip)
-                          }
+                        style={{
+                          insetInlineStart: `${clip.start_ms / Math.max(1, totalMS) * 100}%`,
+                          width: `${clip.duration_ms / Math.max(1, totalMS) * 100}%`,
                         }}
+                        onClick={() => syncInspectorFromClip(track.id, clip)}
                       >
                         <strong>{clip.label}</strong>
                         <span className="studio-mono">{`${clip.start_ms}-${clip.start_ms + clip.duration_ms}ms`}</span>
                         {clip.text && <span>{clip.text}</span>}
-                      </div>
+                      </button>
                     )
                   })}
+                  <span aria-hidden="true" className="studio-editor-playhead"
+                    style={{ insetInlineStart: `${playheadMs / Math.max(1, totalMS) * 100}%` }} />
                 </div>
               </div>
             ))}

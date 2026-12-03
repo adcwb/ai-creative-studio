@@ -130,7 +130,7 @@ describe('EditorStudioPage', () => {
     expect(screen.getByTestId('editor-preview-canvas')).toBeTruthy()
 
     // Toggle real-time playback preview
-    fireEvent.click(screen.getByRole('button', { name: 'WebCodecs 实时预监' }))
+    fireEvent.click(screen.getByRole('button', { name: '播放时间轴' }))
     expect(screen.getByRole('button', { name: '暂停预监' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '暂停预监' }))
 

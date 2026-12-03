@@ -623,6 +623,21 @@ func (s *Service) StartCopilotRun(
 	if dom == "" {
 		dom = "home"
 	}
+	if len(in.HistoryRunIDs) > 8 {
+		return nil, agentic.NewFieldError(400, "invalid_input", "最多续接八轮会话", "history_run_ids")
+	}
+	history := make([]agentic.CopilotRun, 0, len(in.HistoryRunIDs))
+	seen := make(map[string]bool, len(in.HistoryRunIDs))
+	for _, id := range in.HistoryRunIDs {
+		prior, err := s.store.GetCopilotRun(ctx, id)
+		if err != nil || prior == nil || seen[id] || prior.UserID != actor.UserID ||
+			prior.WorkspaceID != wsID || prior.StudioDomain != dom ||
+			(prior.Status != agentic.RunCompleted && prior.Status != agentic.RunRejected) {
+			return nil, agentic.NewFieldError(400, "invalid_input", "该会话记录无法在当前工作台续接", "history_run_ids")
+		}
+		seen[id] = true
+		history = append(history, *prior)
+	}
 	deptID := actor.PrimaryDeptID
 	if deptID == "" {
 		deptID = iam.PendingDepartmentID
@@ -668,6 +683,8 @@ func (s *Service) StartCopilotRun(
 
 	spec := RunExecutionSpec{
 		Run:           run,
+		History:       history,
+		Actor:         actor,
 		Skill:         chosenSkill,
 		SkillMarkdown: skillMarkdown,
 		AllowedMCPs:   allowedMCPs,
@@ -785,6 +802,7 @@ func (s *Service) ResumeCopilotRun(
 
 	outcome, execErr := s.runtime.Resume(ctx, RunExecutionSpec{
 		Run:           *run,
+		Actor:         actor,
 		Skill:         chosenSkill,
 		SkillMarkdown: skillMarkdown,
 		AllowedMCPs:   allowedMCPs,

@@ -1,5 +1,7 @@
 import { request } from '../api'
 
+export type ShotMediaKind = 'image' | 'video' | 'audio'
+
 export type AssetKind = 'character' | 'scene' | 'prop'
 
 export interface DramaSeries {
@@ -70,7 +72,7 @@ export interface ShotCandidate {
   id: string
   task_id: string
   slot_code: string
-  kind?: 'image' | 'video' | string
+  kind?: ShotMediaKind | string
   status?: 'queued' | 'running' | 'succeeded' | 'failed' | string
   error_message?: string
   model_code?: string
@@ -254,7 +256,7 @@ export async function repairDramaContinuity(
 export async function generateShotCandidate(
   episodeId: string,
   shotId: string,
-  input?: string | { slot_code?: string; kind?: 'image' | 'video' },
+  input?: string | { slot_code?: string; kind?: ShotMediaKind },
 ): Promise<{ task_id: string; shot: DramaShot }> {
   const payload =
     typeof input === 'string'

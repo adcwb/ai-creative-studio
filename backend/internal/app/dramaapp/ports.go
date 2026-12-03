@@ -2,6 +2,7 @@ package dramaapp
 
 import (
 	"context"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
@@ -60,12 +61,18 @@ type TaskDispatchRequest struct {
 	SlotCode            string
 	Prompt              string
 	AspectRatio         string
+	DurationSeconds     int
 	ReferenceImageCount int
 	Extra               map[string]any
 }
 
 type TaskDispatcher interface {
 	DispatchTask(ctx context.Context, actor iam.SubjectContext, req TaskDispatchRequest) (string, error)
+}
+
+type ShotCandidateStore interface {
+	AppendShotCandidate(context.Context, string, string, drama.ShotCandidate) (*drama.Shot, error)
+	UpdateShotCandidates(context.Context, drama.Shot, time.Time) (*drama.Shot, error)
 }
 
 type EditorPusher interface {

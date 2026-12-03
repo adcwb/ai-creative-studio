@@ -21,6 +21,7 @@ type Service struct {
 	renders   RenderDispatcher
 	ids       IDGenerator
 	wsChecker WorkspaceAccessChecker
+	planner   RoughCutPlanner
 }
 
 func NewService(store Store, exporter DraftExporter, renders RenderDispatcher, ids IDGenerator) *Service {
@@ -259,10 +260,6 @@ func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext,
 			TrimInMS:   0,
 			TrimOutMS:  dur,
 			Volume:     1,
-		}
-		if i > 0 && dur > 800 {
-			vClip.StartMS = max(0, cursorMS-400)
-			vClip.Transition = &editor.TransitionSpec{Kind: "cross_dissolve", DurationMS: 400}
 		}
 		videoClips = append(videoClips, vClip)
 

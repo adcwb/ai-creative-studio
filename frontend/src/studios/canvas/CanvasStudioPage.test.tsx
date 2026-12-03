@@ -250,8 +250,23 @@ describe('CanvasStudioPage', () => {
       // Open MaskInpaintModal from generated artboard node and submit mask inpaint
       const inpaintBtn = await waitFor(() => screen.getByRole('button', { name: '局部重绘' }))
       fireEvent.click(inpaintBtn)
-      await waitFor(() => expect(screen.getByTestId('inpaint-mask-canvas')).toBeTruthy())
-      fireEvent.click(screen.getByRole('button', { name: '提交局部重绘' }))
+      const mask = await screen.findByTestId('inpaint-mask-canvas')
+      const form = screen.getByRole('dialog')
+      const image = form.querySelector('img')!
+      Object.defineProperties(image, { naturalWidth: { value: 1344 }, naturalHeight: { value: 768 } })
+      const context = {
+        clearRect: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+        getImageData: vi.fn(() => ({ data: new Uint8ClampedArray([255, 255, 255, 255]) })),
+        putImageData: vi.fn(),
+      } as unknown as CanvasRenderingContext2D
+      const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
+      const dataURLSpy = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,cG5n')
+      const submit = screen.getByRole('button', { name: '提交局部重绘' })
+      expect(submit).toHaveProperty('disabled', true)
+      fireEvent.load(image)
+      fireEvent.pointerDown(mask, { clientX: 90, clientY: 60, pointerId: 1 })
+      fireEvent.change(screen.getByLabelText('重绘提示词'), { target: { value: '细化水面倒影' } })
+      fireEvent.click(submit)
       await waitFor(() =>
         expect(fetchMock).toHaveBeenCalledWith(
           expect.stringContaining('/nodes/node_gen_1/inpaint'),
@@ -261,6 +276,9 @@ describe('CanvasStudioPage', () => {
           }),
         ),
       )
+
+      getContext.mockRestore()
+      dataURLSpy.mockRestore()
 
       // Drag & Drop from AssetDrawer
       const dropZone = screen.getByTestId('canvas-drop-zone')

@@ -1,10 +1,11 @@
 import { Select } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { Link, useOutletContext } from 'react-router-dom'
+import { useNavigate, useOutletContext } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
+import { StudioDialog } from '../../design-system/components/StudioDialog'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
@@ -41,6 +42,8 @@ import {
   type DramaSeries,
   type DramaShot,
   type TenElements,
+  type ShotCandidate,
+  type ShotMediaKind,
 } from '../../services/drama'
 import { useShellStore } from '../../stores/shell'
 import './drama.css'
@@ -58,8 +61,23 @@ const EMPTY_TEN: TenElements = {
   aspect_ratio: '16:9',
 }
 
+function CandidateMedia({ candidate, title }: { candidate: ShotCandidate; title: string }) {
+  if (!isRenderableMediaUrl(candidate.media_url)) return null
+  const src = resolveMediaUrl(candidate.media_url)
+  const lazy = { loading: 'lazy' }
+  if (candidate.kind === 'audio') {
+    return <audio {...lazy} controls preload="none" src={src} aria-label={title} />
+  }
+  if (candidate.kind === 'video') {
+    return <video {...lazy} controls playsInline preload="none" width={280} height={158}
+      src={src} aria-label={title} style={{ maxWidth: '100%', height: 'auto' }} />
+  }
+  return <img src={src} alt={title} loading="lazy" style={{ maxWidth: '100%', maxHeight: 280, objectFit: 'contain' }} />
+}
+
 export function DramaStudioPage() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
@@ -76,7 +94,8 @@ export function DramaStudioPage() {
   const [activeParagraphId, setActiveParagraphId] = useState('')
   const [conflicts, setConflicts] = useState<ContinuityConflict[] | null>(null)
   const [repairingConflicts, setRepairingConflicts] = useState(false)
-  const [pushedProjectId, setPushedProjectId] = useState('')
+  const [batchKind, setBatchKind] = useState<ShotMediaKind | null>(null)
+  const [batchFailures, setBatchFailures] = useState<string[]>([])
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
@@ -96,6 +115,7 @@ export function DramaStudioPage() {
   const [shotTen, setShotTen] = useState<TenElements>({ ...EMPTY_TEN })
   const [shotPinnedAssetIds, setShotPinnedAssetIds] = useState<string[]>([])
   const [showExtraTenFields, setShowExtraTenFields] = useState(false)
+  const [detailShot, setDetailShot] = useState<DramaShot | null>(null)
 
   // LLM scene-to-script & auto-storyboard state
   const [sceneIdea, setSceneIdea] = useState('')
@@ -193,7 +213,6 @@ export function DramaStudioPage() {
     setShots([])
     setGenerationRuns([])
     setConflicts(null)
-    setPushedProjectId('')
     setEditingShotId(null)
     setShotPinnedAssetIds([])
     setEngineNotice('')
@@ -442,7 +461,7 @@ export function DramaStudioPage() {
     }
   }
 
-  const handleGenerateCandidate = async (shotId: string, kind: 'image' | 'video') => {
+  const handleGenerateCandidate = async (shotId: string, kind: ShotMediaKind) => {
     if (!activeEpisodeId) return
     setBusy(true)
     setError(null)
@@ -453,6 +472,47 @@ export function DramaStudioPage() {
       setError(err)
     } finally {
       setBusy(false)
+    }
+  }
+
+  const eligibleShots = (kind: ShotMediaKind) => shots.filter((shot) =>
+    (kind !== 'audio' || shot.ten_elements_json.dialogue?.trim()) &&
+    !shot.candidates_json.some((candidate) => candidate.kind === kind &&
+      (candidate.status === 'queued' || candidate.status === 'running' ||
+        (candidate.status === 'succeeded' && isRenderableMediaUrl(candidate.media_url)))),
+  )
+
+  const handleBatchGenerate = async (kind: ShotMediaKind) => {
+    if (!activeEpisodeId || busy || batchKind) return
+    const episodeId = activeEpisodeId
+    const targets = eligibleShots(kind)
+    if (!targets.length) return
+    setBatchKind(kind)
+    setBatchFailures([])
+    setError(null)
+    setEngineNotice('')
+    try {
+      const found = await checkDramaContinuity(episodeId)
+      setConflicts(found)
+      if (found.length) return
+      let submitted = 0
+      const failed: string[] = []
+      for (const shot of targets) {
+        try {
+          const res = await generateShotCandidate(episodeId, shot.id, { kind })
+          setShots((current) => current.map((item) => item.id === res.shot.id ? res.shot : item))
+          submitted++
+        } catch (err) {
+          failed.push(shot.title)
+          setError(err)
+        }
+      }
+      if (submitted) setEngineNotice(`${t('已提交镜头任务')} · ${submitted}/${targets.length}`)
+      setBatchFailures(failed)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBatchKind(null)
     }
   }
 
@@ -549,12 +609,12 @@ export function DramaStudioPage() {
   }
 
   const handlePushToEditor = async () => {
-    if (!activeEpisodeId) return
+    if (!activeEpisodeId || busy || batchKind) return
     setBusy(true)
     setError(null)
     try {
       const res = await pushEpisodeToEditor(activeEpisodeId)
-      setPushedProjectId(res.editor_project_id)
+      navigate(`/studio/editor?project=${encodeURIComponent(res.editor_project_id)}`)
     } catch (err) {
       setError(err)
     } finally {
@@ -656,6 +716,7 @@ export function DramaStudioPage() {
       <div className="studio-drama-topbar">
         <div className="studio-drama-group">
           <StudioSelect
+            disabled={busy || !!batchKind}
             value={activeSeriesId}
             aria-label={t('选择漫剧系列')}
             options={seriesList.map((s) => ({ label: s.title, value: s.id }))}
@@ -683,11 +744,13 @@ export function DramaStudioPage() {
 
         <div className="studio-drama-group">
           <StudioSelect
+            disabled={busy || !!batchKind}
             value={activeEpisodeId}
             aria-label={t('选择当前分集')}
             options={episodes.map((e) => ({ label: e.title, value: e.id }))}
             onChange={(id) => {
               setActiveEpisodeId(id)
+              setBatchFailures([])
               setConflicts(null)
               void loadEpisodeShots(id)
             }}
@@ -702,7 +765,7 @@ export function DramaStudioPage() {
           </StudioButton>
           <StudioButton
             variant="primary"
-            disabled={!activeEpisodeId || shots.length === 0}
+            disabled={!activeEpisodeId || shots.length === 0 || !!batchKind}
             loading={busy}
             onClick={() => void handlePushToEditor()}
           >
@@ -766,15 +829,26 @@ export function DramaStudioPage() {
         </div>
       )}
 
-      {pushedProjectId && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <StudioTag tone="success">{`${t('已生成剪辑台工程')}: ${pushedProjectId}`}</StudioTag>
-          <Link to="/studio/editor">
-            <StudioButton size="small" variant="primary">
-              {t('前往剪辑台')}
-            </StudioButton>
-          </Link>
-        </div>
+      {shots.length > 0 && (
+        <StudioCard title={t('批量生成分镜素材')}>
+          <div className="studio-form-stack">
+            <span>{t('先生成分镜图并选用首帧，再生成视频和对白配音。选用视频后推送剪辑台预览。')}</span>
+            <div className="studio-drama-group">
+              {([{ kind: 'image', label: t('批量生成分镜图') },
+                { kind: 'video', label: t('批量生成视频') },
+                { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
+                <StudioButton key={kind} variant={kind === 'image' ? 'primary' : 'default'}
+                  disabled={busy || !!batchKind || eligibleShots(kind).length === 0}
+                  loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
+                  {label} {`(${eligibleShots(kind).length})`}
+                </StudioButton>
+              ))}
+            </div>
+            {batchFailures.length > 0 && (
+              <div role="status">{t('提交失败的镜头')} · {batchFailures.join('、')}</div>
+            )}
+          </div>
+        </StudioCard>
       )}
 
       {!activeSeriesId ? (
@@ -797,7 +871,7 @@ export function DramaStudioPage() {
               <StudioTag>03</StudioTag>
               <span>{t('十要素分镜板')}</span>
             </div>
-            <div className={`studio-drama-step${pushedProjectId ? ' is-done' : ''}`}>
+            <div className={`studio-drama-step${conflicts?.length === 0 ? ' is-done' : ''}`}>
               <StudioTag>04</StudioTag>
               <span>{t('连续性检查与剪辑')}</span>
             </div>
@@ -897,24 +971,31 @@ export function DramaStudioPage() {
           <div className="studio-drama-col">
             <StudioCard title={t('剧本原文溯源锚点')} eyebrow={`${activeEpisode?.paragraphs_json?.length ?? 0} ${t('段落')}`}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {activeEpisode?.paragraphs_json?.map((para) => {
-                  const active = para.id === activeParagraphId
-                  return (
-                    <button
-                      key={para.id}
-                      type="button"
-                      className={`studio-para-item${active ? ' is-active' : ''}`}
-                      data-active={active ? 'true' : 'false'}
-                      onClick={() => setActiveParagraphId(para.id)}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                        <span className="studio-mono">{para.id}</span>
-                        {para.speaker && <StudioTag>{para.speaker}</StudioTag>}
-                      </div>
-                      <div style={{ fontSize: 13 }}>{para.text}</div>
-                    </button>
-                  )
-                })}
+                <div
+                  className="studio-drama-col-scroll studio-scroll-panel"
+                  role="region"
+                  tabIndex={0}
+                  aria-label={t('剧本原文溯源锚点')}
+                >
+                  {activeEpisode?.paragraphs_json?.map((para) => {
+                    const active = para.id === activeParagraphId
+                    return (
+                      <button
+                        key={para.id}
+                        type="button"
+                        className={`studio-para-item${active ? ' is-active' : ''}`}
+                        data-active={active ? 'true' : 'false'}
+                        onClick={() => setActiveParagraphId(para.id)}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                          <span className="studio-mono">{para.id}</span>
+                          {para.speaker && <StudioTag>{para.speaker}</StudioTag>}
+                        </div>
+                        <div style={{ fontSize: 13 }}>{para.text}</div>
+                      </button>
+                    )
+                  })}
+                </div>
                 <hr style={{ borderColor: 'var(--studio-hairline)', width: '100%' }} />
                 <StudioInput
                   value={epTitle}
@@ -1094,6 +1175,12 @@ export function DramaStudioPage() {
                   </StudioButton>
                 </div>
 
+                <div
+                  className="studio-drama-col-scroll studio-scroll-panel"
+                  role="region"
+                  tabIndex={0}
+                  aria-label={t('十要素导演分镜板')}
+                >
                 {shots.map((sh) => {
                   const isLinked = sh.source_paragraph_id !== '' && sh.source_paragraph_id === activeParagraphId
                   return (
@@ -1115,9 +1202,21 @@ export function DramaStudioPage() {
                       <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
                         {`${sh.ten_elements_json.shot_size} · ${sh.ten_elements_json.camera_angle} · ${sh.ten_elements_json.camera_movement} · ${sh.ten_elements_json.lighting}`}
                       </div>
-                      <div style={{ fontSize: 13 }}>{sh.ten_elements_json.subject_action}</div>
+                      <div
+                        className="studio-line-clamp-2"
+                        style={{ fontSize: 13 }}
+                        title={sh.ten_elements_json.subject_action}
+                      >
+                        {sh.ten_elements_json.subject_action}
+                      </div>
                       {sh.ten_elements_json.dialogue && (
-                        <div style={{ fontSize: 12 }}>{`${t('台词')}: ${sh.ten_elements_json.dialogue}`}</div>
+                        <div
+                          className="studio-line-clamp-2"
+                          style={{ fontSize: 12 }}
+                          title={sh.ten_elements_json.dialogue}
+                        >
+                          {`${t('台词')}: ${sh.ten_elements_json.dialogue}`}
+                        </div>
                       )}
                       <div
                         style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
@@ -1131,6 +1230,9 @@ export function DramaStudioPage() {
                         {sh.candidates_json.length > 0 && (
                           <StudioTag tone="success">{`${sh.candidates_json.length} ${t('组候选生成')}`}</StudioTag>
                         )}
+                        <StudioButton size="small" onClick={() => setDetailShot(sh)}>
+                          {t('详情')}
+                        </StudioButton>
                         <StudioButton size="small" onClick={() => handleStartEditShot(sh)}>
                           {t('编辑')}
                         </StudioButton>
@@ -1139,15 +1241,21 @@ export function DramaStudioPage() {
                         </StudioButton>
                         <StudioButton
                           size="small"
+                          disabled={busy || !!batchKind}
                           onClick={() => void handleGenerateCandidate(sh.id, 'image')}
                         >
-                          {t('生成首尾帧')}
+                          {t('生成分镜图')}
                         </StudioButton>
                         <StudioButton
                           size="small"
+                          disabled={busy || !!batchKind}
                           onClick={() => void handleGenerateCandidate(sh.id, 'video')}
                         >
                           {t('生成镜头视频')}
+                        </StudioButton>
+                        <StudioButton size="small" disabled={busy || !!batchKind || !sh.ten_elements_json.dialogue?.trim()}
+                          onClick={() => void handleGenerateCandidate(sh.id, 'audio')}>
+                          {t('生成对白配音')}
                         </StudioButton>
                       </div>
                       {sh.candidates_json.length > 0 && (
@@ -1165,7 +1273,6 @@ export function DramaStudioPage() {
                                     ? t('执行中')
                                     : t('排队中')
                             const isSelected = cand.selected || sh.selected_candidate_id === cand.id
-                            const canPreview = isRenderableMediaUrl(cand.media_url)
                             return (
                               <div
                                 key={cand.id}
@@ -1187,7 +1294,7 @@ export function DramaStudioPage() {
                                     <code style={{ fontSize: 11 }}>{cand.slot_code}</code>
                                     {cand.model_code && <span style={{ fontSize: 11 }}>{cand.model_code}</span>}
                                   </div>
-                                  {cand.status === 'succeeded' && cand.media_url && (
+                                  {cand.status === 'succeeded' && cand.media_url && cand.kind !== 'audio' && (
                                     <StudioButton
                                       size="small"
                                       variant={isSelected ? 'primary' : 'default'}
@@ -1206,21 +1313,7 @@ export function DramaStudioPage() {
                                     {t('旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件')}
                                   </div>
                                 )}
-                                {canPreview &&
-                                  (cand.kind === 'video' ? (
-                                    <video
-                                      controls
-                                      crossOrigin="use-credentials"
-                                      src={resolveMediaUrl(cand.media_url)}
-                                      style={{ maxWidth: '100%', maxHeight: 160, borderRadius: 4 }}
-                                    />
-                                  ) : (
-                                    <img
-                                      src={resolveMediaUrl(cand.media_url)}
-                                      alt={sh.title}
-                                      style={{ maxWidth: '100%', maxHeight: 160, objectFit: 'contain', borderRadius: 4 }}
-                                    />
-                                  ))}
+                                <CandidateMedia candidate={cand} title={sh.title} />
                               </div>
                             )
                           })}
@@ -1229,6 +1322,7 @@ export function DramaStudioPage() {
                     </div>
                   )
                 })}
+                </div>
               </div>
             </StudioCard>
           </div>
@@ -1299,36 +1393,159 @@ export function DramaStudioPage() {
                   {t('锁定并保存设定')}
                 </StudioButton>
 
-                {assets.map((asset) => (
-                  <div key={asset.id} className="studio-shot-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <strong>{asset.name}</strong>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <StudioTag tone="success">{`v${asset.locked_version}`}</StudioTag>
-                        <StudioButton
-                          size="small"
-                          disabled={busy}
-                          ariaLabel={`${t('删除设定')} ${asset.name}`}
-                          onClick={() => void handleDeleteAsset(asset.id)}
-                        >
-                          {t('删除')}
-                        </StudioButton>
+                <div
+                  className="studio-drama-col-scroll studio-scroll-panel"
+                  role="region"
+                  tabIndex={0}
+                  aria-label={t('角色与场景固定设定库')}
+                >
+                  {assets.map((asset) => (
+                    <div key={asset.id} className="studio-shot-card">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong>{asset.name}</strong>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <StudioTag tone="success">{`v${asset.locked_version}`}</StudioTag>
+                          <StudioButton
+                            size="small"
+                            disabled={busy}
+                            ariaLabel={`${t('删除设定')} ${asset.name}`}
+                            onClick={() => void handleDeleteAsset(asset.id)}
+                          >
+                            {t('删除')}
+                          </StudioButton>
+                        </div>
                       </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <StudioTag>{asset.kind}</StudioTag>
+                        {asset.voice_id && <StudioTag tone="warning">{asset.voice_id}</StudioTag>}
+                      </div>
+                      {asset.description && (
+                        <div
+                          className="studio-line-clamp-3"
+                          style={{ fontSize: 12, color: 'var(--studio-muted)' }}
+                          title={asset.description}
+                        >
+                          {asset.description}
+                        </div>
+                      )}
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <StudioTag>{asset.kind}</StudioTag>
-                      {asset.voice_id && <StudioTag tone="warning">{asset.voice_id}</StudioTag>}
-                    </div>
-                    {asset.description && (
-                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{asset.description}</div>
-                    )}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </StudioCard>
           </div>
         </div>
         </>
+      )}
+
+      {detailShot && (
+        <StudioDialog
+          title={`${t('分镜详情')} · #${detailShot.sequence_no} ${detailShot.title}`}
+          width={860}
+          onClose={() => setDetailShot(null)}
+        >
+          <div data-testid="drama-shot-detail-dialog">
+            <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <dl className="studio-detail-kv">
+                <div className="studio-detail-kv-item">
+                  <dt>{t('景别')}</dt>
+                  <dd>{detailShot.ten_elements_json.shot_size}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('机位角度')}</dt>
+                  <dd>{detailShot.ten_elements_json.camera_angle}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('运镜方式')}</dt>
+                  <dd>{detailShot.ten_elements_json.camera_movement}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('光影风格')}</dt>
+                  <dd>{detailShot.ten_elements_json.lighting}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('场景氛围')}</dt>
+                  <dd>{detailShot.ten_elements_json.atmosphere}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('环境音效')}</dt>
+                  <dd>{detailShot.ten_elements_json.sound_fx}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('时长（秒）')}</dt>
+                  <dd className="studio-tabular">{`${detailShot.ten_elements_json.duration_sec}s`}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('画幅比例')}</dt>
+                  <dd>{detailShot.ten_elements_json.aspect_ratio}</dd>
+                </div>
+              </dl>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                  {t('完整动作描述')}
+                </span>
+                <div className="studio-detail-prompt-box">{detailShot.ten_elements_json.subject_action}</div>
+              </div>
+              {detailShot.ten_elements_json.dialogue && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                    {t('镜头对白 / 旁白')}
+                  </span>
+                  <div className="studio-detail-prompt-box">{detailShot.ten_elements_json.dialogue}</div>
+                </div>
+              )}
+              {detailShot.candidates_json.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                    {`${t('组候选生成')} (${detailShot.candidates_json.length})`}
+                  </span>
+                  {detailShot.candidates_json.map((cand) => {
+                    const isSelected = cand.selected || detailShot.selected_candidate_id === cand.id
+                    return (
+                      <div
+                        key={cand.id}
+                        style={{
+                          padding: 10,
+                          borderRadius: 8,
+                          border: '1px solid var(--studio-hairline)',
+                          background: 'var(--studio-canvas)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <StudioTag tone={cand.status === 'succeeded' ? 'success' : cand.status === 'failed' ? 'warning' : 'default'}>
+                              {cand.status}
+                            </StudioTag>
+                            <code style={{ fontSize: 12 }}>{cand.slot_code}</code>
+                          </div>
+                          {cand.status === 'succeeded' && cand.media_url && cand.kind !== 'audio' && (
+                            <StudioButton
+                              size="small"
+                              variant={isSelected ? 'primary' : 'default'}
+                              disabled={busy}
+                              onClick={() => void handleSelectCandidate(detailShot.id, cand.id)}
+                            >
+                              {isSelected ? t('已选用') : t('选用此候选')}
+                            </StudioButton>
+                          )}
+                        </div>
+                        <CandidateMedia candidate={cand} title={detailShot.title} />
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="studio-dialog-actions">
+              <StudioButton size="small" onClick={() => setDetailShot(null)}>
+                {t('关闭')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
       )}
     </div>
   )

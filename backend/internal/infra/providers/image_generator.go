@@ -26,6 +26,7 @@ type ImageGenRequest struct {
 	Resolution     string
 	Seed           *int64
 	ReferenceURLs  []string
+	MaskData       string
 }
 
 // ImageGenResult holds the generated media URL or data URI produced by an upstream provider.
@@ -141,7 +142,17 @@ func GenerateImage(
 		openAIPayload["seed"] = *req.Seed
 	}
 
-	status, body, err := postImageJSON(reqCtx, client, openAIEndpoint, provider.Protocol, apiKey, openAIPayload)
+	var status int
+	var body []byte
+	var err error
+	// DashScope image editing takes image content in the multimodal API.
+	if len(req.ReferenceURLs) > 0 && shouldFallbackDashScopeMultimodal(base, trimmedModel, http.StatusBadRequest) {
+		status = http.StatusBadRequest
+	} else if len(req.ReferenceURLs) > 0 {
+		return nil, errors.New("当前供应商未接入参考图编辑协议")
+	} else {
+		status, body, err = postImageJSON(reqCtx, client, openAIEndpoint, provider.Protocol, apiKey, openAIPayload)
+	}
 	if err != nil {
 		return nil, err
 	}

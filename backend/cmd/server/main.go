@@ -95,6 +95,13 @@ func run(parent context.Context) (resultErr error) {
 		slog.Warn("server blob store unavailable; /api/v1/media disabled", "error", blobErr)
 	} else {
 		slog.Info("server blob storage ready", "backend", blobBackend)
+		if prober, ok := blobStore.(interface{ Probe(context.Context) error }); ok && blobBackend == "s3" {
+			probeCtx, cancelProbe := context.WithTimeout(ctx, 5*time.Second)
+			if probeErr := prober.Probe(probeCtx); probeErr != nil {
+				slog.Warn("s3 bucket probe failed; verify BLOB_S3_ENDPOINT, BLOB_S3_BUCKET, and credentials", "backend", blobBackend, "reason", blob.ClassifyError(probeErr))
+			}
+			cancelProbe()
+		}
 	}
 
 	var pinger healthapp.DBPinger
@@ -163,6 +170,7 @@ func run(parent context.Context) (resultErr error) {
 		catalogService.SetWorkspaceChecker(wsChecker)
 		mcpClient := mcpgw.NewClient(nil)
 		einoRuntime := einort.NewRuntime(catalogService, mcpClient, postgres.NewAgentCheckPointStore(pool))
+		einoRuntime.SetImageGenerator(directorImageGenerator(catalogService))
 		agentService = agentapp.NewService(
 			postgres.NewAgentRepo(pool),
 			agCipher,
@@ -182,6 +190,7 @@ func run(parent context.Context) (resultErr error) {
 		}
 		editorService = editorapp.NewService(postgres.NewEditorRepo(pool), zipExporter, editorRenderBridge{svc: catalogService}, cryptoTokenGenerator{})
 		editorService.SetWorkspaceChecker(wsChecker)
+		editorService.SetRoughCutPlanner(einort.NewDramaScriptGenerator(catalogService, nil))
 		dramaTB := dramaTaskBridge{svc: catalogService}
 		dramaService = dramaapp.NewService(postgres.NewDramaRepo(pool), dramaTB, dramaEditorBridge{svc: editorService}, cryptoTokenGenerator{})
 		dramaService.SetScriptGenerator(einort.NewDramaScriptGenerator(catalogService, nil))
@@ -190,6 +199,7 @@ func run(parent context.Context) (resultErr error) {
 		avatarService = avatarapp.NewService(postgres.NewAvatarRepo(pool), avatarTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
 		assetService = assetapp.NewService(postgres.NewAssetRepo(pool), cryptoTokenGenerator{})
 		assetService.SetWorkspaceChecker(wsChecker)
+		catalogService.SetAssetMediaAuthorizer(assetService.AuthorizeMediaKey)
 		if blobStore != nil {
 			assetService.SetBlobTransfer(assetBlobAdapter{store: blobStore})
 		}
@@ -499,6 +509,7 @@ func (b dramaTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectCont
 		Params: catalog.TaskRequestParams{
 			Prompt:              req.Prompt,
 			AspectRatio:         req.AspectRatio,
+			DurationSeconds:     req.DurationSeconds,
 			ReferenceImageCount: req.ReferenceImageCount,
 			Extra:               req.Extra,
 		},
@@ -560,13 +571,14 @@ func (b dramaEditorBridge) ImportDramaEpisode(ctx context.Context, actor iam.Sub
 	in := make([]editorapp.DramaClipImport, 0, len(clips))
 	for _, c := range clips {
 		in = append(in, editorapp.DramaClipImport{
-			ShotID:      c.ShotID,
-			Title:       c.Title,
-			MediaURL:    c.MediaURL,
-			DurationMS:  c.DurationMS,
-			Dialogue:    c.Dialogue,
-			VoiceID:     c.VoiceID,
-			AspectRatio: c.AspectRatio,
+			ShotID:        c.ShotID,
+			Title:         c.Title,
+			MediaURL:      c.MediaURL,
+			DurationMS:    c.DurationMS,
+			Dialogue:      c.Dialogue,
+			VoiceID:       c.VoiceID,
+			VoiceAudioURL: c.VoiceAudioURL,
+			AspectRatio:   c.AspectRatio,
 		})
 	}
 	proj, err := b.svc.ImportFromDrama(ctx, actor, workspaceID, title, in)

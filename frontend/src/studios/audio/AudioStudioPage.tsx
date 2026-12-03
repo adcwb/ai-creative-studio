@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { isLegacyS3Url, isRenderableMediaUrl } from '../../api'
+import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { MediaUploadButton } from '../../components/MediaUploadButton'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
+import { StudioDialog } from '../../design-system/components/StudioDialog'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
@@ -45,7 +46,7 @@ import { WaveformPreview } from './WaveformPreview'
 type AudioLabTab = 'voices' | 'dubbing' | 'asr'
 
 export function AudioStudioPage() {
-  const { t } = useI18n()
+  const { t, formatDate } = useI18n()
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
@@ -59,6 +60,7 @@ export function AudioStudioPage() {
 
   // Voice Workshop state
   const [voices, setVoices] = useState<VoiceProfile[]>([])
+  const [detailVoice, setDetailVoice] = useState<VoiceProfile | null>(null)
   const [voiceName, setVoiceName] = useState('')
   const [voiceScope, setVoiceScope] = useState<VoiceScope>('self')
   const [voiceLang, setVoiceLang] = useState('zh-CN')
@@ -550,7 +552,19 @@ export function AudioStudioPage() {
             {voices.length === 0 ? (
               <StudioEmpty title={t('暂无音色记录')} description={t('在左侧填写 5-15 秒参考干声即可克隆专属企业音色')} />
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                className="studio-scroll-panel"
+                role="region"
+                tabIndex={0}
+                aria-label={t('空间音色资产库')}
+                style={{
+                  maxBlockSize: 'min(540px, calc(100dvh - 280px))',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  paddingInlineEnd: 4,
+                }}
+              >
                 {voices.map((v) => (
                   <div
                     key={v.id}
@@ -558,14 +572,18 @@ export function AudioStudioPage() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: 10,
                       padding: 12,
-                      border: '1px solid var(--studio-border)',
+                      border: '1px solid var(--studio-hairline)',
                       borderRadius: 8,
+                      background: 'var(--studio-canvas)',
                     }}
                   >
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{v.name}</div>
-                      <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="studio-ellipsis-1" style={{ fontWeight: 600 }} title={v.name}>
+                        {v.name}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
                         <StudioTag>{v.language}</StudioTag>
                         <StudioTag>{v.scope}</StudioTag>
                         <StudioTag tone="success">{v.engine}</StudioTag>
@@ -573,11 +591,16 @@ export function AudioStudioPage() {
                         {v.is_builtin && <StudioTag tone="warning">{t('系统预置')}</StudioTag>}
                       </div>
                     </div>
-                    {!v.is_builtin && (
-                      <StudioButton size="small" variant="danger" onClick={() => void handleDeleteVoice(v.id)}>
-                        {t('删除')}
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <StudioButton size="small" onClick={() => setDetailVoice(v)}>
+                        {t('查看详情')}
                       </StudioButton>
-                    )}
+                      {!v.is_builtin && (
+                        <StudioButton size="small" variant="danger" onClick={() => void handleDeleteVoice(v.id)}>
+                          {t('删除')}
+                        </StudioButton>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -599,18 +622,26 @@ export function AudioStudioPage() {
               <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateDubbing()}>
                 {t('新建配音时间轴')}
               </StudioButton>
-              {dubbingProjects.map((proj) => (
-                <StudioButton
-                  key={proj.id}
-                  variant={proj.id === selectedDubbingId ? 'primary' : 'default'}
-                  onClick={() => {
-                    setSelectedDubbingId(proj.id)
-                    setDraftLines(proj.lines_json ?? [])
-                  }}
-                >
-                  {proj.title}
-                </StudioButton>
-              ))}
+              <div
+                className="studio-scroll-panel"
+                role="region"
+                tabIndex={0}
+                aria-label={t('配音时间轴项目')}
+                style={{ maxBlockSize: 240, display: 'flex', flexDirection: 'column', gap: 8, paddingInlineEnd: 4 }}
+              >
+                {dubbingProjects.map((proj) => (
+                  <StudioButton
+                    key={proj.id}
+                    variant={proj.id === selectedDubbingId ? 'primary' : 'default'}
+                    onClick={() => {
+                      setSelectedDubbingId(proj.id)
+                      setDraftLines(proj.lines_json ?? [])
+                    }}
+                  >
+                    {proj.title}
+                  </StudioButton>
+                ))}
+              </div>
             </div>
           </StudioCard>
 
@@ -651,7 +682,19 @@ export function AudioStudioPage() {
             {!selectedDubbingId ? (
               <StudioEmpty title={t('请选择或新建配音项目')} />
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                className="studio-scroll-panel"
+                role="region"
+                tabIndex={0}
+                aria-label={t('多角色台词时间轴编辑器')}
+                style={{
+                  maxBlockSize: 'min(620px, calc(100dvh - 280px))',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                  paddingInlineEnd: 4,
+                }}
+              >
                 {draftLines.map((line, index) => (
                   <div
                     key={line.id}
@@ -834,18 +877,26 @@ export function AudioStudioPage() {
                 {t('提交听写转录')}
               </StudioButton>
 
-              {transcripts.map((item) => (
-                <StudioButton
-                  key={item.id}
-                  variant={item.id === selectedTranscriptId ? 'primary' : 'default'}
-                  onClick={() => {
-                    setSelectedTranscriptId(item.id)
-                    setDraftSegments(item.segments_json ?? [])
-                  }}
-                >
-                  {item.title}
-                </StudioButton>
-              ))}
+              <div
+                className="studio-scroll-panel"
+                role="region"
+                tabIndex={0}
+                aria-label={t('智能听写提交 · FunASR')}
+                style={{ maxBlockSize: 240, display: 'flex', flexDirection: 'column', gap: 8, paddingInlineEnd: 4 }}
+              >
+                {transcripts.map((item) => (
+                  <StudioButton
+                    key={item.id}
+                    variant={item.id === selectedTranscriptId ? 'primary' : 'default'}
+                    onClick={() => {
+                      setSelectedTranscriptId(item.id)
+                      setDraftSegments(item.segments_json ?? [])
+                    }}
+                  >
+                    {item.title}
+                  </StudioButton>
+                ))}
+              </div>
             </div>
           </StudioCard>
 
@@ -890,7 +941,19 @@ export function AudioStudioPage() {
             {!selectedTranscriptId ? (
               <StudioEmpty title={t('暂无听写记录')} description={t('在左侧提交音视频地址即可生成带字级时间戳与说话人标记的字幕稿')} />
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                className="studio-scroll-panel"
+                role="region"
+                tabIndex={0}
+                aria-label={t('说话人与字级时间戳校对')}
+                style={{
+                  maxBlockSize: 'min(620px, calc(100dvh - 280px))',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                  paddingInlineEnd: 4,
+                }}
+              >
                 {draftSegments.map((seg, index) => (
                   <div
                     key={seg.id}
@@ -944,6 +1007,68 @@ export function AudioStudioPage() {
             )}
           </StudioCard>
         </div>
+      )}
+
+      {detailVoice && (
+        <StudioDialog
+          title={`${t('音色详情')} · ${detailVoice.name}`}
+          width={640}
+          onClose={() => setDetailVoice(null)}
+        >
+          <div data-testid="audio-voice-detail-dialog">
+            <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <StudioTag>{detailVoice.language}</StudioTag>
+                <StudioTag>{detailVoice.scope}</StudioTag>
+                <StudioTag tone="success">{detailVoice.engine}</StudioTag>
+                <StudioTag>{`${detailVoice.reference_duration_sec}s`}</StudioTag>
+                {detailVoice.is_builtin && <StudioTag tone="warning">{t('系统预置')}</StudioTag>}
+              </div>
+              <dl className="studio-detail-kv">
+                <div className="studio-detail-kv-item">
+                  <dt>{t('音色名称')}</dt>
+                  <dd>{detailVoice.name}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('创建时间')}</dt>
+                  <dd className="studio-tabular">
+                    {detailVoice.created_at ? formatDate(detailVoice.created_at) : '—'}
+                  </dd>
+                </div>
+              </dl>
+              {detailVoice.reference_audio_url && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                    {t('参考干声地址 (5-15 秒)')}
+                  </span>
+                  <div className="studio-detail-prompt-box studio-mono" style={{ fontSize: 12 }}>
+                    {detailVoice.reference_audio_url}
+                  </div>
+                  {isRenderableMediaUrl(detailVoice.reference_audio_url) && (
+                    <audio
+                      controls
+                      src={resolveMediaUrl(detailVoice.reference_audio_url)}
+                      style={{ width: '100%' }}
+                    />
+                  )}
+                </div>
+              )}
+              {detailVoice.reference_transcript && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
+                    {t('参考台词文本（选填）')}
+                  </span>
+                  <div className="studio-detail-prompt-box">{detailVoice.reference_transcript}</div>
+                </div>
+              )}
+            </div>
+            <div className="studio-dialog-actions">
+              <StudioButton size="small" onClick={() => setDetailVoice(null)}>
+                {t('关闭')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
       )}
     </div>
   )

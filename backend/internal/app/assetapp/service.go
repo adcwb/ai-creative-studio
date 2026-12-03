@@ -27,6 +27,22 @@ const (
 	PermissionWorkspaceWrite = "project:workspace:write"
 )
 
+// StorageError classifies infrastructure/storage failures inside asset upload & persistence flows
+// without exposing raw storage paths, URLs, or credentials to HTTP callers.
+type StorageError struct {
+	Stage string
+	Cause error
+}
+
+func (e *StorageError) Error() string {
+	if e.Cause == nil {
+		return "asset storage failure (" + e.Stage + ")"
+	}
+	return fmt.Sprintf("asset storage failure (%s): %v", e.Stage, e.Cause)
+}
+
+func (e *StorageError) Unwrap() error { return e.Cause }
+
 type Service struct {
 	store     Store
 	uploads   UploadStore
@@ -472,7 +488,7 @@ func (s *Service) UploadPart(ctx context.Context, actor iam.SubjectContext, uplo
 
 	tmpFile, err := os.CreateTemp("", "studio-part-*")
 	if err != nil {
-		return nil, err
+		return nil, &StorageError{Stage: "temp_file", Cause: err}
 	}
 	tmpPath := tmpFile.Name()
 	defer func() {
@@ -483,7 +499,7 @@ func (s *Service) UploadPart(ctx context.Context, actor iam.SubjectContext, uplo
 	hasher := sha256.New()
 	written, err := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(body, wantSize+1))
 	if err != nil {
-		return nil, err
+		return nil, &StorageError{Stage: "temp_file", Cause: err}
 	}
 	if written != wantSize {
 		return nil, asset.ErrValidation("part_size", fmt.Sprintf("分片 #%d 大小应为 %d 字节，实际收到 %d 字节", partNumber, wantSize, written))
@@ -493,11 +509,11 @@ func (s *Service) UploadPart(ctx context.Context, actor iam.SubjectContext, uplo
 		return nil, asset.ErrValidation("chunk_sha256", fmt.Sprintf("分片 #%d SHA-256 校验失败", partNumber))
 	}
 	if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return nil, &StorageError{Stage: "temp_file", Cause: err}
 	}
 	partKey := fmt.Sprintf("%s/part_%05d", sess.StorageKey, partNumber)
 	if _, err := s.blob.PutStream(ctx, partKey, tmpFile, "application/octet-stream"); err != nil {
-		return nil, err
+		return nil, &StorageError{Stage: "blob_put", Cause: err}
 	}
 	part := asset.UploadPart{
 		UploadID:   sess.ID,
@@ -508,7 +524,11 @@ func (s *Service) UploadPart(ctx context.Context, actor iam.SubjectContext, uplo
 		StorageKey: partKey,
 		CreatedAt:  time.Now().UTC(),
 	}
-	return s.uploads.UpsertUploadPart(ctx, part)
+	savedPart, err := s.uploads.UpsertUploadPart(ctx, part)
+	if err != nil {
+		return nil, &StorageError{Stage: "db_write", Cause: err}
+	}
+	return savedPart, nil
 }
 
 func sniffMediaContentType(head []byte, fallback string) string {
@@ -597,7 +617,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 
 	tmpMerged, err := os.CreateTemp("", "studio-merged-*")
 	if err != nil {
-		return nil, err
+		return nil, &StorageError{Stage: "temp_file", Cause: err}
 	}
 	tmpPath := tmpMerged.Name()
 	defer func() {
@@ -611,7 +631,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 	for _, p := range parts {
 		rc, err := s.blob.GetStream(ctx, p.StorageKey)
 		if err != nil {
-			return nil, fmt.Errorf("read upload part %d: %w", p.PartNumber, err)
+			return nil, &StorageError{Stage: "blob_get", Cause: err}
 		}
 		buf := make([]byte, 32*1024)
 		for {
@@ -626,7 +646,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 				}
 				if _, wErr := tmpMerged.Write(buf[:n]); wErr != nil {
 					_ = rc.Close()
-					return nil, wErr
+					return nil, &StorageError{Stage: "temp_file", Cause: wErr}
 				}
 				_, _ = hasher.Write(buf[:n])
 				totalCopied += int64(n)
@@ -636,7 +656,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 			}
 			if rErr != nil {
 				_ = rc.Close()
-				return nil, rErr
+				return nil, &StorageError{Stage: "blob_get", Cause: rErr}
 			}
 		}
 		_ = rc.Close()
@@ -650,7 +670,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 		return nil, asset.ErrValidation("expected_sha256", "完整文件 SHA-256 与预期摘要不一致")
 	}
 	if _, err := tmpMerged.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return nil, &StorageError{Stage: "temp_file", Cause: err}
 	}
 
 	resolvedCT := sniffMediaContentType(headBuf, sess.ContentType)
@@ -662,7 +682,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 	finalKey := fmt.Sprintf("assets/%s/%s/v1%s", sess.WorkspaceID, assetID, ext)
 	if _, err := s.blob.PutStream(ctx, finalKey, tmpMerged, resolvedCT); err != nil {
 		_ = s.uploads.UpdateUploadSessionStatus(ctx, sess.ID, asset.UploadStatusFailed, time.Now().UTC())
-		return nil, err
+		return nil, &StorageError{Stage: "blob_put", Cause: err}
 	}
 	// Verify object exists and matches size before persisting the asset record & version.
 	objInfo, err := s.blob.Stat(ctx, finalKey)
@@ -670,9 +690,9 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 		_ = s.blob.Delete(ctx, finalKey)
 		_ = s.uploads.UpdateUploadSessionStatus(ctx, sess.ID, asset.UploadStatusFailed, time.Now().UTC())
 		if err != nil {
-			return nil, fmt.Errorf("uploaded object verification failed: %w", err)
+			return nil, &StorageError{Stage: "blob_stat", Cause: err}
 		}
-		return nil, fmt.Errorf("uploaded object size mismatch: got %d want %d", objInfo.SizeBytes, sess.TotalSize)
+		return nil, &StorageError{Stage: "blob_stat", Cause: fmt.Errorf("size mismatch: got %d want %d", objInfo.SizeBytes, sess.TotalSize)}
 	}
 
 	now := time.Now().UTC()
@@ -711,7 +731,7 @@ func (s *Service) CompleteUpload(ctx context.Context, actor iam.SubjectContext, 
 	saved, err := s.uploads.CompleteUploadSession(ctx, sess.ID, finalAsset, version)
 	if err != nil {
 		_ = s.blob.Delete(ctx, finalKey)
-		return nil, err
+		return nil, &StorageError{Stage: "db_write", Cause: err}
 	}
 	for _, p := range parts {
 		_ = s.blob.Delete(ctx, p.StorageKey)

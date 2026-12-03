@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -39,14 +40,15 @@ type ResolvedSlotExecution struct {
 
 // Service implements T-201 four-layer catalog, compute pool, slot routing, and task lease orchestration.
 type Service struct {
-	store            Store
-	cipher           SecretCipher
-	providerProber   ProviderProber
-	nodeProber       NodeProber
-	idGen            IDGenerator
-	audit            AuditWriter
-	workspaceChecker WorkspaceAccessChecker
-	now              func() time.Time
+	store             Store
+	cipher            SecretCipher
+	providerProber    ProviderProber
+	nodeProber        NodeProber
+	idGen             IDGenerator
+	audit             AuditWriter
+	workspaceChecker  WorkspaceAccessChecker
+	authorizeAssetKey func(context.Context, iam.SubjectContext, string) error
+	now               func() time.Time
 }
 
 func NewService(store Store, cipher SecretCipher, providerProber ProviderProber, nodeProber NodeProber, idGen IDGenerator) *Service {
@@ -83,6 +85,49 @@ func (s *Service) checkWorkspaceAccess(ctx context.Context, actor iam.SubjectCon
 }
 
 // SetAuditWriter attaches an optional audit log sink for catalog governance actions.
+func (s *Service) SetAssetMediaAuthorizer(authorize func(context.Context, iam.SubjectContext, string) error) {
+	s.authorizeAssetKey = authorize
+}
+
+func (s *Service) authorizeModelReferences(ctx context.Context, actor iam.SubjectContext, workspaceID string, extra map[string]any) error {
+	refs, _ := extra["reference_urls"].([]string)
+	if values, ok := extra["reference_urls"].([]any); ok {
+		for _, value := range values {
+			if ref, ok := value.(string); ok {
+				refs = append(refs, ref)
+			}
+		}
+	}
+	if src, ok := extra["source_image_url"].(string); ok && !slices.Contains(refs, src) {
+		refs = append(refs, src)
+	}
+	for _, ref := range refs {
+		key, local := strings.CutPrefix(strings.TrimSpace(ref), "/api/v1/media/")
+		if !local {
+			continue
+		}
+		if key != path.Clean(key) || strings.ContainsAny(key, "\\?#") {
+			return catalog.ErrInvalidInput("reference_urls", "参考图地址无效")
+		}
+		parts := strings.Split(key, "/")
+		if len(parts) == 3 && parts[0] == "outputs" && parts[1] == workspaceID {
+			taskID := strings.TrimSuffix(parts[2], path.Ext(parts[2]))
+			task, err := s.GetTaskForWorkspace(ctx, actor, workspaceID, taskID)
+			if err == nil && task != nil && task.WorkspaceID == workspaceID && task.Status == catalog.TaskSucceeded &&
+				(task.Result["storage_key"] == key || task.Result["media_url"] == ref) {
+				continue
+			}
+		}
+		if len(parts) == 4 && parts[0] == "assets" && s.authorizeAssetKey != nil {
+			if err := s.authorizeAssetKey(ctx, actor, key); err == nil {
+				continue
+			}
+		}
+		return iam.NewError(403, "permission_denied", "无法使用该工作区参考图")
+	}
+	return nil
+}
+
 func (s *Service) SetAuditWriter(audit AuditWriter) {
 	s.audit = audit
 }
@@ -524,6 +569,8 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 			MaxReferenceImages: 1,
 			MaxPromptChars:     2000,
 		}
+	case lower == "wanx2.1-imageedit":
+		return catalog.ModalityImageInpaint, catalog.CapabilitySpec{Modality: catalog.ModalityImageInpaint, MaxReferenceImages: 1, MaxPromptChars: 800, SupportsInpaintMask: true}
 	case containsAny("inpaint", "flux-fill", "fill-dev", "fill-pro"):
 		return catalog.ModalityImageInpaint, catalog.CapabilitySpec{
 			Modality:            catalog.ModalityImageInpaint,
@@ -533,6 +580,16 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 			SupportsInpaintMask: true,
 			MaxPromptChars:      4000,
 		}
+	case strings.HasPrefix(lower, "wan3.0-video"):
+		durations := make([]int, 0, 29)
+		for seconds := 2; seconds <= 30; seconds++ {
+			durations = append(durations, seconds)
+		}
+		return catalog.ModalityVideoGeneration, catalog.CapabilitySpec{
+			Modality: catalog.ModalityVideoGeneration, AspectRatios: []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"},
+			Resolutions: []string{"480P", "720P", "1080P"}, Durations: durations,
+			MaxReferenceImages: 10, SupportsFirstLastFrame: true, MaxPromptChars: 4000,
+		}
 	case proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolKlingVideo ||
 		containsAny("video", "sora", "veo", "kling", "minimax-video", "i2v", "t2v") ||
 		(containsAny("wan2") && !containsAny("image")):
@@ -541,6 +598,11 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 			AspectRatios:   []string{"16:9", "9:16", "1:1"},
 			Durations:      []int{5, 10},
 			MaxPromptChars: 4000,
+		}
+	case strings.HasPrefix(lower, "qwen-image-3.0"):
+		return catalog.ModalityImageGeneration, catalog.CapabilitySpec{
+			Modality: catalog.ModalityImageGeneration, AspectRatios: []string{"1:1", "16:9", "9:16", "4:3", "3:4"},
+			Resolutions: []string{"1K", "2K"}, MaxReferenceImages: 3, MaxPromptChars: 4000,
 		}
 	case proto == catalog.ProtocolComfyUIHTTP || proto == catalog.ProtocolArkVisual ||
 		containsAny("image", "flux", "wanx", "dall-e", "imagen", "sdxl", "sd_", "seedream", "midjourney", "qwen-image", ".safetensors"):
@@ -1035,7 +1097,29 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		return nil, nil, in.Params, err
 	}
 
+	if in.SlotCode == "canvas.image_inpaint" {
+		model, err := s.store.GetModel(ctx, capObj.ModelID)
+		if err != nil {
+			return nil, nil, in.Params, err
+		}
+		if model.ModelCode != "wanx2.1-imageedit" {
+			return nil, nil, in.Params, catalog.ErrCapabilityViolation("requires_inpaint_mask", "当前绑定模型未接入蒙版编辑协议，请将 canvas.image_inpaint 绑定到 wanx2.1-imageedit 的 image_inpaint 能力")
+		}
+	}
+	if err := s.authorizeModelReferences(ctx, actor, in.WorkspaceID, in.Params.Extra); err != nil {
+		return nil, nil, in.Params, err
+	}
 	params := in.Params
+	if minimum, ok := params.Extra["min_duration_seconds"].(int); in.SlotCode == "drama.shot_video" && ok && params.DurationSeconds == minimum {
+		for _, duration := range capObj.Spec.Durations {
+			if duration >= minimum && (params.DurationSeconds == minimum || duration < params.DurationSeconds) {
+				params.DurationSeconds = duration
+				if duration == minimum {
+					break
+				}
+			}
+		}
+	}
 	if canonicalRes, ok := catalog.CanonicalizeResolution(capObj.Spec, params.Resolution); ok {
 		params.Resolution = canonicalRes
 	}

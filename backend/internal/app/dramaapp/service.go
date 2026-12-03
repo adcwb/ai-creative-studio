@@ -3,6 +3,7 @@ package dramaapp
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -362,9 +363,13 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 			continue
 		}
 		switch snap.Status {
-		case "queued", "running":
-			if c.Status != snap.Status {
-				c.Status = snap.Status
+		case "queued", "running", "leased":
+			state := snap.Status
+			if state == "leased" {
+				state = "running"
+			}
+			if c.Status != state {
+				c.Status = state
 				changed = true
 			}
 		case "succeeded":
@@ -422,9 +427,15 @@ func (s *Service) ListShots(ctx context.Context, actor iam.SubjectContext, episo
 	}
 	for i := range shots {
 		if s.reconcileShotCandidates(ctx, actor, ser.WorkspaceID, &shots[i]) {
-			shots[i].UpdatedAt = time.Now().UTC()
-			if updated, upErr := s.store.UpsertShot(ctx, shots[i]); upErr == nil && updated != nil {
-				shots[i] = *updated
+			if candidateStore, ok := s.store.(ShotCandidateStore); ok {
+				if updated, err := candidateStore.UpdateShotCandidates(ctx, shots[i], shots[i].UpdatedAt); err == nil {
+					shots[i] = *updated
+				}
+			} else {
+				shots[i].UpdatedAt = time.Now().UTC()
+				if updated, err := s.store.UpsertShot(ctx, shots[i]); err == nil {
+					shots[i] = *updated
+				}
 			}
 		}
 	}
@@ -594,22 +605,30 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		return "", nil, err
 	}
 	normalizedKind := strings.ToLower(strings.TrimSpace(kind))
-	if normalizedKind != "image" {
+	if normalizedKind == "" {
 		normalizedKind = "video"
 	}
-	if strings.TrimSpace(slotCode) == "" {
-		if normalizedKind == "image" {
-			slotCode = "drama.shot_image"
-		} else {
-			slotCode = "drama.shot_video"
-		}
+	expected := map[string]string{"image": "drama.shot_image", "video": "drama.shot_video", "audio": "audio.tts_clone"}[normalizedKind]
+	if expected == "" || (strings.TrimSpace(slotCode) != "" && slotCode != expected) {
+		return "", nil, drama.ErrValidation("kind", "请选择匹配的图像、视频或配音槽位")
+	}
+	slotCode = expected
+	if normalizedKind == "audio" && strings.TrimSpace(sh.TenElements.Dialogue) == "" {
+		return "", nil, drama.ErrValidation("dialogue", "该镜头没有对白或旁白")
 	}
 	candID, err := s.newID("cand")
 	if err != nil {
 		return "", nil, err
 	}
 
-	assets, _ := s.store.ListAssets(ctx, ep.SeriesID)
+	assets, err := s.store.ListAssets(ctx, ep.SeriesID)
+	if err != nil {
+		return "", nil, err
+	}
+	if conflicts := drama.CheckContinuity(*ep, assets, []drama.Shot{*sh}); len(conflicts) > 0 {
+		return "", nil, drama.ErrConflict("continuity_conflict", conflicts[0].Message)
+	}
+	s.reconcileShotCandidates(ctx, actor, ser.WorkspaceID, sh)
 	assetByID := make(map[string]drama.BibleAsset, len(assets))
 	for _, a := range assets {
 		assetByID[a.ID] = a
@@ -627,12 +646,41 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 
 	taskID := "task_" + candID
 	if s.tasks != nil {
-		prompt := fmt.Sprintf("[%s] %s | %s | %s", sh.TenElements.ShotSize, sh.TenElements.SubjectAction, sh.TenElements.Lighting, sh.TenElements.Atmosphere)
+		ten := sh.TenElements
+		prompt := fmt.Sprintf("世界观：%s。视觉风格：%s。镜头：%s。景别：%s。角度：%s。运镜：%s。动作：%s。光影：%s。氛围：%s。对白：%s。音效：%s。",
+			ser.WorldSetting, ser.StyleGuide, sh.Title, ten.ShotSize, ten.CameraAngle, ten.CameraMovement, ten.SubjectAction, ten.Lighting, ten.Atmosphere, ten.Dialogue, ten.SoundFX)
+		for _, pin := range sh.PinnedAssets {
+			if a, ok := assetByID[pin.AssetID]; ok {
+				prompt += fmt.Sprintf(" 固定设定 %s：%s。", a.Name, a.Description)
+			}
+		}
 		extra := map[string]any{
 			"episode_id":   episodeID,
 			"shot_id":      shotID,
 			"candidate_id": candID,
 			"kind":         normalizedKind,
+		}
+		aspect := sh.TenElements.AspectRatio
+		seconds := 0
+		if normalizedKind == "audio" {
+			prompt, aspect, refURLs = strings.TrimSpace(ten.Dialogue), "", nil
+			for _, pin := range sh.PinnedAssets {
+				if pin.AssetKind == drama.AssetCharacter && pin.VoiceID != "" && pin.VoiceID != "voice_corp_narrator" {
+					extra["voice_id"] = pin.VoiceID
+					break
+				}
+			}
+		}
+		if normalizedKind == "video" {
+			seconds = max(2, int(math.Ceil(ten.DurationSec)))
+			extra["min_duration_seconds"] = seconds
+			for _, cand := range sh.Candidates {
+				if cand.Kind == "image" && cand.ID == sh.SelectedCandidateID && cand.Status == "succeeded" && cand.MediaURL != "" {
+					refURLs = []string{cand.MediaURL}
+					extra["first_frame"] = true
+					break
+				}
+			}
 		}
 		if len(refURLs) > 0 {
 			extra["reference_urls"] = refURLs
@@ -642,7 +690,8 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 			WorkspaceID:         ser.WorkspaceID,
 			SlotCode:            slotCode,
 			Prompt:              prompt,
-			AspectRatio:         sh.TenElements.AspectRatio,
+			AspectRatio:         aspect,
+			DurationSeconds:     seconds,
 			ReferenceImageCount: len(refURLs),
 			Extra:               extra,
 		})
@@ -660,6 +709,14 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		MediaURL:  "",
 		Selected:  false,
 		CreatedAt: now,
+	}
+	if candidateStore, ok := s.store.(ShotCandidateStore); ok {
+		updated, err := candidateStore.AppendShotCandidate(ctx, episodeID, shotID, cand)
+		if err != nil {
+			return "", nil, err
+		}
+		s.reconcileShotCandidates(ctx, actor, ser.WorkspaceID, updated)
+		return taskID, updated, nil
 	}
 	sh.Candidates = append(sh.Candidates, cand)
 	sh.Status = deriveShotStatus(sh)
@@ -707,6 +764,9 @@ func (s *Service) SelectShotCandidate(ctx context.Context, actor iam.SubjectCont
 		return nil, drama.ErrNotFound("分镜候选不存在")
 	}
 	cand := sh.Candidates[foundIdx]
+	if cand.Kind == "audio" {
+		return nil, drama.ErrValidation("candidate_id", "配音独立进入配音轨，请选择图像或视频候选")
+	}
 	if (cand.Status != "" && cand.Status != "succeeded") || strings.TrimSpace(cand.MediaURL) == "" {
 		return nil, drama.ErrValidation("candidate_id", "该候选尚未生成真实产物，无法选用")
 	}
@@ -715,6 +775,9 @@ func (s *Service) SelectShotCandidate(ctx context.Context, actor iam.SubjectCont
 	}
 	sh.SelectedCandidateID = cand.ID
 	sh.Status = "ready"
+	if candidateStore, ok := s.store.(ShotCandidateStore); ok {
+		return candidateStore.UpdateShotCandidates(ctx, *sh, sh.UpdatedAt)
+	}
 	sh.UpdatedAt = time.Now().UTC()
 	return s.store.UpsertShot(ctx, *sh)
 }
@@ -864,6 +927,9 @@ func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectCont
 	}
 	if conflicts := drama.CheckContinuity(*ep, assets, shots); len(conflicts) > 0 {
 		return "", 0, drama.ErrConflict("continuity_conflict", conflicts[0].Message)
+	}
+	for i := range shots {
+		s.reconcileShotCandidates(ctx, actor, ser.WorkspaceID, &shots[i])
 	}
 	clips := drama.BuildPushClips(shots, assets)
 	if len(clips) == 0 {

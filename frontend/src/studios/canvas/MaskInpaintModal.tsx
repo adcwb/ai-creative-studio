@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useRef, useState, type PointerEvent } from 'react'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
 import { StudioField } from '../../design-system/components/StudioField'
@@ -15,9 +15,6 @@ interface MaskInpaintModalProps {
   onSubmit: (input: { prompt: string; maskData: string }) => Promise<void>
 }
 
-const CANVAS_WIDTH = 512
-const CANVAS_HEIGHT = 320
-
 /**
  * Interactive Canvas brush modal for painting white-on-black inpainting masks over an optional reference image.
  */
@@ -33,22 +30,22 @@ export function MaskInpaintModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const drawingRef = useRef(false)
   const [brushSize, setBrushSize] = useState(28)
+  const [size, setSize] = useState<{ width: number; height: number }>()
+  const [hasMask, setHasMask] = useState(false)
+  const [imageError, setImageError] = useState(false)
   const [prompt, setPrompt] = useState(defaultPrompt)
   const isRenderableImage = Boolean(
     imageUrl && /^(https?:\/\/|blob:|data:image\/|\/)/i.test(imageUrl),
   )
 
-  const resetMaskCanvas = useCallback(() => {
+  const resetMaskCanvas = () => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-  }, [])
-
-  useEffect(() => {
-    resetMaskCanvas()
-  }, [resetMaskCanvas])
+    setHasMask(false)
+  }
 
   const paintAt = (event: PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current
@@ -62,41 +59,29 @@ export function MaskInpaintModal({
     const y = (event.clientY - rect.top) * scaleY
     ctx.fillStyle = '#ffffff'
     ctx.beginPath()
-    ctx.arc(x, y, brushSize / 2, 0, Math.PI * 2)
+    ctx.arc(x, y, brushSize * scaleX / 2, 0, Math.PI * 2)
     ctx.fill()
+    setHasMask(true)
   }
 
   const handleSubmit = async () => {
     const canvas = canvasRef.current
-    let maskData = 'data:image/png;base64,mask'
-    if (canvas) {
-      try {
-        const offscreen = document.createElement('canvas')
-        offscreen.width = canvas.width
-        offscreen.height = canvas.height
-        const offCtx = offscreen.getContext('2d')
-        if (offCtx) {
-          offCtx.fillStyle = '#000000'
-          offCtx.fillRect(0, 0, offscreen.width, offscreen.height)
-          offCtx.drawImage(canvas, 0, 0)
-          const exported = offscreen.toDataURL('image/png')
-          if (exported && exported.startsWith('data:image/')) {
-            maskData = exported
-          }
-        } else {
-          const exported = canvas.toDataURL('image/png')
-          if (exported && exported.startsWith('data:image/')) {
-            maskData = exported
-          }
-        }
-      } catch {
-        // jsdom without canvas backend keeps fallback mask token
-      }
+    if (!canvas || !hasMask || !prompt.trim()) return
+    const context = canvas.getContext('2d')
+    if (!context) return
+    const mask = context.getImageData(0, 0, canvas.width, canvas.height)
+    for (let i = 0; i < mask.data.length; i += 4) {
+      const color = mask.data[i + 3] >= 127 ? 255 : 0
+      mask.data[i] = color
+      mask.data[i + 1] = color
+      mask.data[i + 2] = color
+      mask.data[i + 3] = 255
     }
-    await onSubmit({
-      prompt: prompt.trim() || 'refine masked region',
-      maskData,
-    })
+    const exported = document.createElement('canvas')
+    exported.width = canvas.width
+    exported.height = canvas.height
+    exported.getContext('2d')?.putImageData(mask, 0, 0)
+    await onSubmit({ prompt: prompt.trim(), maskData: exported.toDataURL('image/png') })
   }
 
   return (
@@ -121,8 +106,9 @@ export function MaskInpaintModal({
         <div
           style={{
             position: 'relative',
-            width: '100%',
-            height: 240,
+            width: size ? `min(100%, ${360 * size.width / size.height}px)` : '100%',
+            marginInline: 'auto',
+            aspectRatio: size ? `${size.width} / ${size.height}` : '16 / 9',
             borderRadius: 8,
             border: '1px solid var(--studio-border)',
             background: '#111827',
@@ -133,6 +119,15 @@ export function MaskInpaintModal({
             <img
               src={imageUrl}
               alt={nodeTitle}
+              onLoad={(event) => {
+                const { naturalWidth: width, naturalHeight: height } = event.currentTarget
+                if (Math.min(width, height) < 512 || Math.max(width, height) > 4096) {
+                  setImageError(true)
+                  return
+                }
+                setSize({ width, height })
+              }}
+              onError={() => setImageError(true)}
               style={{
                 position: 'absolute',
                 inset: 0,
@@ -146,9 +141,11 @@ export function MaskInpaintModal({
           <canvas
             ref={canvasRef}
             data-testid="inpaint-mask-canvas"
-            width={CANVAS_WIDTH}
-            height={CANVAS_HEIGHT}
+            width={size?.width ?? 1}
+            height={size?.height ?? 1}
             onPointerDown={(e) => {
+              if (!size) return
+              e.currentTarget.setPointerCapture?.(e.pointerId)
               drawingRef.current = true
               paintAt(e)
             }}
@@ -158,11 +155,12 @@ export function MaskInpaintModal({
             onPointerUp={() => {
               drawingRef.current = false
             }}
-            onPointerLeave={() => {
+            onPointerCancel={() => {
               drawingRef.current = false
             }}
             style={{
-              position: 'relative',
+              position: 'absolute',
+              inset: 0,
               width: '100%',
               height: '100%',
               background: 'transparent',
@@ -171,6 +169,10 @@ export function MaskInpaintModal({
             }}
           />
         </div>
+
+        {(!isRenderableImage || imageError) && <div role="alert">
+          {t('无法载入符合蒙版模型要求的原图，宽高均需为 512–4096 像素。')}
+        </div>}
 
         <StudioField label={t('重绘提示词')}>
           {(props) => (
@@ -186,7 +188,7 @@ export function MaskInpaintModal({
 
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
           <StudioButton onClick={resetMaskCanvas}>{t('清除蒙版')}</StudioButton>
-          <StudioButton variant="primary" loading={busy} onClick={() => void handleSubmit()}>
+          <StudioButton variant="primary" loading={busy} disabled={!size || !hasMask || !prompt.trim()} onClick={() => void handleSubmit()}>
             {t('提交局部重绘')}
           </StudioButton>
         </div>

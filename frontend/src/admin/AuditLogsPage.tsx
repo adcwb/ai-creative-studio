@@ -48,6 +48,8 @@ export function AuditLogsPage() {
           <Table<AuditLogEntry>
             rowKey="id"
             size="small"
+            pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'] }}
+            scroll={{ x: 900, y: 480 }}
             dataSource={data.items}
             columns={[
               {

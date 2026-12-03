@@ -7,6 +7,7 @@ import { CopilotPanel } from './CopilotPanel'
 describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    sessionStorage.clear()
   })
 
   it('loads skills & MCP badges, renders Interrupt card on SSE, and completes on Resume', async () => {
@@ -159,5 +160,31 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
     fireEvent.click(screen.getByText('确认执行'))
     await waitFor(() => expect(screen.queryByTestId('copilot-interrupt-card')).toBeNull())
     expect(screen.getByTestId('copilot-output-log').textContent).toContain('已成功写入 8 个镜头分镜描述')
+  })
+  it('sends a free-text reply with the previous completed run', async () => {
+    useShellStore.setState({ selectedSkillSlug: null })
+    const requests: { prompt: string; history_run_ids: string[] }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/copilot/runs')) return Response.json({ items: [] })
+      const body = JSON.parse(String(init?.body))
+      requests.push(body)
+      return Response.json({
+        id: `turn_${requests.length}`, workspace_id: 'ws_image', studio_domain: 'image',
+        prompt: body.prompt, status: 'completed',
+        output_text: requests.length === 1 ? '请选择合适的画幅。' : '按竖版海报继续。',
+      })
+    })
+
+    render(<StudioTheme><CopilotPanel studioDomain="image" workspaceId="ws_image" /></StudioTheme>)
+    fireEvent.change(screen.getByRole('textbox', { name: '导演指令' }), { target: { value: '设计一张封面' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送给 AI 导演' }))
+    expect(await screen.findByText('请选择合适的画幅。')).toBeTruthy()
+    const reply = screen.getByRole('textbox', { name: '回复 AI 导演' })
+    expect(reply).toHaveProperty('value', '')
+    fireEvent.change(reply, { target: { value: '用竖版' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送给 AI 导演' }))
+    expect(await screen.findByText('按竖版海报继续。')).toBeTruthy()
+    expect(requests[1]).toMatchObject({ prompt: '用竖版', history_run_ids: ['turn_1'] })
+    expect(screen.getByText('设计一张封面')).toBeTruthy()
   })
 })

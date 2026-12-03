@@ -1183,8 +1183,26 @@ paths:
     post:
       tags: [Agentic]
       operationId: startCopilotRun
-      summary: Execute Right AI Copilot via CloudWeGo Eino ADK (supports text/event-stream SSE & Interrupt checkpoints)
+      summary: Start or continue an AI director conversation with SSE and approval checkpoints
       security: [{ SessionCookie: [], CsrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workspace_id: { type: string }
+                studio_domain: { type: string }
+                skill_slug: { type: string }
+                prompt: { type: string }
+                inputs_json: { type: object }
+                history_run_ids:
+                  description: Ordered completed or rejected runs owned by the caller in the same workspace and studio.
+                  type: array
+                  maxItems: 8
+                  uniqueItems: true
+                  items: { type: string }
       responses:
         "200":
           description: Streaming SSE or JSON CopilotRun
@@ -1996,7 +2014,7 @@ paths:
               type: object
               properties:
                 slot_code: { type: string }
-                kind: { type: string, enum: [image, video], default: video }
+                kind: { type: string, enum: [image, video, audio], default: video }
       responses:
         "201":
           description: Dispatched candidate generation task
@@ -2053,6 +2071,24 @@ paths:
       responses:
         "200":
           description: Updated editor project
+
+  /api/v1/editor/projects/{id}/rough-cut:
+    post:
+      tags: [Editor]
+      operationId: createEditorRoughCut
+      summary: Create a separate rough-cut project using an AI plan from timeline metadata
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "201":
+          description: Created rough-cut project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorProject" }
+        "400":
+          description: No usable media or no applicable edits
+        "503":
+          description: Editing model unavailable
 
   /api/v1/editor/projects/{id}/render:
     post:

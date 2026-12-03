@@ -2,10 +2,13 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -17,7 +20,6 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/assetapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/asset"
-	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 )
 
 func requireAssetService(w http.ResponseWriter, svc *assetapp.Service) bool {
@@ -26,6 +28,37 @@ func requireAssetService(w http.ResponseWriter, svc *assetapp.Service) bool {
 	}
 	WriteError(w, http.StatusServiceUnavailable, "database_unavailable", "企业资产库服务尚未就绪，请检查数据库配置")
 	return false
+}
+
+func classifyStorageReason(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return "bucket_or_object_not_found"
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return "permission_denied"
+	}
+	var statusErr interface{ HTTPStatus() int }
+	if errors.As(err, &statusErr) {
+		switch statusErr.HTTPStatus() {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "access_denied"
+		case http.StatusNotFound:
+			return "bucket_or_object_not_found"
+		default:
+			return "upstream_http_error"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return "network_or_dns"
+	}
+	return "storage_io_error"
 }
 
 func writeAssetError(w http.ResponseWriter, err error) {
@@ -41,12 +74,20 @@ func writeAssetError(w http.ResponseWriter, err error) {
 		WriteFieldError(w, status, aErr.Code, aErr.Message, aErr.Field)
 		return
 	}
-	var iamErr *iam.Error
-	if errors.As(err, &iamErr) {
-		writeIAMError(w, err)
+	var stErr *assetapp.StorageError
+	if errors.As(err, &stErr) {
+		slog.Error("asset storage operation failed",
+			"stage", stErr.Stage,
+			"reason", classifyStorageReason(stErr.Cause),
+		)
+		msg := "对象存储或数据库写入失败"
+		if strings.HasPrefix(stErr.Stage, "blob_") {
+			msg = "对象存储写入失败，请检查对象存储端点、凭证与存储桶配置"
+		}
+		WriteError(w, http.StatusInternalServerError, "storage_error", msg)
 		return
 	}
-	writeCatalogError(w, err)
+	writeDomainStorageError(w, err, "对象存储或数据库写入失败")
 }
 
 func handleListAssets(svc *assetapp.Service) http.HandlerFunc {

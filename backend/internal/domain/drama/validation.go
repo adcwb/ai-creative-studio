@@ -254,13 +254,32 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 	clips := make([]PushTimelineClip, 0, len(ordered))
 	for _, s := range ordered {
 		mediaURL := ""
+		voiceAudioURL := ""
+		bestVideo := ""
+		bestImage := ""
 		for _, c := range s.Candidates {
-			if c.ID == s.SelectedCandidateID || c.Selected {
-				if strings.TrimSpace(c.MediaURL) != "" {
-					mediaURL = strings.TrimSpace(c.MediaURL)
-				}
-				break
+			url := strings.TrimSpace(c.MediaURL)
+			if url == "" || (c.Status != "" && c.Status != "succeeded") {
+				continue
 			}
+			switch c.Kind {
+			case "audio":
+				voiceAudioURL = url
+				continue
+			case "image":
+				bestImage = url
+			default:
+				bestVideo = url
+			}
+			if (s.SelectedCandidateID != "" && c.ID == s.SelectedCandidateID) || c.Selected {
+				mediaURL = url
+			}
+		}
+		if mediaURL == "" {
+			mediaURL = bestVideo
+		}
+		if mediaURL == "" {
+			mediaURL = bestImage
 		}
 		voiceID := ""
 		for _, pin := range s.PinnedAssets {
@@ -282,14 +301,15 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 			ar = "16:9"
 		}
 		clips = append(clips, PushTimelineClip{
-			ShotID:      s.ID,
-			Title:       s.Title,
-			MediaURL:    mediaURL,
-			DurationMS:  durMS,
-			Dialogue:    strings.TrimSpace(s.TenElements.Dialogue),
-			VoiceID:     voiceID,
-			AspectRatio: ar,
-			SequenceNo:  s.SequenceNo,
+			ShotID:        s.ID,
+			Title:         s.Title,
+			MediaURL:      mediaURL,
+			DurationMS:    durMS,
+			Dialogue:      strings.TrimSpace(s.TenElements.Dialogue),
+			VoiceID:       voiceID,
+			VoiceAudioURL: voiceAudioURL,
+			AspectRatio:   ar,
+			SequenceNo:    s.SequenceNo,
 		})
 	}
 	return clips

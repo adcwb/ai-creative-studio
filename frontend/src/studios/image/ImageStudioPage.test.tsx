@@ -126,7 +126,11 @@ describe('ImageStudioPage', () => {
       expect.objectContaining({ method: 'POST' }),
     )
 
-    fireEvent.click(screen.getAllByRole('button', { name: '保存至素材库' })[0])
+    fireEvent.click(screen.getByTestId('image-detail-btn-tsk_img_101'))
+    await waitFor(() => expect(screen.getByTestId('image-preview-dialog')).toBeTruthy())
+    expect(screen.getByTestId('image-detail-full-prompt').textContent).toContain('极简工业设计产品')
+
+    fireEvent.click(screen.getByRole('button', { name: '保存至素材库' }))
     await waitFor(() => expect(screen.getByText(/已保存至企业素材库: tsk_img_101/)).toBeTruthy())
     const assetCall = fetchMock.mock.calls.find(
       ([u, opts]) => String(u).endsWith('/api/v1/assets') && (opts?.method ?? 'GET') === 'POST',
@@ -225,10 +229,13 @@ describe('ImageStudioPage', () => {
     await waitFor(() => expect(screen.getByTestId('image-preview-thumb-tsk_img_202')).toBeTruthy())
     fireEvent.click(screen.getByTestId('image-preview-thumb-tsk_img_202'))
     await waitFor(() => expect(screen.getByTestId('image-preview-dialog')).toBeTruthy())
+    expect(screen.getByTestId('image-detail-full-prompt').textContent).toContain('极简建筑光影')
     fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0])
     await waitFor(() => expect(screen.queryByTestId('image-preview-dialog')).toBeNull())
 
-    fireEvent.click(screen.getAllByRole('button', { name: '送入无限画布' })[0])
+    fireEvent.click(screen.getByTestId('image-detail-btn-tsk_img_202'))
+    await waitFor(() => expect(screen.getByTestId('image-preview-dialog')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '送入无限画布' }))
     await waitFor(() => expect(screen.getByTestId('canvas-route-landing')).toBeTruthy())
 
     const nodeCall = fetchMock.mock.calls.find(
@@ -242,26 +249,41 @@ describe('ImageStudioPage', () => {
     expect(nodePayload.data_json.asset_url).toBe('https://cdn.example.com/renders/tsk_img_202.png')
   })
 
-  it('supports live preview switching, search filtering, and history pagination', async () => {
-    const sampleTasks = Array.from({ length: 6 }, (_, idx) => ({
+  it('renders bounded gallery with prompt clamping, rich detail dialog, search filtering, and pagination', async () => {
+    const longPrompt =
+      '超长提示词描述：未来主义企业品牌数字展厅中庭，拉丝铝合金悬挑连廊与柔和漫反射天窗日光，极简主义建筑空间构图，85mm 移轴镜头写实摄影级细节呈现'
+    const sampleTasks = Array.from({ length: 8 }, (_, idx) => ({
       id: `tsk_page_${idx + 1}`,
       idempotency_key: `idem_${idx + 1}`,
       user_id: 'u1',
       dept_id: 'd1',
       workspace_id: 'ws_demo',
-      slot_code: idx === 4 ? 'canvas.image_fast' : 'canvas.image_hq',
-      status: idx === 5 ? 'failed' : 'succeeded',
+      slot_code: idx === 6 ? 'canvas.image_fast' : 'canvas.image_hq',
+      status: idx === 7 ? 'failed' : 'succeeded',
       priority: 0,
       payload_json: {
         params: {
-          prompt: idx === 4 ? '赛博霓虹夜景海报' : `工业产品渲染图_${idx + 1}`,
+          prompt:
+            idx === 0
+              ? longPrompt
+              : idx === 6
+                ? '赛博霓虹夜景海报'
+                : `工业产品渲染图_${idx + 1}`,
           aspect_ratio: '16:9',
           resolution: '1k',
+          extra:
+            idx === 0
+              ? {
+                  negative_prompt: '避免杂乱背景与畸变',
+                  seed: 4242,
+                  reference_urls: ['/api/v1/media/assets/ref_detail.png'],
+                }
+              : undefined,
         },
       },
       result_json:
-        idx === 5 ? undefined : { media_url: `https://cdn.example.com/renders/p_${idx + 1}.png` },
-      error_message: idx === 5 ? 'upstream timeout' : undefined,
+        idx === 7 ? undefined : { media_url: `https://cdn.example.com/renders/p_${idx + 1}.png` },
+      error_message: idx === 7 ? 'upstream timeout' : undefined,
       attempt: 1,
       max_attempts: 3,
       created_at: '',
@@ -278,27 +300,38 @@ describe('ImageStudioPage', () => {
 
     renderImagePage()
 
-    // Default page size is 4 -> tasks 1..4 on page 1, tasks 5..6 on page 2
+    // Default page size is 6 -> tasks 1..6 on page 1, tasks 7..8 on page 2; live preview card removed
     await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_1')).toBeTruthy())
-    expect(screen.queryByTestId('image-history-card-tsk_page_5')).toBeNull()
+    expect(screen.queryByTestId('image-active-preview')).toBeNull()
+    expect(screen.queryByTestId('image-history-card-tsk_page_7')).toBeNull()
     expect(screen.getByTestId('image-history-pagination').textContent).toContain('页码 1 / 2')
 
-    // Preview stage displays tsk_page_1 initially
-    const previewPanel = screen.getByTestId('image-active-preview')
-    expect(previewPanel.textContent).toContain('工业产品渲染图_1')
+    const clampedPrompt = screen.getByTestId('image-card-prompt-tsk_page_1')
+    expect(clampedPrompt.className).toContain('studio-line-clamp-2')
+    expect(clampedPrompt.textContent).toBe(longPrompt)
 
-    // Go to page 2 and switch preview to tsk_page_5
+    // Open detail dialog for task 1 and inspect full prompt, negative prompt, seed, references, and next navigation
+    fireEvent.click(screen.getByTestId('image-detail-btn-tsk_page_1'))
+    await waitFor(() => expect(screen.getByTestId('image-preview-dialog')).toBeTruthy())
+    expect(screen.getByTestId('image-detail-full-prompt').textContent).toBe(longPrompt)
+    expect(screen.getByTestId('image-detail-negative-prompt').textContent).toBe('避免杂乱背景与畸变')
+    expect(screen.getByTestId('image-preview-dialog').textContent).toContain('4242')
+    expect(screen.getByTestId('image-preview-dialog').textContent).toContain('/api/v1/media/assets/ref_detail.png')
+
+    fireEvent.click(screen.getByRole('button', { name: '下一条' }))
+    await waitFor(() => expect(screen.getByTestId('image-detail-full-prompt').textContent).toBe('工业产品渲染图_2'))
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0])
+    await waitFor(() => expect(screen.queryByTestId('image-preview-dialog')).toBeNull())
+
+    // Go to page 2 and verify task 7 & 8
     fireEvent.click(screen.getByTestId('image-history-next'))
-    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_5')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_7')).toBeTruthy())
     expect(screen.getByTestId('image-history-pagination').textContent).toContain('页码 2 / 2')
-
-    fireEvent.click(screen.getByTestId('image-select-preview-tsk_page_5'))
-    expect(screen.getByTestId('image-active-preview').textContent).toContain('赛博霓虹夜景海报')
 
     // Search resets to page 1 and filters matching record
     fireEvent.change(screen.getByLabelText('搜索历史记录'), { target: { value: '赛博霓虹' } })
-    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_5')).toBeTruthy())
-    expect(screen.queryByTestId('image-history-card-tsk_page_6')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_page_7')).toBeTruthy())
+    expect(screen.queryByTestId('image-history-card-tsk_page_8')).toBeNull()
     expect(screen.getByTestId('image-history-pagination').textContent).toContain('共 1 条记录')
   })
 
@@ -650,8 +683,8 @@ describe('ImageStudioPage', () => {
     await waitFor(() => expect(screen.getByTestId('image-history-card-tsk_full')).toBeTruthy())
 
     const reuseButtons = screen.getAllByRole('button', { name: '复用参数' })
-    // Index 0 is preview card (tsk_full), index 1 is tsk_full card, index 2 is tsk_bad_ratio card
-    fireEvent.click(reuseButtons[1])
+    // Index 0 is tsk_full card, index 1 is tsk_bad_ratio card
+    fireEvent.click(reuseButtons[0])
 
     expect((screen.getByLabelText(/画面提示词/) as HTMLTextAreaElement).value).toBe('完整参数主图')
     expect((screen.getByLabelText(/反向提示词/) as HTMLInputElement).value).toBe('禁止水印与模糊')
@@ -659,7 +692,7 @@ describe('ImageStudioPage', () => {
     expect(screen.getByText('ref1.png ×')).toBeTruthy()
 
     // Reuse record without optional fields and with unsupported ratio/resolution
-    fireEvent.click(reuseButtons[2])
+    fireEvent.click(reuseButtons[1])
     expect((screen.getByLabelText(/画面提示词/) as HTMLTextAreaElement).value).toBe('旧比例任务')
     expect((screen.getByLabelText(/反向提示词/) as HTMLInputElement).value).toBe('')
     expect((screen.getByLabelText(/随机种子/) as HTMLInputElement).value).toBe('')
