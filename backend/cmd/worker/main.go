@@ -71,15 +71,18 @@ func processNextTask(ctx context.Context, store TaskLeaseStore, now time.Time) (
 }
 
 func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, executor TaskExecutor, now time.Time) (bool, error) {
+	claimCtx, finishClaim := context.WithTimeout(ctx, 10*time.Second)
+	defer finishClaim()
 	leaseToken := randomLeaseToken()
-	task, err := store.ClaimNextTask(ctx, leaseToken, 4*time.Minute, now)
+	task, err := store.ClaimNextTask(claimCtx, leaseToken, 4*time.Minute, now)
 	if err != nil || task == nil {
 		return false, err
 	}
 
-	if err := store.RenewTaskLease(ctx, task.ID, leaseToken, 4*time.Minute, now); err != nil {
+	if err := store.RenewTaskLease(claimCtx, task.ID, leaseToken, 4*time.Minute, now); err != nil {
 		return true, err
 	}
+	finishClaim()
 
 	modelID := ""
 	if task.CapabilityID != nil {
@@ -87,7 +90,11 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 	}
 
 	if executor != nil {
-		execCtx, cancel := context.WithCancel(ctx)
+		timeout := 210 * time.Second
+		if isVideoGenerationSlotCode(task.SlotCode) {
+			timeout = 20 * time.Minute
+		}
+		execCtx, cancel := context.WithTimeout(ctx, timeout)
 		leaseDone := make(chan struct{})
 		go func() {
 			defer close(leaseDone)
@@ -108,11 +115,13 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 		res, latencyMS, execErr := executor(execCtx, task)
 		cancel()
 		<-leaseDone
+		completeCtx, finishCompletion := context.WithTimeout(ctx, 10*time.Second)
+		defer finishCompletion()
 		if latencyMS <= 0 {
 			latencyMS = 42
 		}
 		if execErr != nil {
-			completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+			completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 				TaskID:       task.ID,
 				LeaseToken:   leaseToken,
 				Succeeded:    false,
@@ -127,7 +136,7 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 			return true, completeErr
 		}
 		if res != nil {
-			completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+			completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 				TaskID:     task.ID,
 				LeaseToken: leaseToken,
 				Succeeded:  true,
@@ -145,7 +154,9 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 	}
 
 	fallbackURL := fmt.Sprintf("s3://studio/outputs/%s/%s.bin", task.WorkspaceID, task.ID)
-	completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+	completeCtx, finishCompletion := context.WithTimeout(ctx, 10*time.Second)
+	defer finishCompletion()
+	completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 		TaskID:     task.ID,
 		LeaseToken: leaseToken,
 		Succeeded:  true,
@@ -284,9 +295,7 @@ func run(parent context.Context) (resultErr error) {
 				case <-ctx.Done():
 					return
 				case <-pollTicker.C:
-					claimCtx, cancel := context.WithTimeout(ctx, 210*time.Second)
-					worked, claimErr := processNextTaskWithExecutor(claimCtx, catalogRepo, executor, time.Now().UTC())
-					cancel()
+					worked, claimErr := processNextTaskWithExecutor(ctx, catalogRepo, executor, time.Now().UTC())
 					if claimErr != nil {
 						slog.Warn("worker task execution failed", "worker", idx, "error", claimErr)
 					} else if worked {
@@ -441,23 +450,29 @@ func buildLiveTaskExecutorWithStore(
 		shotVoice := task.SlotCode == "audio.tts_clone" && extra["kind"] == "audio"
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 		if err != nil {
+			if shotVoice {
+				return nil, 1, fmt.Errorf("对白配音任务无法解析模型配置: %w", err)
+			}
 			if slotLooksLikeImage {
 				return nil, 1, fmt.Errorf("图像任务无法解析模型配置: %w", err)
 			}
-			if slotLooksLikeVideo || shotVoice {
+			if slotLooksLikeVideo {
 				return nil, 1, fmt.Errorf("视频任务无法解析模型配置: %w", err)
 			}
 			return nil, 0, nil
 		}
 		if execSlot == nil {
-			if slotLooksLikeVideo || shotVoice {
+			if shotVoice {
+				return nil, 1, errors.New("对白配音槽位未绑定可用模型")
+			}
+			if slotLooksLikeVideo {
 				return nil, 1, errors.New("视频生成槽位未绑定可用模型，无法生成视频产物")
 			}
 			return nil, 0, nil
 		}
 		mod := execSlot.Capability.Modality
 		isVideoTask := mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo
-		if isVideoTask && !strings.HasPrefix(execSlot.Model.ModelCode, "wan3.0-video") {
+		if isVideoTask && !catalog.SupportsDramaVideoModel(execSlot.Model.ModelCode) {
 			return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 视频模型")
 		}
 		var isImageTask bool
@@ -476,7 +491,7 @@ func buildLiveTaskExecutorWithStore(
 			return nil, 1, errors.New("供应商已配置加密密钥，但 Worker 未加载 STUDIO_KEK_BASE64，无法解密 API Key")
 		}
 		if strings.TrimSpace(execSlot.Provider.BaseURL) == "" {
-			return nil, 1, errors.New("图像模型供应商缺少有效的 Base URL")
+			return nil, 1, errors.New("模型供应商缺少有效的 Base URL")
 		}
 
 		req := extractImageRequestFromPayload(task.Payload)
@@ -484,7 +499,7 @@ func buildLiveTaskExecutorWithStore(
 			req.Prompt = "remove background, isolate main subject cleanly"
 		}
 		if strings.TrimSpace(req.Prompt) == "" {
-			return nil, 1, errors.New("图像生成提示词不能为空")
+			return nil, 1, errors.New("生成提示词或对白不能为空")
 		}
 
 		started := time.Now()
@@ -505,9 +520,6 @@ func buildLiveTaskExecutorWithStore(
 			if shotVoice {
 				kind = "audio"
 				voice, _ := extra["voice_id"].(string)
-				if voice == "" {
-					voice = "Cherry"
-				}
 				mediaURL, err = providers.GenerateShotVoice(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
 			} else {
 				params, _ := task.Payload["params"].(map[string]any)

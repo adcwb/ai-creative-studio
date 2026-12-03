@@ -708,6 +708,49 @@ func TestSyncProviderModels(t *testing.T) {
 	}
 }
 
+func TestDramaVideoPreflightUsesCompatibleConfiguredFallback(t *testing.T) {
+	store := newFakeStore()
+	primary, fallback := "cap_primary", "cap_fallback"
+	const slot = "drama.shot_video"
+	store.slots[slot] = catalog.SlotBinding{SlotCode: slot, PrimaryCapabilityID: &primary, FallbackCapabilityID: &fallback}
+	store.models["wan"] = catalog.Model{ID: "wan", ModelCode: "wan3.0-video"}
+	store.caps[primary] = catalog.ModelCapability{
+		ID: primary, ModelID: "wan", Enabled: true,
+		Spec: catalog.CapabilitySpec{Modality: catalog.ModalityVideoGeneration, MaxReferenceImages: 1},
+	}
+	store.caps[fallback] = catalog.ModelCapability{
+		ID: fallback, ModelID: "wan", Enabled: true,
+		Spec: catalog.CapabilitySpec{
+			Modality: catalog.ModalityVideoGeneration, MaxReferenceImages: 1,
+			SupportsFirstLastFrame: true, Durations: []int{5, 10},
+		},
+	}
+	svc := NewService(store, nil, nil, nil, &seqIDGen{})
+	actor := iam.SubjectContext{UserID: "usr_admin", Access: iam.EffectiveAccess{IsSuperAdmin: true}}
+	ctx := context.Background()
+	input := SubmitTaskInput{
+		IdempotencyKey: "shot-video-1", WorkspaceID: "ws_1", SlotCode: slot,
+		Params: catalog.TaskRequestParams{
+			DurationSeconds: 4, ReferenceImageCount: 1, RequiresFirstLastFrame: true,
+			Extra: map[string]any{"episode_id": "ep_1", "first_frame": true, "min_duration_seconds": 4,
+				"reference_urls": []string{"https://example.com/frame.png"}},
+		},
+	}
+	task, _, err := svc.SubmitTask(ctx, actor, input)
+	if err != nil || task.CapabilityID == nil || *task.CapabilityID != fallback {
+		t.Fatalf("expected compatible fallback, got %+v err=%v", task, err)
+	}
+	if task.Payload["duration_seconds"] != float64(5) || task.Payload["reference_image_count"] != float64(1) {
+		t.Fatalf("expected normalized duration and preserved frame: %+v", task.Payload)
+	}
+	input.CapabilityID = &primary
+	_, _, _, err = svc.ValidateTaskInput(ctx, actor, input)
+	var capabilityErr *catalog.Error
+	if !errors.As(err, &capabilityErr) || capabilityErr.Field != "requires_first_last_frame" {
+		t.Fatalf("expected explicit primary to reject first-frame input, got %v", err)
+	}
+}
+
 func TestInferDefaultCapability(t *testing.T) {
 	cases := []struct {
 		modelCode string

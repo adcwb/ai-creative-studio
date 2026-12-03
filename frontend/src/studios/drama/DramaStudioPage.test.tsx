@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../../design-system/StudioTheme'
+import { cancelTask } from '../../services/catalog'
 import { DramaStudioPage } from './DramaStudioPage'
 
 function EditorDestination() {
@@ -386,6 +387,55 @@ describe('DramaStudioPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '更新原剪辑工程' }))
     expect(await screen.findByText('/studio/editor?project=ed_older')).toBeTruthy()
   }, 15000)
+
+  it('re-enables batch and single-shot video generation after task centre cancellation', async () => {
+    const series = { id: 'ser_retry', workspace_id: 'ws_demo', title: '海岛冒险记' }
+    const episode = { id: 'ep_retry', series_id: series.id, title: '灯塔', script_text: '灯塔亮起。', paragraphs_json: [] }
+    const candidate = { id: 'cand_video', task_id: 'tsk_video', slot_code: 'drama.shot_video', kind: 'video', status: 'running', media_url: '' }
+    const shot = {
+      id: 'shot_retry', episode_id: episode.id, sequence_no: 1, title: '灯塔亮起',
+      ten_elements_json: { subject_action: '灯塔亮起', duration_sec: 4, aspect_ratio: '16:9' },
+      pinned_assets_json: [], candidates_json: [candidate],
+    }
+    let submissions = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      switch (new URL(String(input)).pathname) {
+        case '/api/v1/drama/series':
+          return Response.json({ items: [series] })
+        case '/api/v1/drama/series/ser_retry':
+          return Response.json({ series, assets: [], episodes: [episode] })
+        case '/api/v1/drama/episodes/ep_retry/shots':
+          return Response.json({ items: [shot] })
+        case '/api/v1/tasks/tsk_video/cancel':
+          candidate.status = 'cancelled'
+          return Response.json({ id: candidate.task_id, status: candidate.status })
+        case '/api/v1/drama/episodes/ep_retry/continuity':
+          return Response.json({ conflicts: [] })
+        case '/api/v1/drama/episodes/ep_retry/shots/shot_retry/generate':
+          submissions++
+          return Response.json({ shot: { ...shot, candidates_json: [...shot.candidates_json,
+            { ...candidate, id: 'cand_retry', task_id: 'tsk_retry', status: 'queued' }] } })
+        default:
+          return Response.json({ items: [] })
+      }
+    }) as typeof fetch
+    renderDramaPage()
+
+    const batch = screen.getByRole<HTMLButtonElement>('button', { name: '剧本生成分镜视频' })
+    const single = await screen.findByRole<HTMLButtonElement>('button', { name: '生成镜头视频' })
+    expect(batch.disabled).toBe(true)
+    expect(single.disabled).toBe(true)
+
+    await cancelTask(candidate.task_id)
+    await screen.findByText('已取消')
+    expect(batch.disabled).toBe(false)
+    expect(single.disabled).toBe(false)
+
+    fireEvent.click(batch)
+    await screen.findByTestId('drama-candidate-cand_retry')
+    expect(submissions).toBe(1)
+    expect(batch.disabled).toBe(true)
+  })
 
   it('shows one-click repair controls for continuity conflicts and avoids jargon', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

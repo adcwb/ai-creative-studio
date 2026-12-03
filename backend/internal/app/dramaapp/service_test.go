@@ -3,6 +3,7 @@ package dramaapp
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
@@ -408,6 +409,13 @@ type fakeDramaTaskReader struct {
 	snaps map[string]*TaskStatusSnapshot
 }
 
+type dramaTestIDs struct{ next int }
+
+func (g *dramaTestIDs) NewToken() (string, error) {
+	g.next++
+	return strconv.Itoa(g.next), nil
+}
+
 func (f fakeDramaTaskReader) GetTaskStatus(_ context.Context, _ iam.SubjectContext, _ string, taskID string) (*TaskStatusSnapshot, error) {
 	return f.snaps[taskID], nil
 }
@@ -415,7 +423,7 @@ func (f fakeDramaTaskReader) GetTaskStatus(_ context.Context, _ iam.SubjectConte
 func TestDramaCandidateReconcileSelectAndDeletes(t *testing.T) {
 	store := newMemDramaStore()
 	editor := &fakeEditorPusher{}
-	svc := NewService(store, nil, editor, nil)
+	svc := NewService(store, nil, editor, &dramaTestIDs{})
 	ctx := context.Background()
 	actor := iam.SubjectContext{
 		UserID:        "u1",
@@ -458,6 +466,25 @@ func TestDramaCandidateReconcileSelectAndDeletes(t *testing.T) {
 	selected, err := svc.SelectShotCandidate(ctx, actor, ep.ID, sh.ID, candID)
 	if err != nil || selected.SelectedCandidateID != candID || !selected.Candidates[0].Selected {
 		t.Fatalf("expected candidate selected, got %+v err=%v", selected, err)
+	}
+
+	videoTaskID, _, err := svc.GenerateShotCandidate(ctx, actor, ep.ID, sh.ID, "", "video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetTaskStatusReader(fakeDramaTaskReader{
+		snaps: map[string]*TaskStatusSnapshot{videoTaskID: {TaskID: videoTaskID, Status: "cancelled"}},
+	})
+	afterCancel, err := svc.ListShots(ctx, actor, ep.ID)
+	if err != nil || len(afterCancel) != 1 || len(afterCancel[0].Candidates) != 2 {
+		t.Fatalf("expected retained candidate history, got %+v err=%v", afterCancel, err)
+	}
+	if cand := afterCancel[0].Candidates[1]; cand.Status != "cancelled" || cand.ErrorMessage != "" {
+		t.Fatalf("expected cancelled candidate, got %+v", cand)
+	}
+	retryID, _, err := svc.GenerateShotCandidate(ctx, actor, ep.ID, sh.ID, "", "video")
+	if err != nil || retryID == videoTaskID {
+		t.Fatalf("expected a new video task, got %s err=%v", retryID, err)
 	}
 
 	// Deleting asset removes dangling pins on shots

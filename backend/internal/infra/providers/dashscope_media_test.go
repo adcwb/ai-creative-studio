@@ -17,6 +17,7 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 			t.Errorf("missing authorization")
 		}
 		var payload struct {
+			Model      string         `json:"model"`
 			Input      map[string]any `json:"input"`
 			Parameters map[string]any `json:"parameters"`
 		}
@@ -42,10 +43,21 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"output":{"task_id":"video","task_status":"SUCCEEDED","video_url":"https://cdn.example.com/shot.mp4"}}`))
 		case "/api/v1/services/audio/tts/SpeechSynthesizer":
-			if payload.Input["voice"] != "Cherry" || payload.Input["text"] != "Hello" {
+			voices := map[string]string{
+				"qwen-audio-3.0-tts-plus":  "longanlingxin",
+				"qwen-audio-3.0-tts-flash": "longanfengyue",
+				"qwen-audio-3.1-tts-flash": "longanhuan_v3.1",
+			}
+			if payload.Input["voice"] != voices[payload.Model] || payload.Input["text"] != "Hello" ||
+				payload.Input["format"] != "wav" {
 				t.Errorf("wrong voice payload: %+v", payload)
 			}
-			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/shot.mp3"}}}`))
+			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/shot.wav"}}}`))
+		case "/api/v1/services/aigc/multimodal-generation/generation":
+			if payload.Model != "qwen3-tts-flash" || payload.Input["voice"] != "Cherry" {
+				t.Errorf("wrong legacy voice payload: %+v", payload)
+			}
+			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/shot.wav"}}}`))
 		default:
 			t.Errorf("unexpected provider path: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -63,8 +75,10 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 	if err != nil || video != "https://cdn.example.com/shot.mp4" {
 		t.Fatalf("video=%s err=%v", video, err)
 	}
-	voice, err := GenerateShotVoice(ctx, server.Client(), provider, "fake-key", "qwen-audio-3.0-tts-plus", "Hello", "Cherry")
-	if err != nil || voice != "https://cdn.example.com/shot.mp3" {
-		t.Fatalf("voice=%s err=%v", voice, err)
+	for _, model := range []string{"qwen-audio-3.0-tts-plus", "qwen-audio-3.0-tts-flash", "qwen-audio-3.1-tts-flash", "qwen3-tts-flash"} {
+		voice, err := GenerateShotVoice(ctx, server.Client(), provider, "fake-key", model, "Hello", "")
+		if err != nil || voice != "https://cdn.example.com/shot.wav" {
+			t.Fatalf("model=%s voice=%s err=%v", model, voice, err)
+		}
 	}
 }

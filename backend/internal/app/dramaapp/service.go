@@ -355,7 +355,7 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 		if c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
 			continue
 		}
-		if c.Status == "failed" {
+		if c.Status == "failed" || c.Status == "cancelled" {
 			continue
 		}
 		snap, err := s.taskReader.GetTaskStatus(ctx, actor, workspaceID, c.TaskID)
@@ -380,7 +380,11 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 				c.ErrorMessage = ""
 				changed = true
 			}
-		case "failed", "cancelled":
+		case "cancelled":
+			c.Status = "cancelled"
+			c.ErrorMessage = ""
+			changed = true
+		case "failed":
 			msg := strings.TrimSpace(snap.ErrorMessage)
 			if msg == "" {
 				msg = "任务执行失败"
@@ -693,6 +697,7 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 			AspectRatio:         aspect,
 			DurationSeconds:     seconds,
 			ReferenceImageCount: len(refURLs),
+			RequiresFirstFrame:  extra["first_frame"] == true,
 			Extra:               extra,
 		})
 		if err != nil {

@@ -73,7 +73,7 @@ export interface ShotCandidate {
   task_id: string
   slot_code: string
   kind?: ShotMediaKind | string
-  status?: 'queued' | 'running' | 'succeeded' | 'failed' | string
+  status?: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | string
   error_message?: string
   model_code?: string
   media_url: string

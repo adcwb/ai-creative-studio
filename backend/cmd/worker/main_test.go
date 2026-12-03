@@ -66,7 +66,10 @@ func (f *fakeWorkerStore) RenewTaskLease(context.Context, string, string, time.D
 	return nil
 }
 
-func (f *fakeWorkerStore) CompleteTask(_ context.Context, input catalogapp.CompleteTaskInput, _ time.Time) error {
+func (f *fakeWorkerStore) CompleteTask(ctx context.Context, input catalogapp.CompleteTaskInput, _ time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.completed = append(f.completed, input)
 	return nil
 }
@@ -104,9 +107,57 @@ func TestWorkerClaimsRenewsAndCompletesTask(t *testing.T) {
 	}
 }
 
+func TestWorkerVideoExecutionAllowsLongProviderPolling(t *testing.T) {
+	store := &fakeWorkerStore{queued: []*catalog.Task{{ID: "tsk_video", SlotCode: "drama.shot_video"}}}
+	worked, err := processNextTaskWithExecutor(context.Background(), store, func(ctx context.Context, _ *catalog.Task) (map[string]any, int, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) < 16*time.Minute {
+			t.Fatalf("video deadline does not cover provider polling: %v", deadline)
+		}
+		return nil, 1, context.DeadlineExceeded
+	}, time.Now())
+	if err != nil || !worked || len(store.completed) != 1 || store.completed[0].Succeeded ||
+		store.completed[0].ErrorMessage != context.DeadlineExceeded.Error() {
+		t.Fatalf("expected a recorded timeout, got worked=%v err=%v completions=%+v", worked, err, store.completed)
+	}
+}
+
 type fakeExecutionResolver struct {
 	slot *catalogapp.ResolvedSlotExecution
 	err  error
+}
+
+func TestWorkerPersistsDialogueAudio(t *testing.T) {
+	const wave = "RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00" +
+		"\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x00"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/services/audio/tts/SpeechSynthesizer":
+			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"http://` + r.Host + `/dialogue.wav"}}}`))
+		case "/dialogue.wav":
+			_, _ = w.Write([]byte(wave))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	store, err := blob.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeExecutionResolver{slot: &catalogapp.ResolvedSlotExecution{
+		Provider:   catalog.Provider{BaseURL: server.URL, Protocol: catalog.ProtocolOpenAIChat},
+		Capability: catalog.ModelCapability{Modality: catalog.ModalityAudioTTS},
+		Model:      catalog.Model{ModelCode: "qwen-audio-3.0-tts-plus"},
+	}}
+	execute := buildLiveTaskExecutorWithStore(resolver, server.Client(), store, "local")
+	res, _, err := execute(context.Background(), &catalog.Task{
+		ID: "tsk_voice", WorkspaceID: "ws_demo", SlotCode: "audio.tts_clone",
+		Payload: map[string]any{"prompt": "灯塔亮起。", "extra": map[string]any{"kind": "audio"}},
+	})
+	if err != nil || res["media_url"] != "/api/v1/media/outputs/ws_demo/tsk_voice.wav" {
+		t.Fatalf("expected saved dialogue audio, got %+v err=%v", res, err)
+	}
 }
 
 func (f *fakeExecutionResolver) ResolveTaskExecution(context.Context, string, *string) (*catalogapp.ResolvedSlotExecution, error) {

@@ -1086,6 +1086,25 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		return nil, nil, in.Params, catalog.ErrSlotUnbound(in.SlotCode)
 	}
 
+	capObj, nodeID, params, err := s.validateBoundTaskInput(ctx, actor, in, targetCapID)
+	var capabilityErr *catalog.Error
+	if in.CapabilityID == nil && isDramaShotMediaTask(in) &&
+		binding.FallbackCapabilityID != nil && *binding.FallbackCapabilityID != targetCapID &&
+		errors.As(err, &capabilityErr) && capabilityErr.Code == "capability_constraint_violation" {
+		if fallback, fallbackNode, fallbackParams, fallbackErr := s.validateBoundTaskInput(ctx, actor, in, *binding.FallbackCapabilityID); fallbackErr == nil {
+			return fallback, fallbackNode, fallbackParams, nil
+		}
+	}
+	return capObj, nodeID, params, err
+}
+
+func isDramaShotMediaTask(in SubmitTaskInput) bool {
+	episodeID, _ := in.Params.Extra["episode_id"].(string)
+	return episodeID != "" && (in.SlotCode == "drama.shot_video" ||
+		(in.SlotCode == "audio.tts_clone" && in.Params.Extra["kind"] == "audio"))
+}
+
+func (s *Service) validateBoundTaskInput(ctx context.Context, actor iam.SubjectContext, in SubmitTaskInput, targetCapID string) (*catalog.ModelCapability, *string, catalog.TaskRequestParams, error) {
 	capObj, err := s.store.GetCapability(ctx, targetCapID)
 	if err != nil {
 		return nil, nil, in.Params, err
@@ -1124,7 +1143,31 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		params.Resolution = canonicalRes
 	}
 	if err := catalog.ValidateRequestAgainstSpec(capObj.Spec, params); err != nil {
+		var capabilityErr *catalog.Error
+		if in.SlotCode == "drama.shot_video" && isDramaShotMediaTask(in) &&
+			errors.As(err, &capabilityErr) &&
+			(capabilityErr.Field == "reference_image_count" || capabilityErr.Field == "requires_first_last_frame") {
+			err = catalog.ErrCapabilityViolation(capabilityErr.Field, capabilityErr.Message+
+				"。请在业务槽位 drama.shot_video 绑定支持所需参考图数量及首帧的 Wan 3.0 视频能力")
+		}
 		return nil, nil, params, err
+	}
+
+	if isDramaShotMediaTask(in) {
+		model, err := s.store.GetModel(ctx, capObj.ModelID)
+		if err != nil {
+			return nil, nil, params, err
+		}
+		switch in.SlotCode {
+		case "drama.shot_video":
+			if !catalog.SupportsDramaVideoModel(model.ModelCode) {
+				return nil, nil, params, catalog.ErrCapabilityViolation("slot_code", "请在业务槽位 drama.shot_video 绑定已接入的 Wan 3.0 视频模型")
+			}
+		case "audio.tts_clone":
+			if !catalog.SupportsDramaVoiceModel(model.ModelCode) {
+				return nil, nil, params, catalog.ErrCapabilityViolation("slot_code", "请在业务槽位 audio.tts_clone 为漫剧配音绑定支持 HTTP 合成的百炼 Qwen TTS 模型")
+			}
+		}
 	}
 
 	var pickedNodeID *string

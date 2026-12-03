@@ -507,11 +507,12 @@ func (b dramaTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectCont
 		WorkspaceID:    req.WorkspaceID,
 		SlotCode:       req.SlotCode,
 		Params: catalog.TaskRequestParams{
-			Prompt:              req.Prompt,
-			AspectRatio:         req.AspectRatio,
-			DurationSeconds:     req.DurationSeconds,
-			ReferenceImageCount: req.ReferenceImageCount,
-			Extra:               req.Extra,
+			Prompt:                 req.Prompt,
+			AspectRatio:            req.AspectRatio,
+			DurationSeconds:        req.DurationSeconds,
+			ReferenceImageCount:    req.ReferenceImageCount,
+			RequiresFirstLastFrame: req.RequiresFirstFrame,
+			Extra:                  req.Extra,
 		},
 	})
 	if err != nil {
@@ -522,6 +523,12 @@ func (b dramaTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectCont
 
 func (b dramaTaskBridge) GetTaskStatus(ctx context.Context, actor iam.SubjectContext, workspaceID, taskID string) (*dramaapp.TaskStatusSnapshot, error) {
 	t, err := b.svc.GetTaskForWorkspace(ctx, actor, workspaceID, taskID)
+	var catalogErr *catalog.Error
+	if errors.As(err, &catalogErr) && catalogErr.Code == "not_found" {
+		return &dramaapp.TaskStatusSnapshot{
+			TaskID: taskID, Status: string(catalog.TaskFailed), ErrorMessage: "关联任务已删除，可重新生成",
+		}, nil
+	}
 	if err != nil || t == nil {
 		return nil, err
 	}

@@ -210,6 +210,18 @@ func ValidateRequestAgainstSpec(spec CapabilitySpec, req TaskRequestParams) erro
 	return nil
 }
 
+func SupportsDramaVideoModel(model string) bool {
+	return strings.HasPrefix(model, "wan3.0-video")
+}
+
+func SupportsDramaVoiceModel(model string) bool {
+	if strings.Contains(model, "realtime") {
+		return false
+	}
+	return strings.HasPrefix(model, "qwen3-tts-") ||
+		(strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-"))
+}
+
 // EffectiveNodeStatus evaluates node liveliness taking stale heartbeats into account.
 func EffectiveNodeStatus(node ComputeNode, now time.Time, staleAfter time.Duration) NodeStatus {
 	if node.Status == NodeStatusOffline {

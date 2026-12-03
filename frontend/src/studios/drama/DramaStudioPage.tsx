@@ -11,8 +11,9 @@ import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
 import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
-import { StudioTag } from '../../design-system/components/StudioTag'
+import { StudioStatusTag, StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
+import { TASK_CANCELLED_EVENT } from '../../services/catalog'
 import {
   checkDramaContinuity,
   createDramaEpisode,
@@ -81,7 +82,23 @@ const isReadyCandidate = (candidate: ShotCandidate, kind: ShotMediaKind) =>
   candidate.kind === kind && (!candidate.status || candidate.status === 'succeeded') && isRenderableMediaUrl(candidate.media_url)
 
 const isPendingCandidate = (candidate: ShotCandidate) =>
-  candidate.status === 'queued' || candidate.status === 'running'
+  candidate.status === 'queued' || candidate.status === 'leased' || candidate.status === 'running'
+
+function CandidateStatus({ candidate }: { candidate: ShotCandidate }) {
+  const { t } = useI18n()
+  switch (candidate.status) {
+    case 'succeeded':
+    case 'cancelled':
+      return <StudioStatusTag status={candidate.status} />
+    case 'failed':
+      return <StudioStatusTag status="failed" label={t('已失败')} />
+    case 'running':
+    case 'leased':
+      return <StudioStatusTag status="running" label={t('执行中')} />
+    default:
+      return <StudioStatusTag status="queued" label={t('排队中')} />
+  }
+}
 
 const assetDraftKey = (asset: { kind: AssetKind; name: string }) =>
   `${asset.kind}:${asset.name.trim().replace(/\s+/g, ' ').toLowerCase()}`
@@ -133,7 +150,8 @@ export function DramaStudioPage() {
   const [shotTen, setShotTen] = useState<TenElements>({ ...EMPTY_TEN })
   const [shotPinnedAssetIds, setShotPinnedAssetIds] = useState<string[]>([])
   const [showExtraTenFields, setShowExtraTenFields] = useState(false)
-  const [detailShot, setDetailShot] = useState<DramaShot | null>(null)
+  const [detailShotId, setDetailShotId] = useState<string | null>(null)
+  const detailShot = shots.find((shot) => shot.id === detailShotId)
 
   // LLM scene-to-script & auto-storyboard state
   const [sceneIdea, setSceneIdea] = useState('')
@@ -273,10 +291,20 @@ export function DramaStudioPage() {
   useEffect(() => {
     if (!activeEpisodeId || !hasPendingCandidates || batchKind || typeof window === 'undefined') return
     const seq = workspaceSeqRef.current
-    const timer = window.setInterval(() => {
-      void loadEpisodeShots(activeEpisodeId, seq)
-    }, 3000)
-    return () => window.clearInterval(timer)
+    const refresh = () => loadEpisodeShots(activeEpisodeId, seq)
+    let stopped = false
+    const poll = async () => {
+      await refresh()
+      if (!stopped) timer = window.setTimeout(poll, 3000)
+    }
+    let timer = window.setTimeout(poll, 3000)
+    const onCancelled = () => { void refresh() }
+    window.addEventListener(TASK_CANCELLED_EVENT, onCancelled)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      window.removeEventListener(TASK_CANCELLED_EVENT, onCancelled)
+    }
   }, [activeEpisodeId, batchKind, hasPendingCandidates, loadEpisodeShots])
 
   const hasRunningGen = useMemo(
@@ -496,6 +524,7 @@ export function DramaStudioPage() {
     setError(null)
     try {
       const res = await generateShotCandidate(activeEpisodeId, shotId, { kind })
+      ++episodeLoadRef.current
       setShots((prev) => prev.map((s) => (s.id === res.shot.id ? res.shot : s)))
     } catch (err) {
       setError(err)
@@ -522,6 +551,7 @@ export function DramaStudioPage() {
     const episodeId = activeEpisodeId
     const seq = workspaceSeqRef.current
     const isCurrent = () => workspaceSeqRef.current === seq
+    ++episodeLoadRef.current
     setBatchKind(kind)
     setBatchFailures([])
     setError(null)
@@ -1368,7 +1398,7 @@ export function DramaStudioPage() {
                         {sh.candidates_json.length > 0 && (
                           <StudioTag tone="success">{`${sh.candidates_json.length} ${t('组候选生成')}`}</StudioTag>
                         )}
-                        <StudioButton size="small" onClick={() => setDetailShot(sh)}>
+                        <StudioButton size="small" onClick={() => setDetailShotId(sh.id)}>
                           {t('详情')}
                         </StudioButton>
                         <StudioButton size="small" onClick={() => handleStartEditShot(sh)}>
@@ -1379,19 +1409,20 @@ export function DramaStudioPage() {
                         </StudioButton>
                         <StudioButton
                           size="small"
-                          disabled={busy || !!batchKind}
+                          disabled={productionBusy || sh.candidates_json.some((candidate) => candidate.kind === 'image' && isPendingCandidate(candidate))}
                           onClick={() => void handleGenerateCandidate(sh.id, 'image')}
                         >
                           {t('生成分镜图')}
                         </StudioButton>
                         <StudioButton
                           size="small"
-                          disabled={busy || !!batchKind}
+                          disabled={productionBusy || sh.candidates_json.some((candidate) => candidate.kind === 'video' && isPendingCandidate(candidate))}
                           onClick={() => void handleGenerateCandidate(sh.id, 'video')}
                         >
                           {t('生成镜头视频')}
                         </StudioButton>
-                        <StudioButton size="small" disabled={busy || !!batchKind || !sh.ten_elements_json.dialogue?.trim()}
+                        <StudioButton size="small" disabled={productionBusy || !sh.ten_elements_json.dialogue?.trim() ||
+                          sh.candidates_json.some((candidate) => candidate.kind === 'audio' && isPendingCandidate(candidate))}
                           onClick={() => void handleGenerateCandidate(sh.id, 'audio')}>
                           {t('生成对白配音')}
                         </StudioButton>
@@ -1402,14 +1433,6 @@ export function DramaStudioPage() {
                           onClick={(e) => e.stopPropagation()}
                         >
                           {sh.candidates_json.map((cand) => {
-                            const statusLabel =
-                              cand.status === 'succeeded'
-                                ? t('已完成')
-                                : cand.status === 'failed'
-                                  ? t('已失败')
-                                  : cand.status === 'running'
-                                    ? t('执行中')
-                                    : t('排队中')
                             const isSelected = cand.selected || sh.selected_candidate_id === cand.id
                             return (
                               <div
@@ -1426,9 +1449,7 @@ export function DramaStudioPage() {
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <StudioTag tone={cand.status === 'succeeded' ? 'success' : cand.status === 'failed' ? 'warning' : 'default'}>
-                                      {statusLabel}
-                                    </StudioTag>
+                                    <CandidateStatus candidate={cand} />
                                     <code style={{ fontSize: 11 }}>{cand.slot_code}</code>
                                     {cand.model_code && <span style={{ fontSize: 11 }}>{cand.model_code}</span>}
                                   </div>
@@ -1609,7 +1630,7 @@ export function DramaStudioPage() {
         <StudioDialog
           title={`${t('分镜详情')} · #${detailShot.sequence_no} ${detailShot.title}`}
           width={860}
-          onClose={() => setDetailShot(null)}
+          onClose={() => setDetailShotId(null)}
         >
           <div data-testid="drama-shot-detail-dialog">
             <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1683,9 +1704,7 @@ export function DramaStudioPage() {
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <StudioTag tone={cand.status === 'succeeded' ? 'success' : cand.status === 'failed' ? 'warning' : 'default'}>
-                              {cand.status}
-                            </StudioTag>
+                            <CandidateStatus candidate={cand} />
                             <code style={{ fontSize: 12 }}>{cand.slot_code}</code>
                           </div>
                           {cand.status === 'succeeded' && cand.media_url && cand.kind !== 'audio' && (
@@ -1699,6 +1718,7 @@ export function DramaStudioPage() {
                             </StudioButton>
                           )}
                         </div>
+                        {cand.error_message && <div>{cand.error_message}</div>}
                         <CandidateMedia candidate={cand} title={detailShot.title} />
                       </div>
                     )
@@ -1707,7 +1727,7 @@ export function DramaStudioPage() {
               )}
             </div>
             <div className="studio-dialog-actions">
-              <StudioButton size="small" onClick={() => setDetailShot(null)}>
+              <StudioButton size="small" onClick={() => setDetailShotId(null)}>
                 {t('关闭')}
               </StudioButton>
             </div>

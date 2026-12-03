@@ -387,8 +387,14 @@ export async function listAllTasks(status?: string): Promise<TaskItem[]> {
   return res.items
 }
 
-export function cancelTask(id: string): Promise<TaskItem> {
-  return request<TaskItem>(`/tasks/${id}/cancel`, { method: 'POST' })
+export const TASK_CANCELLED_EVENT = 'studio-task-cancelled'
+
+export async function cancelTask(id: string): Promise<TaskItem> {
+  const task = await request<TaskItem>(`/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  if (task.status === 'cancelled' && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(TASK_CANCELLED_EVENT))
+  }
+  return task
 }
 
 export function deleteTask(id: string): Promise<{ deleted: boolean; id: string }> {

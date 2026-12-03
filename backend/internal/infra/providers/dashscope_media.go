@@ -77,7 +77,11 @@ func dashScopeRequest(ctx context.Context, client *http.Client, provider catalog
 		return nil, fmt.Errorf("DashScope HTTP %d: %w", res.StatusCode, err)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 || out.Code != "" {
-		return nil, fmt.Errorf("DashScope HTTP %d (%s): %s", res.StatusCode, out.Code, sanitizeImageErrorSnippet([]byte(out.Message)))
+		message := sanitizeImageErrorSnippet([]byte(out.Message))
+		if out.Code == "Throttling.AllocationQuota" && strings.Contains(strings.ToLower(message), "token-plan") {
+			message = "百炼 Token Plan 配额已用尽，请在额度恢复或管理员调整供应商配置后重新生成。 " + message
+		}
+		return nil, fmt.Errorf("DashScope HTTP %d (%s): %s", res.StatusCode, out.Code, message)
 	}
 	return &out, nil
 }
@@ -140,7 +144,7 @@ func GenerateMaskedImage(ctx context.Context, client *http.Client, provider cata
 }
 
 func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, seconds int, firstFrame bool) (string, error) {
-	if !strings.HasPrefix(model, "wan3.0-video") {
+	if !catalog.SupportsDramaVideoModel(model) {
 		return "", fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 视频模型", model)
 	}
 	input := map[string]any{"prompt": req.Prompt}
@@ -178,21 +182,39 @@ func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalo
 }
 
 func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (string, error) {
+	if !catalog.SupportsDramaVoiceModel(model) {
+		return "", fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定支持 HTTP 合成的百炼 Qwen TTS 模型", model)
+	}
 	endpoint := "services/audio/tts/SpeechSynthesizer"
-	input := map[string]any{"text": text, "voice": voice, "format": "mp3"}
-	switch {
-	case strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-"):
-	case strings.HasPrefix(model, "qwen3-tts-"):
+	voice = strings.TrimSpace(voice)
+	input := map[string]any{"text": text, "format": "wav"}
+	if strings.HasPrefix(model, "qwen3-tts-") {
 		endpoint = "services/aigc/multimodal-generation/generation"
 		delete(input, "format")
-	default:
-		return "", fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
 	}
+	if voice == "" {
+		switch {
+		case strings.HasPrefix(model, "qwen-audio-3.0-tts-plus"):
+			voice = "longanlingxin"
+		case strings.HasPrefix(model, "qwen-audio-3.0-tts-flash"):
+			voice = "longanfengyue"
+		case strings.HasPrefix(model, "qwen-audio-3.1-tts-"):
+			voice = "longanhuan_v3.1"
+		case strings.HasPrefix(model, "qwen3-tts-flash"):
+			voice = "Cherry"
+		default:
+			return "", fmt.Errorf("模型 %s 需要绑定该模型支持的音色 ID，请在角色设定中配置音色", model)
+		}
+	}
+	input["voice"] = voice
 	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, map[string]any{"model": model, "input": input}, false)
 	if err != nil {
 		return "", err
 	}
 	if out.Output.Audio.URL == "" {
+		if out.Output.Code != "" {
+			return "", fmt.Errorf("百炼配音失败 (%s): %s", out.Output.Code, sanitizeImageErrorSnippet([]byte(out.Output.Message)))
+		}
 		return "", errors.New("配音未返回音频")
 	}
 	return out.Output.Audio.URL, nil

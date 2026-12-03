@@ -63,6 +63,7 @@ type TaskDispatchRequest struct {
 	AspectRatio         string
 	DurationSeconds     int
 	ReferenceImageCount int
+	RequiresFirstFrame  bool
 	Extra               map[string]any
 }
 
