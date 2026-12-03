@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../../design-system/StudioTheme'
@@ -68,6 +68,24 @@ describe('AvatarStudioPage', () => {
     renderAvatarPage(false)
     expect(screen.getByText('当前账户无权访问数字人演播厅')).toBeTruthy()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('cancels workspace requests when the avatar page unmounts', async () => {
+    let releaseRequests!: () => void
+    const pending = new Promise<void>((resolve) => { releaseRequests = resolve })
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      await pending
+      return Response.json({ items: [] })
+    })
+    globalThis.fetch = fetchMock
+
+    const { unmount } = renderAvatarPage(true)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    unmount()
+    await act(async () => { releaseRequests() })
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.signal?.aborted).toBe(true)
+    }
   })
 
   it('allows super_admin to create profile, negotiate WebRTC, and switch live human takeover', async () => {

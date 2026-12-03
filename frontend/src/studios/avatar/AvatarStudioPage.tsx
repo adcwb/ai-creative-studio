@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { MediaUploadButton } from '../../components/MediaUploadButton'
@@ -82,32 +82,36 @@ export function AvatarStudioPage() {
   const [danmakuAuthor, setDanmakuAuthor] = useState('观众')
   const [danmakuText, setDanmakuText] = useState('')
 
-  const loadAll = useCallback(async () => {
-    if (!allowed) return
-    setError(null)
-    try {
-      const [pList, jList, lList] = await Promise.all([
-        listAvatarProfiles(workspaceId),
-        listAvatarJobs(workspaceId),
-        listLiveSessions(workspaceId),
-      ])
-      setProfiles(pList)
-      if (pList[0]?.id && !selectedProfileId) {
-        setSelectedProfileId(pList[0].id)
-      }
-      setJobs(jList)
-      setLiveSessions(lList)
-      if (lList[0]?.id && !activeLiveId) {
-        setActiveLiveId(lList[0].id)
-      }
-    } catch (err) {
-      setError(err)
-    }
-  }, [activeLiveId, allowed, selectedProfileId, workspaceId])
-
   useEffect(() => {
-    void loadAll()
-  }, [loadAll])
+    if (!allowed) return
+    const controller = new AbortController()
+    const { signal } = controller
+
+    async function loadWorkspace() {
+      try {
+        const [nextProfiles, nextJobs, nextLiveSessions] = await Promise.all([
+          listAvatarProfiles(workspaceId, signal),
+          listAvatarJobs(workspaceId, signal),
+          listLiveSessions(workspaceId, signal),
+        ])
+        if (signal.aborted) return
+        setError(null)
+        setProfiles(nextProfiles)
+        setJobs(nextJobs)
+        setLiveSessions(nextLiveSessions)
+        setSelectedProfileId((current) =>
+          nextProfiles.some((profile) => profile.id === current) ? current : (nextProfiles[0]?.id ?? ''),
+        )
+        setActiveLiveId((current) =>
+          nextLiveSessions.some((session) => session.id === current) ? current : (nextLiveSessions[0]?.id ?? ''),
+        )
+      } catch (err) {
+        if (!signal.aborted) setError(err)
+      }
+    }
+    void loadWorkspace()
+    return () => controller.abort()
+  }, [allowed, workspaceId])
 
   useEffect(() => {
     return () => {

@@ -69,9 +69,10 @@ export interface WebRTCSignalResponse {
   ai_watermark_applied: boolean
 }
 
-export async function listAvatarProfiles(workspaceId: string): Promise<AvatarProfile[]> {
+export async function listAvatarProfiles(workspaceId: string, signal?: AbortSignal): Promise<AvatarProfile[]> {
   const res = await request<{ items: AvatarProfile[] }>(
     `/avatars/profiles?workspace_id=${encodeURIComponent(workspaceId)}`,
+    { signal },
   )
   return res.items ?? []
 }
@@ -91,9 +92,10 @@ export async function createAvatarProfile(input: {
   })
 }
 
-export async function listAvatarJobs(workspaceId: string): Promise<AvatarJob[]> {
+export async function listAvatarJobs(workspaceId: string, signal?: AbortSignal): Promise<AvatarJob[]> {
   const res = await request<{ items: AvatarJob[] }>(
     `/avatars/jobs?workspace_id=${encodeURIComponent(workspaceId)}`,
+    { signal },
   )
   return res.items ?? []
 }
@@ -125,9 +127,10 @@ export async function negotiateAvatarWebRTC(input: {
   })
 }
 
-export async function listLiveSessions(workspaceId: string): Promise<LiveSession[]> {
+export async function listLiveSessions(workspaceId: string, signal?: AbortSignal): Promise<LiveSession[]> {
   const res = await request<{ items: LiveSession[] }>(
     `/avatars/live?workspace_id=${encodeURIComponent(workspaceId)}`,
+    { signal },
   )
   return res.items ?? []
 }
