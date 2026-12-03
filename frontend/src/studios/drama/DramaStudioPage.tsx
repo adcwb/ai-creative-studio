@@ -348,7 +348,7 @@ export function DramaStudioPage() {
   }
 
   const handleCreateEpisode = async () => {
-    if (!activeSeriesId || !epTitle.trim()) return
+    if (productionBusy || !activeSeriesId || !epTitle.trim()) return
     setBusy(true)
     setError(null)
     try {
@@ -404,7 +404,7 @@ export function DramaStudioPage() {
   }
 
   const handleAddShot = async () => {
-    if (!activeEpisodeId || (!shotTitle.trim() && !shotTen.subject_action.trim())) return
+    if (productionBusy || !activeEpisodeId || (!shotTitle.trim() && !shotTen.subject_action.trim())) return
     setBusy(true)
     setError(null)
     try {
@@ -739,7 +739,7 @@ export function DramaStudioPage() {
   }
 
   const handleGenerateFromScene = async (autoStoryboard: boolean) => {
-    if (!activeSeriesId || !sceneIdea.trim()) return
+    if (productionBusy || !activeSeriesId || !sceneIdea.trim()) return
     setGeneratingLLM(true)
     setError(null)
     try {
@@ -776,7 +776,7 @@ export function DramaStudioPage() {
   }
 
   const handleAutoStoryboard = async () => {
-    if (!activeEpisodeId) return
+    if (productionBusy || !activeEpisodeId) return
     setBusy(true)
     setError(null)
     try {
@@ -1057,7 +1057,7 @@ export function DramaStudioPage() {
               </StudioButton>
               <div style={{ display: 'flex', gap: 8 }}>
                 <StudioButton
-                  disabled={!sceneIdea.trim()}
+                  disabled={productionBusy || !sceneIdea.trim()}
                   loading={generatingLLM}
                   onClick={() => void handleGenerateFromScene(false)}
                 >
@@ -1065,7 +1065,7 @@ export function DramaStudioPage() {
                 </StudioButton>
                 <StudioButton
                   variant="primary"
-                  disabled={!sceneIdea.trim()}
+                  disabled={productionBusy || !sceneIdea.trim()}
                   loading={generatingLLM}
                   onClick={() => void handleGenerateFromScene(true)}
                 >
@@ -1148,7 +1148,7 @@ export function DramaStudioPage() {
                   placeholder={t('粘贴剧本段落，每行按“角色：台词”格式自动切分锚点')}
                   aria-label={t('剧本正文')}
                 />
-                <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateEpisode()}>
+                <StudioButton variant="primary" disabled={productionBusy} loading={busy} onClick={() => void handleCreateEpisode()}>
                   {t('新增分集并切分段落')}
                 </StudioButton>
               </div>
@@ -1163,7 +1163,7 @@ export function DramaStudioPage() {
               extra={
                 <StudioButton
                   size="small"
-                  disabled={!activeEpisodeId}
+                  disabled={productionBusy || !activeEpisodeId}
                   loading={busy}
                   onClick={() => void handleAutoStoryboard()}
                 >
@@ -1374,7 +1374,7 @@ export function DramaStudioPage() {
                         <StudioButton size="small" onClick={() => handleStartEditShot(sh)}>
                           {t('编辑')}
                         </StudioButton>
-                        <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteShot(sh.id)}>
+                        <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteShot(sh.id)}>
                           {t('删除分镜')}
                         </StudioButton>
                         <StudioButton
