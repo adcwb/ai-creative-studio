@@ -681,12 +681,13 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 		ReferenceImageCount: 1,
 		RequiresInpaintMask: req.Mode == "inpaint",
 		Extra: map[string]any{
-			"board_id":         boardID,
-			"node_id":          nodeID,
-			"mode":             req.Mode,
-			"mask_data":        req.MaskData,
-			"source_image_url": srcURL,
-			"reference_urls":   []string{srcURL},
+			"board_id":            boardID,
+			"node_id":             nodeID,
+			"mode":                req.Mode,
+			"mask_data":           req.MaskData,
+			"source_image_url":    srcURL,
+			"source_aspect_ratio": firstNonEmptyString(srcNode.Data, "aspect_ratio"),
+			"reference_urls":      []string{srcURL},
 		},
 	})
 	if err != nil {

@@ -537,11 +537,12 @@ func buildLiveTaskExecutorWithStore(
 			res, genErr = providers.GenerateMaskedImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
 		} else {
 			if qwenCutout {
-				req.Prompt = "Preserve the original foreground subject and framing. Replace only the background with flat pure chroma green (#00FF00), including the edges, without shadows or gradients."
-			}
-			res, genErr = providers.GenerateImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
-			if genErr == nil && qwenCutout {
-				res.MediaURL, genErr = keyCutoutBackground(ctx, httpClient, res.MediaURL)
+				if sourceRatio, _ := extra["source_aspect_ratio"].(string); sourceRatio != "" {
+					req.AspectRatio = sourceRatio
+				}
+				res, genErr = generateQwenCutout(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
+			} else {
+				res, genErr = providers.GenerateImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
 			}
 		}
 		latencyMS := int(time.Since(started).Milliseconds())

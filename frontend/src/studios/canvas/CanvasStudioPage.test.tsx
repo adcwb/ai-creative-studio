@@ -224,7 +224,7 @@ describe('CanvasStudioPage', () => {
       renderCanvasPage()
 
       await waitFor(() => expect(screen.getByText('春季海报合成')).toBeTruthy())
-      expect(screen.getByTestId('canvas-wire-bar')).toBeTruthy()
+      expect(screen.getByText('拖动节点端口连线')).toBeTruthy()
       expect(screen.getByTestId('canvas-quick-add-dock')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: '+ 便签' }))
       await waitFor(() =>
@@ -424,6 +424,6 @@ describe('CanvasStudioPage', () => {
 
     await waitFor(() => expect(screen.getByText('暂无画板，请先新建')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '新建默认画板' }))
-    await waitFor(() => expect(screen.getByTestId('canvas-wire-bar')).toBeTruthy())
+    expect(await screen.findByText('拖动节点端口连线')).toBeTruthy()
   })
 })

@@ -1,9 +1,10 @@
 import {
   Background,
   Controls,
+  MarkerType,
   MiniMap,
+  Panel,
   ReactFlow,
-  applyEdgeChanges,
   applyNodeChanges,
   type Connection,
   type Edge,
@@ -59,6 +60,7 @@ import {
   StickyNoteNode,
   type CanvasFlowNode,
 } from './canvasNodes'
+import { CanvasPortContext } from './canvasPorts'
 import './canvas.css'
 
 const canvasNodeTypes = {
@@ -79,6 +81,14 @@ const REF_EDGE_KINDS = new Set<string>([
   'reference',
   'comfy_input',
 ])
+const EDGE_LABELS: Record<string, string> = {
+  character_ref: '角色参考连线',
+  style_ref: '风格参考连线',
+  composition_ref: '构图参考连线',
+  comfy_input: 'Comfy 输入连线',
+  reference: '参考连线',
+  generated_from: '生成来源',
+}
 
 function isSlotBound(slot: ResolvedSlotView): boolean {
   return Boolean(slot.primary?.id) && slot.primary?.enabled !== false
@@ -159,7 +169,6 @@ export function CanvasStudioPage() {
   const [exportingPng, setExportingPng] = useState(false)
   const [dropActive, setDropActive] = useState(false)
   const [composerOpen, setComposerOpen] = useState(true)
-  const [wirebarOpen, setWirebarOpen] = useState(true)
 
   // Dynamic image generation slots from /api/v1/catalog/slots
   const [imageSlots, setImageSlots] = useState<ResolvedSlotView[]>([])
@@ -171,8 +180,8 @@ export function CanvasStudioPage() {
   const [resolution, setResolution] = useState('1K')
   const [selectedSlots, setSelectedSlots] = useState<string[]>([])
   const [edgeKind, setEdgeKind] = useState<CanvasEdgeKind>('character_ref')
-  const [sourceNodeId, setSourceNodeId] = useState('')
-  const [targetNodeId, setTargetNodeId] = useState('')
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set())
+  const [keyboardSource, setKeyboardSource] = useState<{ board: string; node: string } | null>(null)
 
   // Poster non-destructive layer editor state
   const [editingPosterNode, setEditingPosterNode] = useState<CanvasNode | null>(null)
@@ -189,6 +198,8 @@ export function CanvasStudioPage() {
   const boardSeqRef = useRef(0)
   const rfInstanceRef = useRef<ReactFlowInstance<CanvasFlowNode, Edge> | null>(null)
   const batchKeyRef = useRef<{ signature: string; key: string } | null>(null)
+  const pendingEdgeWrites = useRef(new Set<string>())
+  const pendingCutouts = useRef(new Set<string>())
 
   activeBoardIdRef.current = activeBoardId
   edgesRef.current = backendEdges
@@ -335,8 +346,7 @@ export function CanvasStudioPage() {
       setBackendEdges((prev) =>
         prev.filter((e) => !deletedSet.has(e.source_node_id) && !deletedSet.has(e.target_node_id)),
       )
-      setSourceNodeId((prev) => (deletedSet.has(prev) ? '' : prev))
-      setTargetNodeId((prev) => (deletedSet.has(prev) ? '' : prev))
+      setKeyboardSource((prev) => (prev && deletedSet.has(prev.node) ? null : prev))
       setEditingPosterNode((prev) => (prev && deletedSet.has(prev.id) ? null : prev))
       setInpaintingNode((prev) => (prev && deletedSet.has(prev.id) ? null : prev))
     } catch (err) {
@@ -370,25 +380,31 @@ export function CanvasStudioPage() {
         setInpaintingNode(target ?? ({ id: nodeId, title: nodeId } as CanvasNode))
         return
       }
+      const cutoutKey = JSON.stringify([boardId, nodeId])
+      if (pendingCutouts.current.has(cutoutKey)) return
+      pendingCutouts.current.add(cutoutKey)
       setError(null)
       try {
         const res = await triggerCanvasInpaintOrCutout(boardId, nodeId, {
           mode,
           prompt: '',
         })
-        if (res.node && activeBoardIdRef.current === boardId) {
+        if (!mountedRef.current || activeBoardIdRef.current !== boardId) return
+        if (res.node) {
           setBackendNodes((prev) => {
             const next = [...prev, res.node!]
             nodesRef.current = next
             return next
           })
         }
-        if (res.edge && activeBoardIdRef.current === boardId) {
+        if (res.edge) {
           setBackendEdges((prev) => [...prev, res.edge!])
         }
         setNotice(`${t('已提交局部处理任务')}: ${res.task_id}`)
       } catch (err) {
-        setError(err)
+        if (mountedRef.current && activeBoardIdRef.current === boardId) setError(err)
+      } finally {
+        pendingCutouts.current.delete(cutoutKey)
       }
     },
     [t],
@@ -521,8 +537,8 @@ export function CanvasStudioPage() {
     setActiveBoardId('')
     syncFlowNodes([])
     setBackendEdges([])
-    setSourceNodeId('')
-    setTargetNodeId('')
+    setSelectedEdgeIds(new Set())
+    setKeyboardSource(null)
     setEditingPosterNode(null)
     setInpaintingNode(null)
     setExportPkg(null)
@@ -607,40 +623,32 @@ export function CanvasStudioPage() {
         id: edge.id,
         source: edge.source_node_id,
         target: edge.target_node_id,
-        label: edge.label || edge.edge_kind,
-        animated: true,
+        label: edge.label || t(EDGE_LABELS[edge.edge_kind] ?? edge.edge_kind),
+        selected: selectedEdgeIds.has(edge.id),
+        markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--studio-accent)' },
+        interactionWidth: 24,
         style: { stroke: 'var(--studio-accent)', strokeWidth: 2 },
         labelStyle: { fill: 'var(--studio-ink)', fontSize: 11, fontWeight: 600 },
         labelBgStyle: { fill: 'var(--studio-surface-2)' },
       })),
-    [backendEdges],
+    [backendEdges, selectedEdgeIds, t],
   )
-
-  const handleQuickConnect = async () => {
-    if (!activeBoardId || !sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId) return
-    setError(null)
-    try {
-      const edge = await createCanvasEdge(activeBoardId, {
-        source_node_id: sourceNodeId,
-        target_node_id: targetNodeId,
-        edge_kind: edgeKind,
-      })
-      setBackendEdges((prev) => [...prev, edge])
-      setNotice(`${t('已创建节点连线')}: ${edge.edge_kind}`)
-    } catch (err) {
-      setError(err)
-    }
-  }
 
   const handleDeleteEdge = useCallback(async (edgeId: string) => {
     const boardId = activeBoardIdRef.current
-    if (!boardId) return
+    const key = JSON.stringify([boardId, edgeId])
+    if (!boardId || pendingEdgeWrites.current.has(key)) return
+    pendingEdgeWrites.current.add(key)
     setError(null)
     try {
       await deleteCanvasEdge(boardId, edgeId)
+      if (!mountedRef.current || activeBoardIdRef.current !== boardId) return
       setBackendEdges((prev) => prev.filter((e) => e.id !== edgeId))
+      setSelectedEdgeIds((prev) => new Set([...prev].filter((id) => id !== edgeId)))
     } catch (err) {
-      setError(err)
+      if (mountedRef.current && activeBoardIdRef.current === boardId) setError(err)
+    } finally {
+      pendingEdgeWrites.current.delete(key)
     }
   }, [])
 
@@ -794,20 +802,20 @@ export function CanvasStudioPage() {
 
   const handleEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      const removedIds = changes
-        .filter((c): c is { id: string; type: 'remove' } => c.type === 'remove')
-        .map((c) => c.id)
-      if (removedIds.length > 0) {
-        const set = new Set(removedIds)
-        setBackendEdges((prev) => prev.filter((e) => !set.has(e.id)))
-        for (const eid of removedIds) {
-          void handleDeleteEdge(eid)
-        }
-      } else {
-        applyEdgeChanges(changes, flowEdges)
+      if (changes.some((change) => change.type === 'select')) {
+        setSelectedEdgeIds((current) => {
+          const next = new Set(current)
+          for (const change of changes) {
+            if (change.type !== 'select') continue
+            if (change.selected) next.add(change.id)
+            else next.delete(change.id)
+          }
+          return next
+        })
       }
+      for (const change of changes) if (change.type === 'remove') void handleDeleteEdge(change.id)
     },
-    [flowEdges, handleDeleteEdge],
+    [handleDeleteEdge],
   )
 
   const handleNodeDragStop = useCallback(
@@ -826,22 +834,52 @@ export function CanvasStudioPage() {
     [activeBoardId],
   )
 
+  const canConnect = useCallback(({ source, target }: Pick<Connection, 'source' | 'target'>) =>
+    Boolean(source && target && source !== target) &&
+    !edgesRef.current.some((edge) =>
+      edge.source_node_id === source && edge.target_node_id === target && edge.edge_kind === edgeKind),
+  [edgeKind])
+
   const handleConnect = useCallback(
-    async (connection: Connection) => {
-      if (!activeBoardId || !connection.source || !connection.target) return
+    async (connection: Pick<Connection, 'source' | 'target'>) => {
+      if (!activeBoardId || !connection.source || !connection.target || !canConnect(connection)) return
+      const key = JSON.stringify([activeBoardId, connection.source, connection.target, edgeKind])
+      if (pendingEdgeWrites.current.has(key)) return
+      pendingEdgeWrites.current.add(key)
+      setError(null)
       try {
         const edge = await createCanvasEdge(activeBoardId, {
           source_node_id: connection.source,
           target_node_id: connection.target,
           edge_kind: edgeKind,
         })
-        setBackendEdges((prev) => [...prev, edge])
+        if (!mountedRef.current || activeBoardIdRef.current !== activeBoardId) return
+        setBackendEdges((prev) => prev.some((item) => item.id === edge.id) ? prev : [...prev, edge])
+        setNotice(t('已创建节点连线'))
       } catch (err) {
-        setError(err)
+        if (mountedRef.current && activeBoardIdRef.current === activeBoardId) setError(err)
+      } finally {
+        pendingEdgeWrites.current.delete(key)
       }
     },
-    [activeBoardId, edgeKind],
+    [activeBoardId, canConnect, edgeKind, t],
   )
+
+  const sourcePort = keyboardSource?.board === activeBoardId ? keyboardSource?.node : undefined
+  const keyboardPort = useCallback((node: string, kind: 'source' | 'target') => {
+    if (kind === 'source') {
+      setKeyboardSource(sourcePort === node ? null : { board: activeBoardId, node })
+    } else if (sourcePort && canConnect({ source: sourcePort, target: node })) {
+      setKeyboardSource(null)
+      void handleConnect({ source: sourcePort, target: node })
+    }
+  }, [activeBoardId, canConnect, handleConnect, sourcePort])
+  const portControls = useMemo(() => ({
+    source: sourcePort,
+    activate: keyboardPort,
+    cancel: () => setKeyboardSource(null),
+  }), [keyboardPort, sourcePort])
+  const selectedEdges = backendEdges.filter((edge) => selectedEdgeIds.has(edge.id))
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (event.dataTransfer?.types?.includes(STUDIO_ASSET_DRAG_MIME)) {
@@ -1027,6 +1065,8 @@ export function CanvasStudioPage() {
             placeholder={t('暂无画板，请先新建')}
             options={boards.map((b) => ({ label: b.title, value: b.id }))}
             onChange={(id) => {
+              setSelectedEdgeIds(new Set())
+              setKeyboardSource(null)
               setActiveBoardId(id)
               if (requestedBoardId) {
                 setSearchParams({ boardId: id }, { replace: true })
@@ -1049,11 +1089,6 @@ export function CanvasStudioPage() {
           <StudioButton size="small" onClick={() => setComposerOpen((v) => !v)}>
             {composerOpen ? t('收起生成栏') : t('展开生成栏')}
           </StudioButton>
-          {activeBoardId && (
-            <StudioButton size="small" onClick={() => setWirebarOpen((v) => !v)}>
-              {wirebarOpen ? t('收起连线栏') : t('展开连线栏')}
-            </StudioButton>
-          )}
           <StudioButton size="small" variant="primary" disabled={!activeBoardId} onClick={() => void handleExportPackage()}>
             {t('导出分层设计包')}
           </StudioButton>
@@ -1121,17 +1156,6 @@ export function CanvasStudioPage() {
                 options={commonResolutions.map((r) => ({ label: r.toUpperCase(), value: r }))}
                 onChange={setResolution}
               />
-              <StudioSelect
-                value={edgeKind}
-                aria-label={t('参考连线类型')}
-                options={[
-                  { label: t('角色参考连线'), value: 'character_ref' },
-                  { label: t('风格参考连线'), value: 'style_ref' },
-                  { label: t('构图参考连线'), value: 'composition_ref' },
-                  { label: t('Comfy 输入连线'), value: 'comfy_input' },
-                ]}
-                onChange={(val) => setEdgeKind(val as CanvasEdgeKind)}
-              />
               {activeCompareSlots.length > 0 && (
                 <StudioTag>{`${t('参考图上限')}: ${connectedRefUrls.length}/${commonMaxRefImages}`}</StudioTag>
               )}
@@ -1147,64 +1171,6 @@ export function CanvasStudioPage() {
           >
             {t('并发生成对比')}
           </StudioButton>
-        </div>
-      )}
-
-      {activeBoardId && (
-        <div
-          className={`studio-canvas-wirebar${wirebarOpen ? '' : ' is-collapsed'}`}
-          data-testid="canvas-wire-bar"
-        >
-          <div className="studio-canvas-topbar-group">
-            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
-              {t('节点连线')}
-            </span>
-            {wirebarOpen && (
-              <>
-                <StudioSelect
-                  size="small"
-                  aria-label={t('选择起点节点')}
-                  value={sourceNodeId}
-                  options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
-                  onChange={setSourceNodeId}
-                />
-                <span style={{ color: 'var(--studio-muted)' }}>→</span>
-                <StudioSelect
-                  size="small"
-                  aria-label={t('选择目标节点')}
-                  value={targetNodeId}
-                  options={backendNodes.map((n) => ({ label: n.title || n.id, value: n.id }))}
-                  onChange={setTargetNodeId}
-                />
-                <StudioButton
-                  size="small"
-                  variant="primary"
-                  disabled={!sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId}
-                  onClick={() => void handleQuickConnect()}
-                >
-                  {t('连接节点')}
-                </StudioButton>
-              </>
-            )}
-          </div>
-          {wirebarOpen && backendEdges.length > 0 && (
-            <div className="studio-canvas-edge-list">
-              {backendEdges.map((edge) => {
-                const src = backendNodes.find((n) => n.id === edge.source_node_id)?.title || edge.source_node_id
-                const tgt = backendNodes.find((n) => n.id === edge.target_node_id)?.title || edge.target_node_id
-                return (
-                  <StudioButton
-                    key={edge.id}
-                    size="small"
-                    variant="text"
-                    onClick={() => void handleDeleteEdge(edge.id)}
-                  >
-                    {`${src} → ${tgt} (${edge.edge_kind}) ×`}
-                  </StudioButton>
-                )
-              })}
-            </div>
-          )}
         </div>
       )}
 
@@ -1229,28 +1195,58 @@ export function CanvasStudioPage() {
           </div>
         ) : (
           <>
-            <ReactFlow
-              colorMode={appearance}
-              nodes={flowNodes}
-              edges={flowEdges}
-              nodeTypes={canvasNodeTypes}
-              onInit={(inst) => {
-                rfInstanceRef.current = inst
-              }}
-              onNodesChange={handleNodesChange}
-              onEdgesChange={handleEdgesChange}
-              onNodeDragStop={handleNodeDragStop}
-              onConnect={handleConnect}
-              fitView
-            >
-              <Background color={appearance === 'dark' ? '#2a2b2d' : '#d4d6db'} />
-              <Controls />
-              <MiniMap
-                bgColor={appearance === 'dark' ? '#151516' : '#f4f4f6'}
-                maskColor={appearance === 'dark' ? 'rgba(14, 14, 15, 0.72)' : 'rgba(250, 250, 251, 0.72)'}
-                nodeColor={appearance === 'dark' ? '#5c68d4' : '#4a55c2'}
-              />
-            </ReactFlow>
+            <CanvasPortContext.Provider value={portControls}>
+              <ReactFlow
+                key={activeBoardId}
+                colorMode={appearance}
+                nodes={flowNodes}
+                edges={flowEdges}
+                nodeTypes={canvasNodeTypes}
+                onInit={(inst) => {
+                  rfInstanceRef.current = inst
+                }}
+                onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
+                deleteKeyCode={['Backspace', 'Delete']}
+                onNodeDragStop={handleNodeDragStop}
+                onConnect={(connection) => {
+                  setKeyboardSource(null)
+                  void handleConnect(connection)
+                }}
+                isValidConnection={canConnect}
+                onPaneClick={() => setKeyboardSource(null)}
+                fitView
+              >
+                <Panel position="top-left" className="studio-canvas-connection-tools">
+                  <StudioSelect
+                    value={edgeKind}
+                    aria-label={t('参考连线类型')}
+                    options={[
+                      { label: t('角色参考连线'), value: 'character_ref' },
+                      { label: t('风格参考连线'), value: 'style_ref' },
+                      { label: t('构图参考连线'), value: 'composition_ref' },
+                      { label: t('Comfy 输入连线'), value: 'comfy_input' },
+                    ]}
+                    onChange={(val) => setEdgeKind(val as CanvasEdgeKind)}
+                  />
+                  <span role="status">{sourcePort ? t('请选择另一个节点的输入端口') : t('拖动节点端口连线')}</span>
+                  {sourcePort && <StudioButton size="small" onClick={portControls.cancel}>{t('取消连线')}</StudioButton>}
+                  {selectedEdges.length > 0 && (
+                    <StudioButton size="small" variant="danger"
+                      onClick={() => selectedEdges.forEach((edge) => void handleDeleteEdge(edge.id))}>
+                      {t('删除所选连线')}
+                    </StudioButton>
+                  )}
+                </Panel>
+                <Background color={appearance === 'dark' ? '#2a2b2d' : '#d4d6db'} />
+                <Controls />
+                <MiniMap
+                  bgColor={appearance === 'dark' ? '#151516' : '#f4f4f6'}
+                  maskColor={appearance === 'dark' ? 'rgba(14, 14, 15, 0.72)' : 'rgba(250, 250, 251, 0.72)'}
+                  nodeColor={appearance === 'dark' ? '#5c68d4' : '#4a55c2'}
+                />
+              </ReactFlow>
+            </CanvasPortContext.Provider>
             <div className="studio-canvas-quick-dock" data-testid="canvas-quick-add-dock">
               <StudioButton size="small" onClick={() => void handleAddNode('prompt_generator')}>
                 {`+ ${t('提示词节点')}`}

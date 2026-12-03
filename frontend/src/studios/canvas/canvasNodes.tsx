@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import type { PosterLayer } from '../../services/canvas'
+import { CanvasPortContext } from './canvasPorts'
 
 export interface CanvasFlowNodeData extends Record<string, unknown> {
   title: string
@@ -18,6 +19,37 @@ export interface CanvasFlowNodeData extends Record<string, unknown> {
 
 export type CanvasFlowNode = Node<CanvasFlowNodeData>
 
+function CanvasPort({ node, title, type, handleId }: {
+  node: string; title: string; type: 'source' | 'target'; handleId?: string
+}) {
+  const { t } = useI18n()
+  const controls = useContext(CanvasPortContext)
+  const isSource = type === 'source'
+  const active = isSource && controls?.source === node
+  return (
+    <Handle id={handleId} type={type} position={isSource ? Position.Right : Position.Left}
+      className={active ? 'is-connection-source' : undefined}>
+      {controls && (
+        <button type="button" className="studio-canvas-port-key nodrag"
+          aria-label={`${t(isSource ? '输出端口' : '输入端口')} · ${title}`}
+          aria-pressed={isSource ? active : undefined}
+          disabled={!isSource && (!controls.source || controls.source === node)}
+          onClick={(event) => {
+            event.stopPropagation()
+            controls.activate(node, type)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+            if (event.key === 'Escape') {
+              event.stopPropagation()
+              controls.cancel()
+            }
+          }} />
+      )}
+    </Handle>
+  )
+}
+
 export function PromptGeneratorNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const { t } = useI18n()
   const raw = data.rawData ?? {}
@@ -25,7 +57,7 @@ export function PromptGeneratorNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const aspectRatio = String(raw.aspect_ratio ?? '16:9')
   return (
     <div className="studio-canvas-node">
-      <Handle type="target" position={Position.Left} />
+      <CanvasPort node={id} title={data.title} type="target" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         <StudioTag>{t('提示词节点')}</StudioTag>
@@ -41,7 +73,7 @@ export function PromptGeneratorNode({ id, data }: NodeProps<CanvasFlowNode>) {
           </StudioButton>
         )}
       </div>
-      <Handle type="source" position={Position.Right} />
+      <CanvasPort node={id} title={data.title} type="source" />
     </div>
   )
 }
@@ -54,6 +86,9 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const latencyMs = typeof raw.latency_ms === 'number' ? raw.latency_ms : null
   const taskStatus = String(raw.status ?? '')
   const errorMessage = String(raw.error_message ?? '')
+  const fromCutout = raw.mode === 'cutout'
+  const cutoutTimedOut = fromCutout && /deadline exceeded|请求超时|响应超时/i.test(errorMessage)
+  const sourceNode = typeof raw.source_node_id === 'string' ? raw.source_node_id : ''
   const assetName = String(raw.asset_name ?? '')
   const imageUrl = String(raw.asset_url ?? raw.image_url ?? '')
   const seedValue =
@@ -64,7 +99,7 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
 
   return (
     <div className="studio-canvas-node is-artboard">
-      <Handle type="target" position={Position.Left} id="ref_in" />
+      <CanvasPort node={id} title={data.title} type="target" handleId="ref_in" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         {taskStatus ? <StudioTag tone={statusTone}>{taskStatus}</StudioTag> : <StudioTag>{t('图像画板')}</StudioTag>}
@@ -73,7 +108,8 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
         <img
           src={resolveMediaUrl(imageUrl)}
           alt={data.title}
-          style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, marginBottom: 6 }}
+          className={fromCutout ? 'studio-cutout-preview' : undefined}
+          style={{ width: '100%', height: 110, objectFit: fromCutout ? 'contain' : 'cover', borderRadius: 6, marginBottom: 6 }}
         />
       ) : (
         imageUrl && (
@@ -93,11 +129,12 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
           </div>
         )
       )}
-      {errorMessage && (
-        <div style={{ fontSize: 11, color: 'var(--studio-danger, #ef4444)', marginBottom: 6 }}>
+      {errorMessage && (cutoutTimedOut ? (
+        <details className="studio-canvas-node-error nodrag nopan">
+          <summary>{t('主体抠图超时，可从原图重试')}</summary>
           {errorMessage}
-        </div>
-      )}
+        </details>
+      ) : <div className="studio-canvas-node-error">{errorMessage}</div>)}
       {assetName && <div style={{ color: 'var(--studio-muted)' }}>{assetName}</div>}
       <div className="studio-canvas-node-meta">
         {(modelLabel || slotCode) && <StudioTag tone="success">{modelLabel || slotCode}</StudioTag>}
@@ -105,19 +142,28 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
         {latencyMs !== null && <StudioTag>{`${latencyMs} ms`}</StudioTag>}
       </div>
       <div className="studio-canvas-node-actions">
-        <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'inpaint')}>
-          {t('局部重绘')}
-        </StudioButton>
-        <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'cutout')}>
-          {t('主体抠图')}
-        </StudioButton>
+        {isRenderable && (
+          <>
+            <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'inpaint')}>
+              {t('局部重绘')}
+            </StudioButton>
+            <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'cutout')}>
+              {t('主体抠图')}
+            </StudioButton>
+          </>
+        )}
+        {fromCutout && taskStatus === 'failed' && sourceNode && (
+          <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(sourceNode, 'cutout')}>
+            {t('从原图重试')}
+          </StudioButton>
+        )}
         {typeof data.onDeleteNode === 'function' && (
           <StudioButton size="small" variant="text" onClick={() => data.onDeleteNode?.(id)}>
             {t('删除')}
           </StudioButton>
         )}
       </div>
-      <Handle type="source" position={Position.Right} id="ref_out" />
+      <CanvasPort node={id} title={data.title} type="source" handleId="ref_out" />
     </div>
   )
 }
@@ -134,7 +180,7 @@ export function PosterComposerNode({ id, data }: NodeProps<CanvasFlowNode>) {
 
   return (
     <div className="studio-canvas-node is-poster">
-      <Handle type="target" position={Position.Left} />
+      <CanvasPort node={id} title={data.title} type="target" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         <StudioTag tone="success">{t('海报分层合成')}</StudioTag>
@@ -185,7 +231,7 @@ export function PosterComposerNode({ id, data }: NodeProps<CanvasFlowNode>) {
           </StudioButton>
         )}
       </div>
-      <Handle type="source" position={Position.Right} />
+      <CanvasPort node={id} title={data.title} type="source" />
     </div>
   )
 }
@@ -196,7 +242,7 @@ export function ComfyAppNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const workflowSlug = String(raw.workflow_slug ?? raw.asset_name ?? 'comfyui_default')
   return (
     <div className="studio-canvas-node is-comfy">
-      <Handle type="target" position={Position.Left} />
+      <CanvasPort node={id} title={data.title} type="target" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         <StudioTag>{t('ComfyUI 应用')}</StudioTag>
@@ -211,7 +257,7 @@ export function ComfyAppNode({ id, data }: NodeProps<CanvasFlowNode>) {
           </StudioButton>
         )}
       </div>
-      <Handle type="source" position={Position.Right} />
+      <CanvasPort node={id} title={data.title} type="source" />
     </div>
   )
 }
@@ -229,6 +275,7 @@ export function StickyNoteNode({ id, data }: NodeProps<CanvasFlowNode>) {
 
   return (
     <div className="studio-canvas-node is-sticky">
+      <CanvasPort node={id} title={data.title} type="target" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         <StudioTag tone="warning">{t('便签')}</StudioTag>
@@ -263,6 +310,7 @@ export function StickyNoteNode({ id, data }: NodeProps<CanvasFlowNode>) {
           </StudioButton>
         )}
       </div>
+      <CanvasPort node={id} title={data.title} type="source" />
     </div>
   )
 }

@@ -183,6 +183,18 @@ async function mockStudioApis(page: Page) {
               created_at: '',
               updated_at: '',
             },
+            {
+              id: 'prompt_1',
+              board_id: 'board_e2e',
+              node_type: 'prompt_generator',
+              title: 'Prompt Node',
+              pos_x: 560,
+              pos_y: 120,
+              width: 280,
+              height: 220,
+              locked: false,
+              data_json: { prompt: 'A hero image' },
+            },
           ],
           edges: [],
         },
@@ -190,6 +202,12 @@ async function mockStudioApis(page: Page) {
     }
     if (path === '/api/v1/canvas/boards/board_e2e/nodes/art_1/inpaint' && method === 'POST') {
       return route.fulfill({ status: 201, json: { task_id: 'task_inpaint_e2e' } })
+    }
+    if (path === '/api/v1/canvas/boards/board_e2e/edges' && method === 'POST') {
+      return route.fulfill({ status: 201, json: { id: 'edge_e2e', ...route.request().postDataJSON() } })
+    }
+    if (path === '/api/v1/canvas/boards/board_e2e/edges/edge_e2e' && method === 'DELETE') {
+      return route.fulfill({ json: { deleted: true } })
     }
     if (path === '/api/v1/canvas/boards/board_e2e/nodes' && method === 'POST') {
       return route.fulfill({
@@ -465,6 +483,34 @@ async function mockStudioApis(page: Page) {
   })
 }
 
+test('creates and deletes connections directly on the canvas', async ({ page }) => {
+  await mockStudioApis(page)
+  await page.goto('/studio/canvas')
+  const output = page.locator('.react-flow__node[data-id="art_1"] .react-flow__handle.source')
+  const input = page.locator('.react-flow__node[data-id="prompt_1"] .react-flow__handle.target')
+  await expect(output).toBeVisible()
+  await expect(input).toBeVisible()
+  const from = (await output.boundingBox())!
+  const to = (await input.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 16 })
+  await page.mouse.up()
+
+  const edge = page.locator('.react-flow__edge[data-id="edge_e2e"]')
+  await expect(edge).toBeVisible()
+  await edge.press('Enter')
+  await page.getByRole('button', { name: '删除所选连线' }).click()
+  await expect(edge).toHaveCount(0)
+
+  await page.getByRole('button', { name: '输出端口 · Hero Artboard' }).press('Enter')
+  await page.getByRole('button', { name: '输入端口 · Prompt Node' }).press('Enter')
+  await expect(edge).toBeVisible()
+  await edge.press('Enter')
+  await page.keyboard.press('Delete')
+  await expect(edge).toHaveCount(0)
+})
+
 test('PC desktop studios interactive workflows & OBS clean window', async ({ page }) => {
   await mockStudioApis(page)
 
@@ -477,7 +523,8 @@ test('PC desktop studios interactive workflows & OBS clean window', async ({ pag
   expect(pickerBox!.y).toBeGreaterThanOrEqual(topbarBox!.y)
   expect(pickerBox!.y + pickerBox!.height).toBeLessThanOrEqual(topbarBox!.y + topbarBox!.height)
   await expect(page.getByText('参数检查器', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('canvas-wire-bar')).toBeVisible()
+  await expect(page.getByTestId('canvas-wire-bar')).toHaveCount(0)
+  await expect(page.getByText('拖动节点端口连线')).toBeVisible()
   await expect(page.getByTestId('canvas-quick-add-dock')).toBeVisible()
 
   await expect(page.getByText('Hero Artboard')).toBeVisible()

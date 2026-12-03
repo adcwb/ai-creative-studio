@@ -150,32 +150,35 @@
   width: 128px;
 }
 
-.studio-canvas-wirebar {
+.studio-canvas-stage .studio-canvas-connection-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: 8px;
+  max-width: calc(100% - 30px);
+  padding: 6px 10px;
   background: var(--studio-surface-1);
   border: 1px solid var(--studio-hairline);
-  border-radius: 10px;
+  border-radius: 8px;
+  color: var(--studio-muted);
+  font-size: 12px;
 }
 
-.studio-canvas-wirebar.is-collapsed {
-  padding: 4px 14px;
+.studio-canvas-node-error {
+  color: var(--studio-danger, #ef4444);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin-bottom: 6px;
 }
 
-.studio-canvas-wirebar .studio-select {
-  width: 170px;
-  flex: 0 0 auto;
+.studio-cutout-preview {
+  background-color: var(--studio-surface-2);
+  background-image: conic-gradient(var(--studio-hairline) 25%, transparent 0 50%, var(--studio-hairline) 0 75%, transparent 0);
+  background-size: 16px 16px;
 }
 
-.studio-canvas-edge-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+.studio-canvas-connection-tools .studio-select {
+  min-width: 136px;
 }
 
 .studio-canvas-stage .react-flow__controls {
@@ -220,15 +223,34 @@
 }
 
 .studio-canvas-stage .react-flow__handle {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   background: var(--studio-accent);
   border: 2px solid var(--studio-surface-1);
   transition: transform 0.12s ease;
 }
 
-.studio-canvas-stage .react-flow__handle:hover {
-  transform: scale(1.25);
+.studio-canvas-stage .react-flow__handle:hover,
+.studio-canvas-stage .react-flow__handle:focus-within,
+.studio-canvas-stage .react-flow__handle.is-connection-source {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+.studio-canvas-port-key {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+.studio-canvas-stage .react-flow__edge.selected .react-flow__edge-path,
+.studio-canvas-stage .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke-width: 4 !important;
 }
 
 .studio-canvas-quick-dock {

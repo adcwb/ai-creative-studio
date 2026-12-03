@@ -15,8 +15,11 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/netguard"
 )
 
@@ -131,6 +134,40 @@ func readGeneratedImage(ctx context.Context, client *http.Client, rawURL string)
 	return data, nil
 }
 
+func generateQwenCutout(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req providers.ImageGenRequest) (*providers.ImageGenResult, error) {
+	if len(req.ReferenceURLs) != 1 {
+		return nil, errors.New("主体抠图需要一张来源图像")
+	}
+	// Qwen returns image edits synchronously. Allow the provider deadline to control this
+	// request instead of the shared 180-second client deadline.
+	provider.TimeoutMS = max(provider.TimeoutMS, int((5*time.Minute)/time.Millisecond))
+	cutoutClient := http.Client{}
+	if client != nil {
+		cutoutClient = *client
+		cutoutClient.Timeout = 0
+	}
+	req.Prompt = "Preserve the original foreground subject and framing. Replace only the background with flat pure chroma green (#00FF00), including the edges, without shadows or gradients."
+	req.Resolution = "1K"
+	result, err := providers.GenerateImage(ctx, &cutoutClient, provider, key, model, req)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("主体抠图等待百炼图像编辑响应超时，请重试原图: %w", context.DeadlineExceeded)
+	}
+	if err != nil {
+		return nil, err
+	}
+	downloadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	result.MediaURL, err = keyCutoutBackground(downloadCtx, &cutoutClient, result.MediaURL)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("主体抠图结果下载超时，请重试原图: %w", context.DeadlineExceeded)
+	}
+	if err != nil {
+		return nil, err
+	}
+	result.Mode = "qwen_background_key"
+	return result, nil
+}
+
 // Remove the solid green Qwen backdrop only where it is connected to the image boundary.
 func keyCutoutBackground(ctx context.Context, client *http.Client, rawURL string) (string, error) {
 	data, err := readGeneratedImage(ctx, client, rawURL)
@@ -147,6 +184,17 @@ func keyCutoutBackground(ctx context.Context, client *http.Client, rawURL string
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
 	draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
+	hasTransparent, hasForeground := false, false
+	for i := 3; i < len(out.Pix); i += 4 {
+		hasTransparent = hasTransparent || out.Pix[i] == 0
+		hasForeground = hasForeground || out.Pix[i] >= 128
+	}
+	if !hasForeground {
+		return "", errors.New("抠图结果中没有可用的主体")
+	}
+	if hasTransparent {
+		return cutoutPNG(out)
+	}
 	queue := make([]int, 0)
 	clearPixel := func(x, y int) {
 		pixel := out.NRGBAAt(x, y)
@@ -182,6 +230,10 @@ func keyCutoutBackground(ctx context.Context, client *http.Client, rawURL string
 	if len(queue) == 0 || len(queue) == cfg.Width*cfg.Height {
 		return "", errors.New("模型未能分离主体和背景，请调整参考图或更换抠图模型")
 	}
+	return cutoutPNG(out)
+}
+
+func cutoutPNG(out image.Image) (string, error) {
 	var result bytes.Buffer
 	if err := png.Encode(&result, out); err != nil {
 		return "", err

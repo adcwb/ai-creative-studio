@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,12 +12,44 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
 )
 
 type fakeWorkerStore struct {
 	queued    []*catalog.Task
 	renewed   bool
 	completed []catalogapp.CompleteTaskInput
+}
+
+type cutoutTestTransport func(*http.Request) (*http.Response, error)
+
+func (f cutoutTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestQwenCutoutUsesProviderBudgetRatherThanSharedClientDeadline(t *testing.T) {
+	client := &http.Client{Timeout: 180 * time.Second, Transport: cutoutTestTransport(func(req *http.Request) (*http.Response, error) {
+		deadline, ok := req.Context().Deadline()
+		if !ok || time.Until(deadline) < 4*time.Minute {
+			t.Fatalf("unexpected cutout deadline: %v", deadline)
+		}
+		if !strings.HasSuffix(req.URL.Path, "/multimodal-generation/generation") {
+			t.Fatalf("unexpected edit endpoint: %s", req.URL.Path)
+		}
+		return nil, context.DeadlineExceeded
+	})}
+	_, err := generateQwenCutout(context.Background(), client, catalog.Provider{
+		BaseURL: "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1", TimeoutMS: 180000,
+	}, "test", "qwen-image-3.0-pro", providers.ImageGenRequest{
+		ReferenceURLs: []string{"https://example.com/reference.png"},
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "等待百炼图像编辑响应超时") ||
+		strings.Contains(err.Error(), "aliyuncs.com") {
+		t.Fatalf("unexpected cutout error: %v", err)
+	}
+	if client.Timeout != 180*time.Second {
+		t.Fatal("cutout changed the shared HTTP client")
+	}
 }
 
 func (f *fakeWorkerStore) ClaimNextTask(_ context.Context, _ string, _ time.Duration, _ time.Time) (*catalog.Task, error) {
