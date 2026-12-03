@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 )
 
@@ -36,6 +38,16 @@ func writeDramaError(w http.ResponseWriter, err error) {
 	var iamErr *iam.Error
 	if errors.As(err, &iamErr) {
 		writeIAMError(w, err)
+		return
+	}
+	var editorErr *editor.Error
+	if errors.As(err, &editorErr) {
+		writeEditorError(w, err)
+		return
+	}
+	var catalogErr *catalog.Error
+	if errors.As(err, &catalogErr) {
+		writeCatalogError(w, err)
 		return
 	}
 	writeDomainStorageError(w, err, "漫剧存储或数据库写入失败")
@@ -291,12 +303,44 @@ func handlePushDramaEpisodeToEditor(svc *dramaapp.Service) http.HandlerFunc {
 			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
 			return
 		}
-		projID, count, err := svc.PushEpisodeToEditor(r.Context(), subj, r.PathValue("id"))
+		var body struct {
+			ProjectID string `json:"editor_project_id"`
+		}
+		if r.ContentLength != 0 && !DecodeJSON(w, r, &body) {
+			return
+		}
+		projID, count, err := svc.PushEpisodeToEditorProject(r.Context(), subj, r.PathValue("id"), body.ProjectID)
 		if err != nil {
 			writeDramaError(w, err)
 			return
 		}
 		WriteJSON(w, http.StatusCreated, map[string]any{"editor_project_id": projID, "clips_count": count})
+	}
+}
+
+func handleDraftStoryBible(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.BibleDraftInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
+		defer cancel()
+		result, err := svc.DraftStoryBible(ctx, subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, result)
 	}
 }
 

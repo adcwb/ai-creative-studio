@@ -253,7 +253,8 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 
 	clips := make([]PushTimelineClip, 0, len(ordered))
 	for _, s := range ordered {
-		mediaURL := ""
+		selectedVideo := ""
+		selectedImage := ""
 		voiceAudioURL := ""
 		bestVideo := ""
 		bestImage := ""
@@ -262,24 +263,31 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 			if url == "" || (c.Status != "" && c.Status != "succeeded") {
 				continue
 			}
+			selected := (s.SelectedCandidateID != "" && c.ID == s.SelectedCandidateID) || c.Selected
 			switch c.Kind {
 			case "audio":
 				voiceAudioURL = url
-				continue
 			case "image":
 				bestImage = url
+				if selected {
+					selectedImage = url
+				}
 			default:
 				bestVideo = url
-			}
-			if (s.SelectedCandidateID != "" && c.ID == s.SelectedCandidateID) || c.Selected {
-				mediaURL = url
+				if selected {
+					selectedVideo = url
+				}
 			}
 		}
+		mediaURL := selectedVideo
 		if mediaURL == "" {
 			mediaURL = bestVideo
 		}
 		if mediaURL == "" {
-			mediaURL = bestImage
+			mediaURL = selectedImage
+			if mediaURL == "" {
+				mediaURL = bestImage
+			}
 		}
 		voiceID := ""
 		for _, pin := range s.PinnedAssets {
@@ -304,6 +312,7 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 			ShotID:        s.ID,
 			Title:         s.Title,
 			MediaURL:      mediaURL,
+			HasVideo:      bestVideo != "",
 			DurationMS:    durMS,
 			Dialogue:      strings.TrimSpace(s.TenElements.Dialogue),
 			VoiceID:       voiceID,

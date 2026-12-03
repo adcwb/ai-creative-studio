@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -254,6 +255,32 @@ FROM drama_shots WHERE episode_id = $1 ORDER BY sequence_no ASC`, episodeID)
 		out = append(out, *sh)
 	}
 	return out, rows.Err()
+}
+
+func (r *DramaRepo) FindEditorSource(ctx context.Context, workspaceID string, shotIDs []string) (*dramaapp.EditorSource, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT DISTINCT episode.series_id, episode.id
+FROM drama_shots AS shot
+JOIN drama_episodes AS episode ON episode.id = shot.episode_id
+JOIN drama_series AS series ON series.id = episode.series_id
+WHERE series.workspace_id = $1 AND shot.id = ANY($2::text[])
+LIMIT 2`, workspaceID, shotIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var source *dramaapp.EditorSource
+	for rows.Next() {
+		var row dramaapp.EditorSource
+		if err := rows.Scan(&row.SeriesID, &row.EpisodeID); err != nil {
+			return nil, err
+		}
+		if source != nil {
+			return nil, nil
+		}
+		source = &row
+	}
+	return source, rows.Err()
 }
 
 func (r *DramaRepo) GetShot(ctx context.Context, episodeID, shotID string) (*drama.Shot, error) {

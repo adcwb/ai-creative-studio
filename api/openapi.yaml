@@ -2019,6 +2019,43 @@ paths:
         "201":
           description: Dispatched candidate generation task
 
+  /api/v1/drama/series/{id}/bible-draft:
+    post:
+      tags: [Drama]
+      operationId: draftDramaStoryBible
+      summary: Draft missing world, style and character or scene settings from a script or scene idea
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                episode_id: { type: string }
+                scene_idea: { type: string }
+      responses:
+        "200":
+          description: Editable setting drafts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [world_setting, style_guide, assets]
+                properties:
+                  world_setting: { type: string }
+                  style_guide: { type: string }
+                  assets:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, name, description]
+                      properties:
+                        kind: { type: string, enum: [character, scene, prop] }
+                        name: { type: string }
+                        description: { type: string }
+
   /api/v1/drama/episodes/{id}/push-editor:
     post:
       tags: [Drama]
@@ -2026,9 +2063,18 @@ paths:
       summary: Validate continuity and push ordered video/voice/subtitle clips into Editor
       security: [{ SessionCookie: [], CsrfHeader: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                editor_project_id:
+                  type: string
+                  description: Existing storyboard-derived project to fill with completed video clips
       responses:
         "201":
-          description: Created editor project id and pushed clip count
+          description: Created or updated editor project id and source clip count
 
   /api/v1/editor/projects:
     get:
@@ -2071,6 +2117,29 @@ paths:
       responses:
         "200":
           description: Updated editor project
+
+  /api/v1/editor/projects/{id}/storyboard-source:
+    get:
+      tags: [Editor]
+      operationId: getEditorStoryboardSource
+      summary: Identify the source episode of an imported timeline
+      security: [{ SessionCookie: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Accessible source episode, when identifiable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source]
+                properties:
+                  source:
+                    type: [object, "null"]
+                    required: [series_id, episode_id]
+                    properties:
+                      series_id: { type: string }
+                      episode_id: { type: string }
 
   /api/v1/editor/projects/{id}/rough-cut:
     post:

@@ -1,6 +1,6 @@
 import { Select } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
@@ -21,6 +21,7 @@ import {
   deleteDramaEpisode,
   deleteDramaSeries,
   deleteDramaShot,
+  draftDramaBible,
   generateDramaFromScene,
   generateEpisodeStoryboard,
   generateShotCandidate,
@@ -36,6 +37,7 @@ import {
   upsertDramaShot,
   type AssetKind,
   type BibleAsset,
+  type BibleAssetDraft,
   type ContinuityConflict,
   type DramaEpisode,
   type DramaGenerationRun,
@@ -75,9 +77,22 @@ function CandidateMedia({ candidate, title }: { candidate: ShotCandidate; title:
   return <img src={src} alt={title} loading="lazy" style={{ maxWidth: '100%', maxHeight: 280, objectFit: 'contain' }} />
 }
 
+const isReadyCandidate = (candidate: ShotCandidate, kind: ShotMediaKind) =>
+  candidate.kind === kind && (!candidate.status || candidate.status === 'succeeded') && isRenderableMediaUrl(candidate.media_url)
+
+const isPendingCandidate = (candidate: ShotCandidate) =>
+  candidate.status === 'queued' || candidate.status === 'running'
+
+const assetDraftKey = (asset: { kind: AssetKind; name: string }) =>
+  `${asset.kind}:${asset.name.trim().replace(/\s+/g, ' ').toLowerCase()}`
+
 export function DramaStudioPage() {
   const { t } = useI18n()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedSeries = searchParams.get('series') ?? ''
+  const requestedEpisode = searchParams.get('episode') ?? ''
+  const requestedProject = searchParams.get('editor') ?? ''
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
@@ -108,6 +123,9 @@ export function DramaStudioPage() {
   const [assetName, setAssetName] = useState('')
   const [assetVoiceId, setAssetVoiceId] = useState('voice_corp_narrator')
   const [assetDesc, setAssetDesc] = useState('')
+  const [bibleDrafts, setBibleDrafts] = useState<BibleAssetDraft[]>([])
+  const [draftingBible, setDraftingBible] = useState(false)
+  const [savingBibleDrafts, setSavingBibleDrafts] = useState(false)
 
   // Ten-element shot creation & editing form
   const [editingShotId, setEditingShotId] = useState<string | null>(null)
@@ -126,18 +144,21 @@ export function DramaStudioPage() {
   const [generationRuns, setGenerationRuns] = useState<DramaGenerationRun[]>([])
 
   const workspaceSeqRef = useRef(0)
+  const episodeLoadRef = useRef(0)
+  const seriesLoadRef = useRef(0)
 
   const loadEpisodeShots = useCallback(async (episodeId: string, seq = workspaceSeqRef.current) => {
+    const load = ++episodeLoadRef.current
     if (!episodeId) {
       setShots([])
       return
     }
     try {
       const items = await listDramaShots(episodeId)
-      if (workspaceSeqRef.current !== seq) return
+      if (workspaceSeqRef.current !== seq || episodeLoadRef.current !== load) return
       setShots(items)
     } catch (err) {
-      if (workspaceSeqRef.current === seq) setError(err)
+      if (workspaceSeqRef.current === seq && episodeLoadRef.current === load) setError(err)
     }
   }, [])
 
@@ -160,7 +181,8 @@ export function DramaStudioPage() {
   )
 
   const loadSeriesDetail = useCallback(
-    async (seriesId: string, seq = workspaceSeqRef.current) => {
+    async (seriesId: string, seq = workspaceSeqRef.current, preferredEpisode = '', refreshSettings = true) => {
+      const load = ++seriesLoadRef.current
       if (!seriesId) {
         setWorldSettingInput('')
         setStyleGuideInput('')
@@ -178,22 +200,24 @@ export function DramaStudioPage() {
           getDramaSeriesDetail(seriesId),
           listDramaGenerationRuns(seriesId).catch(() => []),
         ])
-        if (workspaceSeqRef.current !== seq) return
-        setWorldSettingInput(detail.series.world_setting ?? '')
-        setStyleGuideInput(detail.series.style_guide ?? '')
+        if (workspaceSeqRef.current !== seq || seriesLoadRef.current !== load) return
+        if (refreshSettings) {
+          setWorldSettingInput(detail.series.world_setting ?? '')
+          setStyleGuideInput(detail.series.style_guide ?? '')
+        }
         setAssets(detail.assets ?? [])
         setEpisodes(detail.episodes ?? [])
         setGenerationRuns(Array.isArray(runs) ? runs : [])
-        const firstEp = detail.episodes?.[0]?.id ?? ''
-        setActiveEpisodeId(firstEp)
-        setActiveParagraphId(detail.episodes?.[0]?.paragraphs_json?.[0]?.id ?? '')
-        if (firstEp) {
-          await loadEpisodeShots(firstEp, seq)
+        const episode = detail.episodes?.find((item) => item.id === preferredEpisode) ?? detail.episodes?.[0]
+        setActiveEpisodeId(episode?.id ?? '')
+        setActiveParagraphId(episode?.paragraphs_json?.[0]?.id ?? '')
+        if (episode) {
+          await loadEpisodeShots(episode.id, seq)
         } else {
           setShots([])
         }
       } catch (err) {
-        if (workspaceSeqRef.current === seq) setError(err)
+        if (workspaceSeqRef.current === seq && seriesLoadRef.current === load) setError(err)
       }
     },
     [loadEpisodeShots],
@@ -216,39 +240,44 @@ export function DramaStudioPage() {
     setEditingShotId(null)
     setShotPinnedAssetIds([])
     setEngineNotice('')
+    setBibleDrafts([])
+    setDraftingBible(false)
+    setSavingBibleDrafts(false)
+    setBatchKind(null)
+    setBatchFailures([])
     setError(null)
 
     listDramaSeries(workspaceId)
       .then((items) => {
         if (workspaceSeqRef.current !== seq) return
         setSeriesList(items)
-        const firstId = items[0]?.id ?? ''
+        const firstId = items.find((item) => item.id === requestedSeries)?.id ?? items[0]?.id ?? ''
         setActiveSeriesId(firstId)
         if (firstId) {
-          void loadSeriesDetail(firstId, seq)
+          void loadSeriesDetail(firstId, seq, firstId === requestedSeries ? requestedEpisode : '')
         }
       })
       .catch((err) => {
         if (workspaceSeqRef.current === seq) setError(err)
       })
-  }, [loadSeriesDetail, workspaceId])
+  }, [loadSeriesDetail, requestedEpisode, requestedSeries, workspaceId])
 
   const hasPendingCandidates = useMemo(
     () =>
       shots.some((sh) =>
-        sh.candidates_json.some((c) => c.status === 'queued' || c.status === 'running'),
+        sh.candidates_json.some(isPendingCandidate),
       ),
     [shots],
   )
 
   useEffect(() => {
-    if (!activeEpisodeId || !hasPendingCandidates || typeof window === 'undefined') return
+    if (!activeEpisodeId || !hasPendingCandidates || batchKind || typeof window === 'undefined') return
     const seq = workspaceSeqRef.current
     const timer = window.setInterval(() => {
       void loadEpisodeShots(activeEpisodeId, seq)
     }, 3000)
     return () => window.clearInterval(timer)
-  }, [activeEpisodeId, hasPendingCandidates, loadEpisodeShots])
+  }, [activeEpisodeId, batchKind, hasPendingCandidates, loadEpisodeShots])
 
   const hasRunningGen = useMemo(
     () => generatingLLM || generationRuns.some((r) => r.status === 'running'),
@@ -262,12 +291,12 @@ export function DramaStudioPage() {
     const timer = window.setInterval(() => {
       void refreshGenerationRuns(activeSeriesId, seq).then((latest) => {
         if (hadRunning && latest.some((r) => r.status === 'succeeded')) {
-          void loadSeriesDetail(activeSeriesId, seq)
+          void loadSeriesDetail(activeSeriesId, seq, activeEpisodeId, false)
         }
       })
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [activeSeriesId, generationRuns, hasRunningGen, loadSeriesDetail, refreshGenerationRuns])
+  }, [activeEpisodeId, activeSeriesId, generationRuns, hasRunningGen, loadSeriesDetail, refreshGenerationRuns])
 
   const activeEpisode = useMemo(
     () => episodes.find((e) => e.id === activeEpisodeId) ?? null,
@@ -475,44 +504,130 @@ export function DramaStudioPage() {
     }
   }
 
-  const eligibleShots = (kind: ShotMediaKind) => shots.filter((shot) =>
+  const eligibleShots = (kind: ShotMediaKind, items = shots) => items.filter((shot) =>
     (kind !== 'audio' || shot.ten_elements_json.dialogue?.trim()) &&
     !shot.candidates_json.some((candidate) => candidate.kind === kind &&
-      (candidate.status === 'queued' || candidate.status === 'running' ||
-        (candidate.status === 'succeeded' && isRenderableMediaUrl(candidate.media_url)))),
+      (isPendingCandidate(candidate) || isReadyCandidate(candidate, kind))),
   )
 
+  const readyVideos = shots.filter((shot) => shot.candidates_json.some((candidate) => isReadyCandidate(candidate, 'video'))).length
+  const pendingVideos = shots.filter((shot) => shot.candidates_json.some((candidate) =>
+    candidate.kind === 'video' && isPendingCandidate(candidate))).length
+  const returnProjectId = activeSeriesId === requestedSeries && activeEpisodeId === requestedEpisode
+    ? requestedProject : ''
+  const productionBusy = busy || !!batchKind || generatingLLM || draftingBible || savingBibleDrafts
+
   const handleBatchGenerate = async (kind: ShotMediaKind) => {
-    if (!activeEpisodeId || busy || batchKind) return
+    if (!activeEpisodeId || productionBusy) return
     const episodeId = activeEpisodeId
-    const targets = eligibleShots(kind)
-    if (!targets.length) return
+    const seq = workspaceSeqRef.current
+    const isCurrent = () => workspaceSeqRef.current === seq
     setBatchKind(kind)
     setBatchFailures([])
     setError(null)
     setEngineNotice('')
     try {
+      let items = await listDramaShots(episodeId)
+      if (!isCurrent()) return
+      if (kind === 'video' && items.length === 0) {
+        setEngineNotice(t('正在根据剧本拆解分镜'))
+        const storyboard = await generateEpisodeStoryboard(episodeId)
+        if (!isCurrent()) return
+        items = storyboard.shots ?? []
+        setShots(items)
+        void refreshGenerationRuns(activeSeriesId, seq)
+      }
+      const targets = eligibleShots(kind, items)
+      if (!targets.length) {
+        setShots(items)
+        setEngineNotice(t('当前没有待提交的镜头'))
+        return
+      }
       const found = await checkDramaContinuity(episodeId)
+      if (!isCurrent()) return
       setConflicts(found)
-      if (found.length) return
+      if (found.length) {
+        setEngineNotice('')
+        return
+      }
+      setEngineNotice(t('正在提交分镜素材任务'))
       let submitted = 0
       const failed: string[] = []
       for (const shot of targets) {
+        if (!isCurrent()) return
         try {
           const res = await generateShotCandidate(episodeId, shot.id, { kind })
+          if (!isCurrent()) return
+          items = items.map((item) => item.id === res.shot.id ? res.shot : item)
           setShots((current) => current.map((item) => item.id === res.shot.id ? res.shot : item))
           submitted++
         } catch (err) {
+          if (!isCurrent()) return
           failed.push(shot.title)
           setError(err)
         }
       }
-      if (submitted) setEngineNotice(`${t('已提交镜头任务')} · ${submitted}/${targets.length}`)
+      setShots(items)
+      setEngineNotice(submitted ? `${t('已提交镜头任务')} · ${submitted}/${targets.length}` : '')
       setBatchFailures(failed)
     } catch (err) {
-      setError(err)
+      if (isCurrent()) {
+        setError(err)
+        setEngineNotice('')
+      }
     } finally {
-      setBatchKind(null)
+      if (isCurrent()) setBatchKind(null)
+    }
+  }
+
+  const handleDraftBible = async () => {
+    if (!activeSeriesId || productionBusy || (!activeEpisode?.script_text?.trim() && !sceneIdea.trim())) return
+    const seq = workspaceSeqRef.current
+    setDraftingBible(true)
+    setError(null)
+    setEngineNotice('')
+    try {
+      const draft = await draftDramaBible(activeSeriesId, {
+        episode_id: activeEpisodeId || undefined,
+        scene_idea: sceneIdea.trim() || undefined,
+      })
+      if (workspaceSeqRef.current !== seq) return
+      setWorldSettingInput((current) => current.trim() ? current : draft.world_setting)
+      setStyleGuideInput((current) => current.trim() ? current : draft.style_guide)
+      setBibleDrafts(draft.assets)
+      setEngineNotice(draft.world_setting || draft.style_guide || draft.assets.length
+        ? t('设定草稿已填入，请核对后保存') : t('当前剧本没有需要补充的设定'))
+    } catch (err) {
+      if (workspaceSeqRef.current === seq) setError(err)
+    } finally {
+      if (workspaceSeqRef.current === seq) setDraftingBible(false)
+    }
+  }
+
+  const handleSaveBibleDrafts = async () => {
+    if (!activeSeriesId || productionBusy || bibleDrafts.length === 0) return
+    const seq = workspaceSeqRef.current
+    setSavingBibleDrafts(true)
+    setError(null)
+    try {
+      const detail = await getDramaSeriesDetail(activeSeriesId)
+      const seen = new Set((detail.assets ?? []).map(assetDraftKey))
+      for (const draft of bibleDrafts) {
+        if (workspaceSeqRef.current !== seq) return
+        const key = assetDraftKey(draft)
+        if (!seen.has(key)) {
+          const saved = await upsertBibleAsset(activeSeriesId, draft)
+          if (workspaceSeqRef.current !== seq) return
+          setAssets((current) => [...current, saved])
+          seen.add(key)
+        }
+        setBibleDrafts((current) => current.filter((item) => assetDraftKey(item) !== key))
+      }
+      setEngineNotice(t('已将 AI 草稿加入固定设定库'))
+    } catch (err) {
+      if (workspaceSeqRef.current === seq) setError(err)
+    } finally {
+      if (workspaceSeqRef.current === seq) setSavingBibleDrafts(false)
     }
   }
 
@@ -609,12 +724,13 @@ export function DramaStudioPage() {
   }
 
   const handlePushToEditor = async () => {
-    if (!activeEpisodeId || busy || batchKind) return
+    if (!activeEpisodeId || productionBusy || (returnProjectId && readyVideos === 0)) return
+    const seq = workspaceSeqRef.current
     setBusy(true)
     setError(null)
     try {
-      const res = await pushEpisodeToEditor(activeEpisodeId)
-      navigate(`/studio/editor?project=${encodeURIComponent(res.editor_project_id)}`)
+      const res = await pushEpisodeToEditor(activeEpisodeId, returnProjectId || undefined)
+      if (workspaceSeqRef.current === seq) navigate(`/studio/editor?project=${encodeURIComponent(res.editor_project_id)}`)
     } catch (err) {
       setError(err)
     } finally {
@@ -716,12 +832,15 @@ export function DramaStudioPage() {
       <div className="studio-drama-topbar">
         <div className="studio-drama-group">
           <StudioSelect
-            disabled={busy || !!batchKind}
+            disabled={productionBusy}
             value={activeSeriesId}
             aria-label={t('选择漫剧系列')}
             options={seriesList.map((s) => ({ label: s.title, value: s.id }))}
             onChange={(id) => {
               setActiveSeriesId(id)
+              setActiveEpisodeId('')
+              setShots([])
+              setBibleDrafts([])
               setConflicts(null)
               void loadSeriesDetail(id)
             }}
@@ -732,11 +851,11 @@ export function DramaStudioPage() {
             placeholder={t('输入新系列标题')}
             aria-label={t('输入新系列标题')}
           />
-          <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateSeries()}>
+          <StudioButton variant="primary" loading={busy} disabled={productionBusy} onClick={() => void handleCreateSeries()}>
             {t('新建漫剧系列')}
           </StudioButton>
           {activeSeriesId && (
-            <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteSeries()}>
+            <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteSeries()}>
               {t('删除系列')}
             </StudioButton>
           )}
@@ -744,39 +863,60 @@ export function DramaStudioPage() {
 
         <div className="studio-drama-group">
           <StudioSelect
-            disabled={busy || !!batchKind}
+            disabled={productionBusy}
             value={activeEpisodeId}
             aria-label={t('选择当前分集')}
             options={episodes.map((e) => ({ label: e.title, value: e.id }))}
             onChange={(id) => {
               setActiveEpisodeId(id)
+              setShots([])
               setBatchFailures([])
               setConflicts(null)
               void loadEpisodeShots(id)
             }}
           />
           {activeEpisodeId && (
-            <StudioButton size="small" disabled={busy} onClick={() => void handleDeleteEpisode()}>
+            <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteEpisode()}>
               {t('删除分集')}
             </StudioButton>
           )}
-          <StudioButton disabled={!activeEpisodeId} onClick={() => void handleCheckContinuity()}>
+          <StudioButton disabled={!activeEpisodeId || productionBusy} onClick={() => void handleCheckContinuity()}>
             {t('连续性冲突检查')}
           </StudioButton>
           <StudioButton
             variant="primary"
-            disabled={!activeEpisodeId || shots.length === 0 || !!batchKind}
+            disabled={!activeEpisodeId || productionBusy ||
+              (shots.length ? eligibleShots('video').length === 0 : !activeEpisode?.script_text?.trim())}
+            loading={batchKind === 'video'}
+            onClick={() => void handleBatchGenerate('video')}
+          >
+            {t('剧本生成分镜视频')}
+          </StudioButton>
+          <StudioButton
+            variant={readyVideos ? 'primary' : 'default'}
+            disabled={!activeEpisodeId || shots.length === 0 || productionBusy ||
+              (!!returnProjectId && readyVideos === 0)}
             loading={busy}
             onClick={() => void handlePushToEditor()}
           >
-            {t('一键推送至剪辑台')}
+            {returnProjectId ? t('更新原剪辑工程') : t('一键推送至剪辑台')}
           </StudioButton>
         </div>
       </div>
 
+      {activeEpisodeId && (
+        <div className="studio-drama-group" role="status">
+          {shots.length ? <StudioTag tone={readyVideos === shots.length ? 'success' : 'default'}>
+            {`${t('分镜视频就绪')} ${readyVideos}/${shots.length}`}
+          </StudioTag> : null}
+          {pendingVideos > 0 && <StudioTag tone="warning">{`${t('视频生成中')} ${pendingVideos}`}</StudioTag>}
+          {readyVideos === 0 && <span>{t(shots.length
+            ? '视频生成后即可推送并在剪辑台播放。' : '已有分镜会直接用于视频生成，也可以从剧本自动拆分分镜。')}</span>}
+        </div>
+      )}
       {error ? <StudioError error={error} /> : null}
       {engineNotice && (
-        <div>
+        <div role="status">
           <StudioTag tone="success">{engineNotice}</StudioTag>
         </div>
       )}
@@ -832,13 +972,11 @@ export function DramaStudioPage() {
       {shots.length > 0 && (
         <StudioCard title={t('批量生成分镜素材')}>
           <div className="studio-form-stack">
-            <span>{t('先生成分镜图并选用首帧，再生成视频和对白配音。选用视频后推送剪辑台预览。')}</span>
             <div className="studio-drama-group">
               {([{ kind: 'image', label: t('批量生成分镜图') },
-                { kind: 'video', label: t('批量生成视频') },
                 { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
                 <StudioButton key={kind} variant={kind === 'image' ? 'primary' : 'default'}
-                  disabled={busy || !!batchKind || eligibleShots(kind).length === 0}
+                  disabled={productionBusy || eligibleShots(kind).length === 0}
                   loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
                   {label} {`(${eligibleShots(kind).length})`}
                 </StudioButton>
@@ -1331,6 +1469,11 @@ export function DramaStudioPage() {
           <div className="studio-drama-col">
             <StudioCard title={t('世界观与视觉风格设定')}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <StudioButton variant="primary" loading={draftingBible}
+                  disabled={productionBusy || (!activeEpisode?.script_text?.trim() && !sceneIdea.trim())}
+                  onClick={() => void handleDraftBible()}>
+                  {t('AI 补全设定')}
+                </StudioButton>
                 <StudioField label={t('世界观设定')}>
                   {(props) => (
                     <StudioTextArea
@@ -1351,13 +1494,37 @@ export function DramaStudioPage() {
                     />
                   )}
                 </StudioField>
-                <StudioButton loading={busy} onClick={() => void handleSaveSeriesMeta()}>
+                <StudioButton loading={busy} disabled={productionBusy} onClick={() => void handleSaveSeriesMeta()}>
                   {t('保存世界观与风格')}
                 </StudioButton>
               </div>
             </StudioCard>
             <StudioCard title={t('角色与场景固定设定库')} eyebrow={`${assets.length} ${t('项设定')}`}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {bibleDrafts.length > 0 && (
+                  <div className="studio-form-stack">
+                    <strong>{t('AI 生成的设定草稿')}</strong>
+                    {bibleDrafts.map((draft) => (
+                      <div key={assetDraftKey(draft)} className="studio-shot-card">
+                        <span>{draft.name} · {t({ character: '固定角色', scene: '固定场景', prop: '关键道具' }[draft.kind])}</span>
+                        <StudioField label={`${t('设定草稿描述')} · ${draft.name}`}>
+                          {(props) => <StudioTextArea {...props} rows={2} value={draft.description}
+                            disabled={savingBibleDrafts} onChange={(description) => setBibleDrafts((current) =>
+                              current.map((item) => item === draft ? { ...item, description } : item))} />}
+                        </StudioField>
+                        <StudioButton size="small" disabled={savingBibleDrafts}
+                          ariaLabel={`${t('移除设定草稿')} ${draft.name}`}
+                          onClick={() => setBibleDrafts((current) => current.filter((item) => item !== draft))}>
+                          {t('移除设定草稿')}
+                        </StudioButton>
+                      </div>
+                    ))}
+                    <StudioButton variant="primary" disabled={productionBusy || bibleDrafts.some((draft) => !draft.description.trim())}
+                      loading={savingBibleDrafts} onClick={() => void handleSaveBibleDrafts()}>
+                      {t('加入固定设定库')}
+                    </StudioButton>
+                  </div>
+                )}
                 <StudioField label={t('设定类型')}>
                   {(props) => (
                     <StudioSelect

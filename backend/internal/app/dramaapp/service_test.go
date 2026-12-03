@@ -168,6 +168,62 @@ func (m *memDramaStore) UpsertShot(_ context.Context, sh drama.Shot) (*drama.Sho
 
 type fakeEditorPusher struct{ pushed int }
 
+type fakeBibleGenerator struct {
+	ScriptGenerator
+	input BibleDraftRequest
+}
+
+func (f *fakeBibleGenerator) GenerateBibleDraft(_ context.Context, _ iam.SubjectContext, _ string, in BibleDraftRequest) (*BibleDraft, error) {
+	f.input = in
+	return &BibleDraft{WorldSetting: "replacement", StyleGuide: "blue light", Assets: []GeneratedAssetSpec{
+		{Kind: drama.AssetCharacter, Name: " LIN ", Description: "replacement"},
+		{Kind: drama.AssetScene, Name: "Lighthouse", Description: "On a cliff", VoiceID: "invented_voice"},
+		{Kind: drama.AssetScene, Name: "lighthouse", Description: "duplicate"},
+	}}, nil
+}
+
+func TestDraftStoryBibleUsesEpisodeAndPreservesLockedSettings(t *testing.T) {
+	ctx := context.Background()
+	actor := iam.SubjectContext{UserID: "u1", Access: iam.EffectiveAccess{
+		IsSuperAdmin:  true,
+		PermissionSet: map[string]bool{PermissionWorkspaceRead: true, PermissionWorkspaceWrite: true},
+	}}
+	service := NewService(newMemDramaStore(), nil, nil, nil)
+	model := &fakeBibleGenerator{}
+	service.SetScriptGenerator(model)
+	series, err := service.CreateSeries(ctx, actor, CreateSeriesInput{WorkspaceID: "ws_1", Title: "Island", WorldSetting: "Original setting"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode, err := service.CreateEpisode(ctx, actor, series.ID, CreateEpisodeInput{EpisodeNumber: 1, Title: "Arrival", ScriptText: "Lin: The light is on."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.UpsertAsset(ctx, actor, series.ID, UpsertAssetInput{Kind: drama.AssetCharacter, Name: "Lin", Description: "locked"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.DraftStoryBible(ctx, actor, series.ID, BibleDraftInput{EpisodeID: "another_episode"}); err == nil {
+		t.Fatal("must reject an episode from outside the series")
+	}
+	draft, err := service.DraftStoryBible(ctx, actor, series.ID, BibleDraftInput{EpisodeID: episode.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.input.Script != episode.ScriptText || len(model.input.Assets) != 1 ||
+		draft.WorldSetting != "" || draft.StyleGuide != "blue light" || len(draft.Assets) != 1 ||
+		draft.Assets[0].Name != "Lighthouse" || draft.Assets[0].VoiceID != "" {
+		t.Fatalf("unexpected setting draft: %+v, input: %+v", draft, model.input)
+	}
+	detail, err := service.GetSeriesDetail(ctx, actor, series.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Series.WorldSetting != "Original setting" || detail.Series.StyleGuide != "" || len(detail.Assets) != 1 ||
+		detail.Assets[0].LockedVer != 1 || detail.Assets[0].Description != "locked" {
+		t.Fatalf("draft generation changed stored settings: %+v", detail)
+	}
+}
+
 func (f *fakeEditorPusher) ImportDramaEpisode(_ context.Context, _ iam.SubjectContext, _ string, _ string, clips []drama.PushTimelineClip) (string, error) {
 	f.pushed = len(clips)
 	return "ed_proj_1", nil

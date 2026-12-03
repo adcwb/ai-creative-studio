@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { useOutletContext, useSearchParams } from 'react-router-dom'
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { StudioButton } from '../../design-system/components/StudioButton'
@@ -15,10 +15,12 @@ import {
   createEditorRoughCut,
   exportJianYingDraft,
   getEditorProject,
+  getEditorStoryboardSource,
   listEditorProjects,
   triggerEditorRender,
   updateEditorProject,
   type EditorProject,
+  type EditorStoryboardSource,
   type TimelineClip,
   type TimelineTrack,
 } from '../../services/editor'
@@ -38,6 +40,7 @@ function isImageMediaUrl(url?: string): boolean {
 
 export function EditorStudioPage() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const requestedProject = searchParams.get('project')
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
@@ -58,6 +61,7 @@ export function EditorStudioPage() {
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [roughCutRunning, setRoughCutRunning] = useState(false)
+  const [storyboardSource, setStoryboardSource] = useState<{ projectId: string; source: EditorStoryboardSource } | null>(null)
   const [rendering, setRendering] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [mediaDecodeError, setMediaDecodeError] = useState('')
@@ -485,6 +489,26 @@ export function EditorStudioPage() {
   const canRoughCut = activeProject?.tracks_json.some((track) =>
     track.kind === 'video' && !track.muted && track.clips.some((clip) => isRenderableMediaUrl(clip.media_url)),
   )
+  const projectID = activeProject?.id
+  const hasUnfilledStoryboardClips = activeProject?.tracks_json.some((track) =>
+    track.kind === 'video' && track.clips.some((clip) =>
+      /^v_.+_\d+$/.test(clip.id) && !isRenderableMediaUrl(clip.media_url)),
+  )
+  const source = storyboardSource?.projectId === projectID ? storyboardSource?.source : null
+  const hasMutedMedia = activeProject?.tracks_json.some((track) =>
+    track.kind === 'video' && track.muted && track.clips.some((clip) => isRenderableMediaUrl(clip.media_url)),
+  )
+
+  useEffect(() => {
+    if (!projectID || !hasUnfilledStoryboardClips) return
+    const controller = new AbortController()
+    void getEditorStoryboardSource(projectID, controller.signal).then(({ source }) => {
+      if (!controller.signal.aborted) setStoryboardSource(source ? { projectId: projectID, source } : null)
+    }).catch(() => {
+      if (!controller.signal.aborted) setStoryboardSource(null)
+    })
+    return () => controller.abort()
+  }, [hasUnfilledStoryboardClips, projectID])
 
   const handleRoughCut = async () => {
     if (!activeProject || !canRoughCut || roughCutRunning) return
@@ -565,6 +589,19 @@ export function EditorStudioPage() {
       </div>
 
       {error ? <StudioError error={error} /> : null}
+      {activeProject && (!canRoughCut || (hasUnfilledStoryboardClips && source)) && (
+        <div className="studio-editor-group">
+          <span role="status">{hasMutedMedia && !canRoughCut ? t('请开启包含素材的视频轨，再运行 AI 剪辑。')
+            : source ? t('部分分镜还没有视频。生成后可将视频补入原时间轴。')
+              : t('请向主视频轨添加视频或图像，再运行 AI 剪辑。')}</span>
+          {source && hasUnfilledStoryboardClips && (
+            <StudioButton onClick={() => {
+              const query = new URLSearchParams({ series: source.series_id, episode: source.episode_id, editor: activeProject.id })
+              navigate(`/studio/drama?${query}`)
+            }}>{t('去漫剧工坊生成视频')}</StudioButton>
+          )}
+        </div>
+      )}
       {notice && (
         <div>
           <StudioTag tone="success">{notice}</StudioTag>

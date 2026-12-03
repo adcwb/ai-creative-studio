@@ -1,8 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../../design-system/StudioTheme'
 import { EditorStudioPage } from './EditorStudioPage'
+
+function DramaDestination() {
+  const { pathname, search } = useLocation()
+  return <div>{pathname}{search}</div>
+}
 
 function renderEditorPage() {
   return render(
@@ -11,6 +16,7 @@ function renderEditorPage() {
         <Routes>
           <Route element={<Outlet context={{ activeWorkspace: { id: 'ws_demo', name: 'Demo' } }} />}>
             <Route path="/studio/editor" element={<EditorStudioPage />} />
+            <Route path="/studio/drama" element={<DramaDestination />} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -28,6 +34,38 @@ describe('EditorStudioPage', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
+  })
+
+  it('links a legacy storyboard project without media to its source episode', async () => {
+    const project = {
+      id: 'project_old',
+      title: 'Old episode',
+      width: 1920,
+      height: 1080,
+      fps: 25,
+      ducking_json: { enabled: false },
+      tracks_json: [{
+        id: 'tr_video',
+        kind: 'video',
+        name: 'Video',
+        muted: false,
+        clips: [{ id: 'v_shot_lighthouse_1', label: 'Lighthouse', start_ms: 0, duration_ms: 4000 }],
+      }],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/storyboard-source')) {
+        return Response.json({ source: { series_id: 'ser_island', episode_id: 'ep_lighthouse' } })
+      }
+      if (path.endsWith('/project_old')) return Response.json(project)
+      return Response.json({ items: [project] })
+    }) as typeof fetch
+
+    renderEditorPage()
+    const generate = await screen.findByRole('button', { name: '去漫剧工坊生成视频' })
+    expect((screen.getByRole('button', { name: '一键 AI 剪辑' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(generate)
+    expect(await screen.findByText('/studio/drama?series=ser_island&episode=ep_lighthouse&editor=project_old')).toBeTruthy()
   })
 
   it('displays live BGM ducking over voice clips, triggers MP4 render, and exports Jianying zip', async () => {

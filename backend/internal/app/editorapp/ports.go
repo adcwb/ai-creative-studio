@@ -27,6 +27,7 @@ type UpdateProjectInput struct {
 }
 
 type DramaClipImport struct {
+	HasVideo      bool
 	ShotID        string `json:"shot_id"`
 	Title         string `json:"title"`
 	MediaURL      string `json:"media_url"`

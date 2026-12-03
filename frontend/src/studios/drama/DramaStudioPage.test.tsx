@@ -10,10 +10,10 @@ function EditorDestination() {
   return <><div>{location.pathname}{location.search}</div><button onClick={() => navigate(-1)}>返回漫剧工坊</button></>
 }
 
-function renderDramaPage() {
+function renderDramaPage(entry = '/studio/drama') {
   return render(
     <StudioTheme>
-      <MemoryRouter initialEntries={['/studio/drama']}>
+      <MemoryRouter initialEntries={[entry]}>
         <Routes>
           <Route element={<Outlet context={{ activeWorkspace: { id: 'ws_demo', name: 'Demo' } }} />}>
             <Route path="/studio/drama" element={<DramaStudioPage />} />
@@ -315,6 +315,76 @@ describe('DramaStudioPage', () => {
     fireEvent.click(llmBtn)
     await waitFor(() => expect(screen.getByText('#1 AI 生成主控室警报镜头')).toBeTruthy())
     expect(screen.getByText(/AI 漫剧生成完成/)).toBeTruthy()
+  }, 15000)
+
+  it('creates videos for the linked episode, fills setting drafts and updates the original project', async () => {
+    const episodeId = 'ep_source'
+    const shot = {
+      id: 'shot_a',
+      episode_id: episodeId,
+      sequence_no: 1,
+      title: '灯塔亮起',
+      ten_elements_json: { subject_action: '灯塔亮起', dialogue: '', duration_sec: 4, aspect_ratio: '16:9' },
+      pinned_assets_json: [],
+      candidates_json: [],
+      selected_candidate_id: '',
+    }
+    const episode = (id: string) => ({ id, series_id: 'ser_1', title: id, script_text: '灯塔亮起。', paragraphs_json: [] })
+    const series = { id: 'ser_1', workspace_id: 'ws_demo', title: '海岛冒险记' }
+    const draft = { kind: 'scene', name: '废弃灯塔', description: '石砌外墙与蓝色顶灯' }
+    const calls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname
+      const body = JSON.parse(String(init?.body ?? '{}'))
+      switch (path) {
+        case '/api/v1/drama/series':
+          return Response.json({ items: [{ ...series, id: 'ser_other' }, series] })
+        case '/api/v1/drama/series/ser_1':
+          return Response.json({ series, assets: [], episodes: [episode('ep_other'), episode(episodeId)] })
+        case '/api/v1/drama/series/ser_1/bible-draft':
+          expect(body.episode_id).toBe(episodeId)
+          return Response.json({ world_setting: 'AI 世界观', style_guide: '冷色电影光', assets: [draft] })
+        case '/api/v1/drama/series/ser_1/assets':
+          expect(body).toMatchObject({ name: draft.name, description: '保留原有灯塔色彩' })
+          return Response.json({ ...body, id: 'asset_a', locked_version: 1 })
+        case '/api/v1/drama/episodes/ep_source/shots':
+          return Response.json({ items: [] })
+        case '/api/v1/drama/episodes/ep_source/generate-storyboard':
+          calls.push('storyboard')
+          return Response.json({ shots: [shot] })
+        case '/api/v1/drama/episodes/ep_source/continuity':
+          calls.push('continuity')
+          return Response.json({ conflicts: [] })
+        case '/api/v1/drama/episodes/ep_source/shots/shot_a/generate':
+          expect(body.kind).toBe('video')
+          calls.push('video')
+          return Response.json({ shot: { ...shot, candidates_json: [
+            { id: 'video_a', kind: 'video', status: 'succeeded', media_url: '/api/v1/media/example.mp4' },
+          ] } })
+        case '/api/v1/drama/episodes/ep_source/push-editor':
+          expect(body.editor_project_id).toBe('ed_older')
+          return Response.json({ editor_project_id: 'ed_older' })
+        default:
+          return Response.json({ items: [] })
+      }
+    }) as typeof fetch
+    renderDramaPage('/studio/drama?series=ser_1&episode=ep_source&editor=ed_older')
+
+    const world = await screen.findByLabelText('世界观设定')
+    fireEvent.change(world, { target: { value: '已编辑的世界观' } })
+    fireEvent.click(screen.getByRole('button', { name: 'AI 补全设定' }))
+    await screen.findByText('AI 生成的设定草稿')
+    expect((world as HTMLTextAreaElement).value).toBe('已编辑的世界观')
+    expect((screen.getByLabelText('视觉风格指南') as HTMLTextAreaElement).value).toBe('冷色电影光')
+    fireEvent.change(screen.getByLabelText('设定草稿描述 · 废弃灯塔'), { target: { value: '保留原有灯塔色彩' } })
+    fireEvent.click(screen.getByRole('button', { name: '加入固定设定库' }))
+    await screen.findByText('已将 AI 草稿加入固定设定库')
+
+    fireEvent.click(screen.getByRole('button', { name: '剧本生成分镜视频' }))
+    await screen.findByText('分镜视频就绪 1/1')
+    expect(calls).toEqual(['storyboard', 'continuity', 'video'])
+    fireEvent.click(screen.getByRole('button', { name: '更新原剪辑工程' }))
+    expect(await screen.findByText('/studio/editor?project=ed_older')).toBeTruthy()
   }, 15000)
 
   it('shows one-click repair controls for continuity conflicts and avoids jargon', async () => {

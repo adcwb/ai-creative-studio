@@ -79,6 +79,19 @@ type EditorPusher interface {
 	ImportDramaEpisode(ctx context.Context, actor iam.SubjectContext, workspaceID, title string, clips []drama.PushTimelineClip) (string, error)
 }
 
+type EditorMediaUpdater interface {
+	ApplyDramaMedia(context.Context, iam.SubjectContext, string, string, []drama.PushTimelineClip) error
+}
+
+type EditorSource struct {
+	SeriesID  string `json:"series_id"`
+	EpisodeID string `json:"episode_id"`
+}
+
+type EditorSourceReader interface {
+	FindEditorSource(context.Context, string, []string) (*EditorSource, error)
+}
+
 type WorkspaceAccessChecker interface {
 	CanAccessWorkspace(ctx context.Context, actor iam.SubjectContext, workspaceID string) (bool, error)
 }
@@ -136,6 +149,30 @@ type GeneratedAssetSpec struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	VoiceID     string          `json:"voice_id,omitempty"`
+}
+
+type BibleDraftInput struct {
+	EpisodeID string `json:"episode_id,omitempty"`
+	SceneIdea string `json:"scene_idea,omitempty"`
+}
+
+type BibleDraftRequest struct {
+	SeriesTitle  string               `json:"series_title"`
+	WorldSetting string               `json:"world_setting"`
+	StyleGuide   string               `json:"style_guide"`
+	Script       string               `json:"script"`
+	SceneIdea    string               `json:"scene_idea"`
+	Assets       []GeneratedAssetSpec `json:"existing_assets"`
+}
+
+type BibleDraft struct {
+	WorldSetting string               `json:"world_setting"`
+	StyleGuide   string               `json:"style_guide"`
+	Assets       []GeneratedAssetSpec `json:"assets"`
+}
+
+type BibleDraftGenerator interface {
+	GenerateBibleDraft(context.Context, iam.SubjectContext, string, BibleDraftRequest) (*BibleDraft, error)
 }
 
 type GeneratedShotSpec struct {

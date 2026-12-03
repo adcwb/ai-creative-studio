@@ -81,3 +81,15 @@ func TestSplitScriptParagraphsAndContinuity(t *testing.T) {
 		t.Fatalf("unexpected push clips: %+v", clips)
 	}
 }
+
+func TestBuildPushClipsPrefersGeneratedVideoOverSelectedOpeningFrame(t *testing.T) {
+	shot := Shot{ID: "shot_one", SelectedCandidateID: "opening", Candidates: []ShotCandidate{
+		{ID: "opening", Kind: "image", Status: "succeeded", MediaURL: "/media/opening.png"},
+		{ID: "video", Kind: "video", Status: "succeeded", MediaURL: "/media/shot.mp4"},
+		{ID: "queued", Kind: "video", Status: "queued", MediaURL: "/media/queued.mp4"},
+	}}
+	clips := BuildPushClips([]Shot{shot}, nil)
+	if len(clips) != 1 || clips[0].MediaURL != "/media/shot.mp4" || !clips[0].HasVideo {
+		t.Fatalf("the opening frame displaced a completed video: %+v", clips)
+	}
+}

@@ -274,13 +274,32 @@ export async function generateShotCandidate(
 
 export async function pushEpisodeToEditor(
   episodeId: string,
+  editorProjectId?: string,
 ): Promise<{ editor_project_id: string; clips_count: number }> {
   return request<{ editor_project_id: string; clips_count: number }>(
     `/drama/episodes/${encodeURIComponent(episodeId)}/push-editor`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify({ editor_project_id: editorProjectId }),
+    },
+  )
+}
+
+export interface BibleAssetDraft {
+  kind: AssetKind
+  name: string
+  description: string
+}
+
+export function draftDramaBible(seriesId: string, input: { episode_id?: string; scene_idea?: string }) {
+  return request<{ world_setting: string; style_guide: string; assets: BibleAssetDraft[] }>(
+    `/drama/series/${encodeURIComponent(seriesId)}/bible-draft`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      timeoutMs: 240000,
     },
   )
 }

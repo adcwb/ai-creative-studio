@@ -3,6 +3,7 @@ package editorapp
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -304,6 +305,75 @@ func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext,
 		Title:       title,
 		Tracks:      tracks,
 	})
+}
+
+// DramaShotID recognizes the clip IDs used by storyboard imports, including existing projects.
+func DramaShotID(clipID string) string {
+	rest, ok := strings.CutPrefix(clipID, "v_")
+	index := strings.LastIndexByte(rest, '_')
+	if !ok || index <= 0 {
+		return ""
+	}
+	ordinal, err := strconv.Atoi(rest[index+1:])
+	if err != nil || ordinal <= 0 {
+		return ""
+	}
+	return rest[:index]
+}
+
+func (s *Service) ApplyDramaMedia(ctx context.Context, actor iam.SubjectContext, workspaceID, projectID string, clips []DramaClipImport) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	project, err := s.GetProject(ctx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	if project.WorkspaceID != workspaceID {
+		return editor.ErrValidation("editor_project_id", "原剪辑工程和分集必须位于同一工作空间")
+	}
+	byShot := make(map[string]DramaClipImport, len(clips))
+	for _, clip := range clips {
+		byShot[clip.ShotID] = clip
+	}
+	matches, added := 0, 0
+	for ti := range project.Tracks {
+		track := &project.Tracks[ti]
+		if track.Kind != editor.TrackVideo {
+			continue
+		}
+		for ci := range track.Clips {
+			clip := &track.Clips[ci]
+			source, ok := byShot[DramaShotID(clip.ID)]
+			if !ok {
+				continue
+			}
+			matches++
+			current := strings.TrimSpace(clip.MediaURL)
+			media := strings.TrimSpace(source.MediaURL)
+			if (current == "" || strings.HasPrefix(current, "s3://")) && source.HasVideo && media != "" && !strings.HasPrefix(media, "s3://") {
+				clip.MediaURL = media
+				added++
+			}
+		}
+	}
+	if matches == 0 {
+		return editor.ErrValidation("editor_project_id", "原剪辑工程没有与此分集对应的镜头")
+	}
+	if added == 0 {
+		return nil
+	}
+	if err := editor.ValidateProject(project); err != nil {
+		return err
+	}
+	if store, ok := s.store.(interface {
+		UpdateImportedTracks(context.Context, editor.Project) error
+	}); ok {
+		return store.UpdateImportedTracks(ctx, *project)
+	}
+	project.UpdatedAt = time.Now().UTC()
+	_, err = s.store.UpdateProject(ctx, *project)
+	return err
 }
 
 func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext, projectID string) (string, *editor.Project, error) {

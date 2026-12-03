@@ -903,6 +903,10 @@ func (s *Service) DeleteShot(ctx context.Context, actor iam.SubjectContext, epis
 }
 
 func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectContext, episodeID string) (string, int, error) {
+	return s.PushEpisodeToEditorProject(ctx, actor, episodeID, "")
+}
+
+func (s *Service) PushEpisodeToEditorProject(ctx context.Context, actor iam.SubjectContext, episodeID, projectID string) (string, int, error) {
 	if err := requireWrite(actor); err != nil {
 		return "", 0, err
 	}
@@ -915,6 +919,9 @@ func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectCont
 		return "", 0, err
 	}
 	if err := checkSeriesScope(actor, ser); err != nil {
+		return "", 0, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
 		return "", 0, err
 	}
 	assets, err := s.store.ListAssets(ctx, ep.SeriesID)
@@ -938,11 +945,125 @@ func (s *Service) PushEpisodeToEditor(ctx context.Context, actor iam.SubjectCont
 	if s.editor == nil {
 		return "", 0, drama.ErrValidation("editor", "剪辑台推送服务尚未就绪")
 	}
+	if projectID != "" {
+		updater, ok := s.editor.(EditorMediaUpdater)
+		if !ok {
+			return "", 0, drama.ErrValidation("editor_project_id", "当前剪辑台无法更新原工程")
+		}
+		if err := updater.ApplyDramaMedia(ctx, actor, ser.WorkspaceID, projectID, clips); err != nil {
+			return "", 0, err
+		}
+		return projectID, len(clips), nil
+	}
 	projID, err := s.editor.ImportDramaEpisode(ctx, actor, ser.WorkspaceID, fmt.Sprintf("%s · %s", ser.Title, ep.Title), clips)
 	if err != nil {
 		return "", 0, err
 	}
 	return projID, len(clips), nil
+}
+
+func (s *Service) FindEditorSource(ctx context.Context, actor iam.SubjectContext, workspaceID string, shotIDs []string) (*EditorSource, error) {
+	if err := requireRead(actor); err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, workspaceID); err != nil {
+		return nil, err
+	}
+	reader, ok := s.store.(EditorSourceReader)
+	if !ok || len(shotIDs) == 0 {
+		return nil, nil
+	}
+	source, err := reader.FindEditorSource(ctx, workspaceID, shotIDs)
+	if err != nil || source == nil {
+		return source, err
+	}
+	series, err := s.store.GetSeries(ctx, source.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if checkSeriesScope(actor, series) != nil {
+		return nil, nil
+	}
+	return source, nil
+}
+
+func (s *Service) DraftStoryBible(ctx context.Context, actor iam.SubjectContext, seriesID string, in BibleDraftInput) (*BibleDraft, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	detail, err := s.GetSeriesDetail(ctx, actor, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, detail.Series.WorkspaceID); err != nil {
+		return nil, err
+	}
+	req := BibleDraftRequest{
+		SeriesTitle:  detail.Series.Title,
+		WorldSetting: detail.Series.WorldSetting,
+		StyleGuide:   detail.Series.StyleGuide,
+		SceneIdea:    strings.TrimSpace(in.SceneIdea),
+	}
+	if in.EpisodeID != "" {
+		found := false
+		for _, ep := range detail.Episodes {
+			if ep.ID == in.EpisodeID {
+				req.Script = ep.ScriptText
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, drama.ErrValidation("episode_id", "请选择当前系列中的分集")
+		}
+	}
+	if strings.TrimSpace(req.Script) == "" && req.SceneIdea == "" {
+		return nil, drama.ErrValidation("scene_idea", "请先选择已有剧本的分集，或填写场景灵感")
+	}
+	key := func(kind drama.AssetKind, name string) string {
+		return string(kind) + ":" + strings.ToLower(strings.Join(strings.Fields(name), " "))
+	}
+	seen := make(map[string]bool, len(detail.Assets))
+	for _, asset := range detail.Assets {
+		seen[key(asset.Kind, asset.Name)] = true
+		req.Assets = append(req.Assets, GeneratedAssetSpec{Kind: asset.Kind, Name: asset.Name, Description: asset.Description})
+	}
+	generator, ok := s.scriptGen.(BibleDraftGenerator)
+	if !ok {
+		return nil, iam.NewError(503, "provider_not_ready", "请配置漫剧剧本或 AI 导演文本模型")
+	}
+	draft, err := generator.GenerateBibleDraft(ctx, actor, detail.Series.WorkspaceID, req)
+	if err != nil {
+		return nil, err
+	}
+	if draft == nil {
+		return nil, iam.NewError(502, "provider_error", "AI 未返回有效的设定草稿")
+	}
+	result := &BibleDraft{Assets: []GeneratedAssetSpec{}}
+	if strings.TrimSpace(req.WorldSetting) == "" {
+		result.WorldSetting = strings.TrimSpace(draft.WorldSetting)
+	}
+	if strings.TrimSpace(req.StyleGuide) == "" {
+		result.StyleGuide = strings.TrimSpace(draft.StyleGuide)
+	}
+	for _, spec := range draft.Assets {
+		spec.Name = strings.TrimSpace(spec.Name)
+		spec.Description = strings.TrimSpace(spec.Description)
+		id := key(spec.Kind, spec.Name)
+		if spec.Name == "" || spec.Description == "" || seen[id] {
+			continue
+		}
+		switch spec.Kind {
+		case drama.AssetCharacter, drama.AssetScene, drama.AssetProp:
+			seen[id] = true
+			spec.VoiceID = ""
+			result.Assets = append(result.Assets, spec)
+		}
+		if len(result.Assets) >= 16 {
+			break
+		}
+	}
+	return result, nil
 }
 
 func (s *Service) startGenerationRun(ctx context.Context, actor iam.SubjectContext, ser *drama.Series, episodeID, kind, summary string) *drama.GenerationRun {

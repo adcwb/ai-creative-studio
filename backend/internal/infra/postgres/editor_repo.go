@@ -98,3 +98,20 @@ WHERE id = $1`,
 	}
 	return &p, nil
 }
+
+func (r *EditorRepo) UpdateImportedTracks(ctx context.Context, p editor.Project) error {
+	tracksJSON, err := json.Marshal(p.Tracks)
+	if err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `
+UPDATE editor_projects SET tracks_json = $2::jsonb, updated_at = clock_timestamp()
+WHERE id = $1 AND updated_at = $3`, p.ID, tracksJSON, p.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return &editor.Error{Code: "version_conflict", Message: "剪辑工程已更新，请重新加载后再补入视频", HTTPStatus: 409}
+	}
+	return nil
+}

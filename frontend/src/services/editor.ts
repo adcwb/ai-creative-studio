@@ -87,6 +87,18 @@ export async function getEditorProject(projectId: string): Promise<EditorProject
   return request<EditorProject>(`/editor/projects/${encodeURIComponent(projectId)}`)
 }
 
+export interface EditorStoryboardSource {
+  series_id: string
+  episode_id: string
+}
+
+export function getEditorStoryboardSource(projectId: string, signal: AbortSignal) {
+  return request<{ source: EditorStoryboardSource | null }>(
+    `/editor/projects/${encodeURIComponent(projectId)}/storyboard-source`,
+    { signal },
+  )
+}
+
 export async function updateEditorProject(
   projectId: string,
   input: {

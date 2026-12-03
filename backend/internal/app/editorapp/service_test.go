@@ -140,3 +140,51 @@ func TestRoughCutProtectsDialogueAndShiftsTracksTogether(t *testing.T) {
 		t.Fatalf("unexpected edit: first=%+v second=%+v subtitle=%+v", first, second, subtitle)
 	}
 }
+
+func TestApplyDramaMediaFillsOriginalProject(t *testing.T) {
+	ctx := context.Background()
+	actor := iam.SubjectContext{UserID: "u1", Access: iam.EffectiveAccess{
+		IsSuperAdmin: true,
+		PermissionSet: map[string]bool{
+			PermissionWorkspaceRead: true, PermissionWorkspaceWrite: true,
+		},
+	}}
+	service := NewService(newMemEditorStore(), nil, nil, nil)
+	project, err := service.ImportFromDrama(ctx, actor, "ws_demo", "Episode", []DramaClipImport{
+		{ShotID: "shot_a_part", Title: "A", Dialogue: "Keep the subtitle", DurationMS: 4000},
+		{ShotID: "shot_b", Title: "B", MediaURL: "https://example.test/manual.mp4", DurationMS: 4000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clip := &project.Tracks[0].Clips[0]
+	clip.Label, clip.TrimInMS, clip.TrimOutMS, clip.DurationMS = "Edited label", 1000, 4000, 3000
+	if _, err := service.UpdateProject(ctx, actor, project.ID, UpdateProjectInput{Tracks: project.Tracks}); err != nil {
+		t.Fatal(err)
+	}
+	clips := []DramaClipImport{
+		{ShotID: "shot_b", HasVideo: true, MediaURL: "https://example.test/do-not-overwrite.mp4"},
+		{ShotID: "shot_a_part", HasVideo: true, MediaURL: "https://example.test/a.mp4"},
+	}
+	if err := service.ApplyDramaMedia(ctx, actor, "ws_other", project.ID, clips); err == nil {
+		t.Fatal("must reject an update from a different workspace")
+	}
+	if err := service.ApplyDramaMedia(ctx, actor, "ws_demo", project.ID, []DramaClipImport{{ShotID: "other_shot"}}); err == nil {
+		t.Fatal("must reject an update from an unrelated episode")
+	}
+	for range 2 {
+		if err := service.ApplyDramaMedia(ctx, actor, "ws_demo", project.ID, clips); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := service.GetProject(ctx, actor, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := got.Tracks[0].Clips[0], got.Tracks[0].Clips[1]
+	if first.MediaURL != clips[1].MediaURL || first.Label != "Edited label" ||
+		first.TrimInMS != 1000 || first.DurationMS != 3000 || second.StartMS != 4000 ||
+		second.MediaURL != "https://example.test/manual.mp4" || got.Tracks[3].Clips[0].Text != "Keep the subtitle" {
+		t.Fatalf("unexpected timeline after update: %+v", got.Tracks)
+	}
+}

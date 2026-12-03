@@ -568,12 +568,25 @@ type dramaEditorBridge struct {
 }
 
 func (b dramaEditorBridge) ImportDramaEpisode(ctx context.Context, actor iam.SubjectContext, workspaceID, title string, clips []drama.PushTimelineClip) (string, error) {
+	proj, err := b.svc.ImportFromDrama(ctx, actor, workspaceID, title, editorDramaClips(clips))
+	if err != nil {
+		return "", err
+	}
+	return proj.ID, nil
+}
+
+func (b dramaEditorBridge) ApplyDramaMedia(ctx context.Context, actor iam.SubjectContext, workspaceID, projectID string, clips []drama.PushTimelineClip) error {
+	return b.svc.ApplyDramaMedia(ctx, actor, workspaceID, projectID, editorDramaClips(clips))
+}
+
+func editorDramaClips(clips []drama.PushTimelineClip) []editorapp.DramaClipImport {
 	in := make([]editorapp.DramaClipImport, 0, len(clips))
 	for _, c := range clips {
 		in = append(in, editorapp.DramaClipImport{
 			ShotID:        c.ShotID,
 			Title:         c.Title,
 			MediaURL:      c.MediaURL,
+			HasVideo:      c.HasVideo,
 			DurationMS:    c.DurationMS,
 			Dialogue:      c.Dialogue,
 			VoiceID:       c.VoiceID,
@@ -581,11 +594,7 @@ func (b dramaEditorBridge) ImportDramaEpisode(ctx context.Context, actor iam.Sub
 			AspectRatio:   c.AspectRatio,
 		})
 	}
-	proj, err := b.svc.ImportFromDrama(ctx, actor, workspaceID, title, in)
-	if err != nil {
-		return "", err
-	}
-	return proj.ID, nil
+	return in
 }
 
 type avatarTaskBridge struct {

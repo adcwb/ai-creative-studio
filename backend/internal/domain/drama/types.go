@@ -134,6 +134,7 @@ type PushTimelineClip struct {
 	ShotID        string `json:"shot_id"`
 	Title         string `json:"title"`
 	MediaURL      string `json:"media_url"`
+	HasVideo      bool   `json:"-"`
 	DurationMS    int    `json:"duration_ms"`
 	Dialogue      string `json:"dialogue,omitempty"`
 	VoiceID       string `json:"voice_id,omitempty"`

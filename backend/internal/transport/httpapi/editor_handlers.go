@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/editorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
@@ -98,6 +99,41 @@ func handleGetEditorProject(svc *editorapp.Service) http.HandlerFunc {
 			return
 		}
 		WriteJSON(w, http.StatusOK, proj)
+	}
+}
+
+func handleEditorStoryboardSource(svc *editorapp.Service, dramaSvc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireEditorService(w, svc) || !requireDramaService(w, dramaSvc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		project, err := svc.GetProject(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeEditorError(w, err)
+			return
+		}
+		var shotIDs []string
+		for _, track := range project.Tracks {
+			if track.Kind != editor.TrackVideo {
+				continue
+			}
+			for _, clip := range track.Clips {
+				if id := editorapp.DramaShotID(clip.ID); id != "" {
+					shotIDs = append(shotIDs, id)
+				}
+			}
+		}
+		source, err := dramaSvc.FindEditorSource(r.Context(), subj, project.WorkspaceID, shotIDs)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"source": source})
 	}
 }
 
