@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
+import { DouyinBridgeModal } from '../../components/DouyinBridgeModal'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
@@ -138,6 +139,7 @@ export function DramaStudioPage() {
   // LLM scene-to-script & auto-storyboard state
   const [sceneIdea, setSceneIdea] = useState('')
   const [genre, setGenre] = useState('赛博科幻')
+  const [douyinOpen, setDouyinOpen] = useState(false)
   const [targetShots, setTargetShots] = useState('4')
   const [generatingLLM, setGeneratingLLM] = useState(false)
   const [engineNotice, setEngineNotice] = useState('')
@@ -882,6 +884,12 @@ export function DramaStudioPage() {
           )}
           <StudioButton disabled={!activeEpisodeId || productionBusy} onClick={() => void handleCheckContinuity()}>
             {t('连续性冲突检查')}
+          </StudioButton>
+          <StudioButton
+            data-testid="drama-douyin-import-btn"
+            onClick={() => setDouyinOpen(true)}
+          >
+            {t('抖音文案导入')}
           </StudioButton>
           <StudioButton
             variant="primary"
@@ -1714,6 +1722,16 @@ export function DramaStudioPage() {
           </div>
         </StudioDialog>
       )}
+
+      <DouyinBridgeModal
+        open={douyinOpen}
+        initialTab="content"
+        onClose={() => setDouyinOpen(false)}
+        onImportText={(text) => {
+          setSceneIdea((prev) => (prev.trim() ? `${prev.trim()}\n\n${text}` : text))
+          setEpScript((prev) => (prev.trim() ? `${prev.trim()}\n\n${text}` : text))
+        }}
+      />
     </div>
   )
 }

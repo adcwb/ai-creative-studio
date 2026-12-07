@@ -8,6 +8,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 )
 
@@ -46,5 +47,40 @@ func directorImageGenerator(service *catalogapp.Service) func(context.Context, a
 		}
 		result, _ := json.Marshal(map[string]any{"task_ids": ids})
 		return string(result), nil
+	}
+}
+
+func directorDouyinTools(service *douyinapp.Service) func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error) {
+	return func(ctx context.Context, spec agentapp.RunExecutionSpec, toolName, argsJSON string) (string, error) {
+		if service == nil {
+			return `{"error":"抖音 CLI 服务未启用"}`, nil
+		}
+		var args struct {
+			Count  int    `json:"count"`
+			ItemID string `json:"item_id"`
+		}
+		if strings.TrimSpace(argsJSON) != "" {
+			_ = json.Unmarshal([]byte(argsJSON), &args)
+		}
+		var out any
+		var err error
+		switch toolName {
+		case "douyin_auth_status":
+			out, err = service.GetUserStatus(ctx, spec.Actor)
+		case "douyin_list_videos":
+			out, err = service.ListVideos(ctx, spec.Actor, args.Count, 0)
+		case "douyin_list_favorites":
+			out, err = service.ListFavorites(ctx, spec.Actor, args.Count, 0)
+		case "douyin_extract_video_text":
+			out, err = service.ExtractVideoText(ctx, spec.Actor, args.ItemID)
+		default:
+			return `{"error":"未知的抖音工具"}`, nil
+		}
+		if err != nil {
+			raw, _ := json.Marshal(map[string]any{"error": err.Error()})
+			return string(raw), nil
+		}
+		raw, _ := json.Marshal(out)
+		return string(raw), nil
 	}
 }

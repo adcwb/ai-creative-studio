@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
+import { DouyinBridgeModal } from '../../components/DouyinBridgeModal'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
@@ -65,6 +66,7 @@ export function EditorStudioPage() {
   const [rendering, setRendering] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [mediaDecodeError, setMediaDecodeError] = useState('')
+  const [douyinOpen, setDouyinOpen] = useState(false)
 
   // Selected clip & inspector fields (BUG-05)
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null)
@@ -585,17 +587,24 @@ export function EditorStudioPage() {
           >
             {t('导出剪映草稿包')}
           </StudioButton>
+          <StudioButton
+            disabled={!activeProject}
+            data-testid="editor-douyin-publish-btn"
+            onClick={() => setDouyinOpen(true)}
+          >
+            {t('抖音发布衔接')}
+          </StudioButton>
         </div>
       </div>
 
       {error ? <StudioError error={error} /> : null}
       {activeProject && (!canRoughCut || (hasUnfilledStoryboardClips && source)) && (
-        <div className="studio-editor-group">
+        <div className="studio-callout-bar">
           <span role="status">{hasMutedMedia && !canRoughCut ? t('请开启包含素材的视频轨，再运行 AI 剪辑。')
             : source ? t('部分分镜还没有视频。生成后可将视频补入原时间轴。')
               : t('请向主视频轨添加视频或图像，再运行 AI 剪辑。')}</span>
           {source && hasUnfilledStoryboardClips && (
-            <StudioButton onClick={() => {
+            <StudioButton size="small" variant="primary" onClick={() => {
               const query = new URLSearchParams({ series: source.series_id, episode: source.episode_id, editor: activeProject.id })
               navigate(`/studio/drama?${query}`)
             }}>{t('去漫剧工坊生成视频')}</StudioButton>
@@ -654,7 +663,7 @@ export function EditorStudioPage() {
                 </div>
               )}
               {(activeVideoIsLegacy || mediaDecodeError) && (
-                <div style={{ fontSize: 12, color: '#f59e0b', marginTop: 6 }}>
+                <div style={{ fontSize: 12, color: 'var(--studio-tally-text)', marginTop: 6 }}>
                   {mediaDecodeError || t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频')}
                 </div>
               )}
@@ -668,7 +677,7 @@ export function EditorStudioPage() {
                   maxHeight: 220,
                   borderRadius: 8,
                   marginTop: 8,
-                  background: '#0b1220',
+                  background: 'var(--studio-canvas)',
                 }}
               />}
               <div style={{ textAlign: 'center', margin: '10px 0' }}>
@@ -833,6 +842,25 @@ export function EditorStudioPage() {
           </div>
         </>
       )}
+
+      <DouyinBridgeModal
+        open={douyinOpen}
+        initialTab="publish"
+        onClose={() => setDouyinOpen(false)}
+        publishDefaults={
+          activeProject
+            ? {
+                projectId: activeProject.id,
+                title: activeProject.title,
+                width: activeProject.width,
+                height: activeProject.height,
+                durationSec: Math.round(totalMS / 1000),
+              }
+            : undefined
+        }
+        onExportJianYing={activeProject ? () => void handleExportJianYing() : undefined}
+        onRenderMP4={activeProject ? () => void handleRenderMP4() : undefined}
+      />
     </div>
   )
 }

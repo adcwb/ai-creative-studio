@@ -377,7 +377,7 @@ describe('AdminShell and IAM console', () => {
 
     const catalogToggle = screen.getByTestId('admin-tree-group-catalog')
     expect(catalogToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByText('供应商与 GPU 算力节点')).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '供应商与 GPU 算力节点' })).toBeTruthy()
 
     const opsToggle = screen.getByTestId('admin-tree-group-ops')
     expect(opsToggle.getAttribute('aria-expanded')).toBe('true')

@@ -13,6 +13,7 @@ var AllowedStdioCommands = []string{
 	"studio-mcp-figma",
 	"studio-mcp-brand",
 	"studio-mcp-asset",
+	"studio-mcp-douyin",
 }
 
 func ValidateMCPServerInput(code, displayName string, transport MCPTransport, endpointURL, stdioCmd string, timeoutMS int) error {

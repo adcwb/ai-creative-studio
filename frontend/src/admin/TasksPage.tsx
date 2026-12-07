@@ -81,6 +81,31 @@ export function TasksPage() {
 
       {data && (
         <>
+          <section className="studio-stat-strip" aria-label={t('任务队列状态摘要')}>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('平台总任务')}</span>
+              <strong className="studio-stat-value studio-tabular">{data.tasks.length}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('运行与排队')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {data.tasks.filter((x) => x.status === 'queued' || x.status === 'leased' || x.status === 'running').length}
+              </strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('执行成功')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {data.tasks.filter((x) => x.status === 'succeeded').length}
+              </strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('失败异常')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {data.tasks.filter((x) => x.status === 'failed').length}
+              </strong>
+            </div>
+          </section>
+
           <StudioCard title={t('全平台异步任务队列')} eyebrow={`${data.tasks.length}`}>
             <Table<TaskItem>
               rowKey="id"

@@ -20,6 +20,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/avatarapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/canvasapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/editorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/healthapp"
@@ -30,6 +31,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/compute"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/douyincli"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/einort"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/envelope"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/mcpgw"
@@ -114,6 +116,12 @@ func run(parent context.Context) (resultErr error) {
 	var editorService *editorapp.Service
 	var avatarService *avatarapp.Service
 	var assetService *assetapp.Service
+	dataDir := env("DATA_DIR", "./data")
+	douyinService := douyinapp.NewService(
+		douyincli.NewRunner(dataDir),
+		douyincli.NewInstaller(dataDir),
+		cryptoTokenGenerator{},
+	)
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
 		component = "database"
 		maxConns, err := pgMaxConns(os.Getenv("PG_MAX_CONNS"))
@@ -171,6 +179,8 @@ func run(parent context.Context) (resultErr error) {
 		mcpClient := mcpgw.NewClient(nil)
 		einoRuntime := einort.NewRuntime(catalogService, mcpClient, postgres.NewAgentCheckPointStore(pool))
 		einoRuntime.SetImageGenerator(directorImageGenerator(catalogService))
+		einoRuntime.SetDouyinTools(directorDouyinTools(douyinService))
+		douyinService.SetAuditWriter(iamRepo)
 		agentService = agentapp.NewService(
 			postgres.NewAgentRepo(pool),
 			agCipher,
@@ -226,6 +236,7 @@ func run(parent context.Context) (resultErr error) {
 		EditorService:     editorService,
 		AvatarService:     avatarService,
 		AssetService:      assetService,
+		DouyinService:     douyinService,
 		MediaStore:        mediaStore,
 		ConfigStore:       configStore,
 		TrustedOrigins:    trustedOrigins,

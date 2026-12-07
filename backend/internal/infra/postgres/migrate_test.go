@@ -20,8 +20,8 @@ func TestListMigrationsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListMigrations on embedded dir failed: %v", err)
 	}
-	if len(list) != 12 || list[0].Version != "0001_iam.sql" || list[7].Version != "0008_avatar.sql" || list[8].Version != "0009_assets.sql" || list[9].Version != "0010_v2_completion_batch1.sql" || list[10].Version != "0011_studio_v2_audit_fixes.sql" || list[11].Version != "0012_image_director_skills.sql" {
-		t.Fatalf("expected 12 migrations (0001..0012), got %+v", list)
+	if len(list) != 13 || list[0].Version != "0001_iam.sql" || list[7].Version != "0008_avatar.sql" || list[8].Version != "0009_assets.sql" || list[9].Version != "0010_v2_completion_batch1.sql" || list[10].Version != "0011_studio_v2_audit_fixes.sql" || list[11].Version != "0012_image_director_skills.sql" || list[12].Version != "0013_douyin_integration.sql" {
+		t.Fatalf("expected 13 migrations (0001..0013), got %+v", list)
 	}
 }
 

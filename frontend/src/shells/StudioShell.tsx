@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { AssetDrawer } from '../asset-drawer/AssetDrawer'
+import { DouyinBridgeModal } from '../components/DouyinBridgeModal'
 import { CopilotPanel } from '../copilot/CopilotPanel'
 import { TaskCenterPanel } from '../copilot/TaskCenterPanel'
 import { BrandMark } from '../design-system/components/BrandMark'
@@ -36,6 +37,7 @@ export function StudioShell() {
 
   const [tasksOpen, setTasksOpen] = useState(false)
   const [prefsOpen, setPrefsOpen] = useState(false)
+  const [douyinOpen, setDouyinOpen] = useState(false)
 
   const paletteOpen = useShellStore((state) => state.paletteOpen)
   const setPaletteOpen = useShellStore((state) => state.setPaletteOpen)
@@ -131,7 +133,10 @@ export function StudioShell() {
               onChange={(next) => selectWorkspace(user.id, next)}
             />
           </div>
-          <span className="studio-route-pill">{t(currentDomain.label)}</span>
+          <span className="studio-route-pill">
+            <span className="studio-route-dot" aria-hidden="true" />
+            <span>{t(currentDomain.label)}</span>
+          </span>
         </div>
 
         <button
@@ -140,11 +145,19 @@ export function StudioShell() {
           onClick={() => setPaletteOpen(true)}
           aria-label={t('全局指令与技能面板')}
         >
+          <Icon name="search" />
           <span>{t('搜索页面、操作或 @Skill…')}</span>
           <kbd className="studio-kbd">{t('快捷键 ⌘K')}</kbd>
         </button>
 
         <div className="studio-topbar-right">
+          <StudioButton
+            size="small"
+            data-testid="topbar-douyin-btn"
+            onClick={() => setDouyinOpen(true)}
+          >
+            {t('抖音连接')}
+          </StudioButton>
           <ThemeToggle />
           <LanguagePicker />
           {showAdminEntry && (
@@ -368,6 +381,8 @@ export function StudioShell() {
           </div>
         </StudioDialog>
       )}
+
+      <DouyinBridgeModal open={douyinOpen} onClose={() => setDouyinOpen(false)} />
     </div>
   )
 }

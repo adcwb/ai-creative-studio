@@ -38,6 +38,9 @@ export function OrchestrationPage() {
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
+          <Link to="/admin/agent/douyin">
+            <StudioButton>{t('抖音 CLI 集成')}</StudioButton>
+          </Link>
           <Link to="/admin/catalog/slots">
             <StudioButton variant="primary">{t('前往槽位绑定')}</StudioButton>
           </Link>
@@ -49,6 +52,21 @@ export function OrchestrationPage() {
 
       {data && (
         <>
+          <section className="studio-stat-strip" aria-label={t('智能体编排概览')}>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('Agent 推理槽位')}</span>
+              <strong className="studio-stat-value studio-tabular">{data.agentSlots.length}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('已激活 Skills')}</span>
+              <strong className="studio-stat-value studio-tabular">{data.skills.length}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('已挂载 MCP 网关')}</span>
+              <strong className="studio-stat-value studio-tabular">{data.mcps.length}</strong>
+            </div>
+          </section>
+
           <StudioCard title={t('Agent 推理槽位绑定')} eyebrow={`${data.agentSlots.length}`}>
             <Table<ResolvedSlotView>
               rowKey={(r) => r.binding.slot_code}

@@ -235,6 +235,29 @@ export function DepartmentsPage() {
 
       {data && (
         <>
+          <section className="studio-stat-strip" aria-label={t('组织与成员概览')}>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('组织部门数量')}</span>
+              <strong className="studio-stat-value studio-tabular">{departments.length}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('正常成员')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {users.filter((u) => u.status === 'active').length}
+              </strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('待分配成员')}</span>
+              <strong className="studio-stat-value studio-tabular">{pendingCount}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('角色与项目组')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {roles.length} / {groups.length}
+              </strong>
+            </div>
+          </section>
+
           <StudioCard title={t('部门与成员管理')} eyebrow={`${departments.length}`}>
             <Table<Department>
               rowKey="id"

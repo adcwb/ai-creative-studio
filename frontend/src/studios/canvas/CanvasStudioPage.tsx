@@ -1243,7 +1243,7 @@ export function CanvasStudioPage() {
                 <MiniMap
                   bgColor={appearance === 'dark' ? '#151516' : '#f4f4f6'}
                   maskColor={appearance === 'dark' ? 'rgba(14, 14, 15, 0.72)' : 'rgba(250, 250, 251, 0.72)'}
-                  nodeColor={appearance === 'dark' ? '#5c68d4' : '#4a55c2'}
+                  nodeColor={appearance === 'dark' ? '#1F8362' : '#186A4E'}
                 />
               </ReactFlow>
             </CanvasPortContext.Provider>

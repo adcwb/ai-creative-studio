@@ -79,7 +79,7 @@
   border: 1px solid var(--studio-hairline);
   background: var(--studio-surface-1);
   color: var(--studio-ink);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--studio-shadow-card);
   font-size: 12px;
 }
 
@@ -88,11 +88,11 @@
 }
 
 .studio-canvas-node.is-poster {
-  border-top: 3px solid #1677ff;
+  border-top: 3px solid var(--studio-link);
 }
 
 .studio-canvas-node.is-comfy {
-  border-top: 3px solid #722ed1;
+  border-top: 3px solid var(--studio-tally);
 }
 
 .studio-canvas-node.is-sticky {

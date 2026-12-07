@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router-dom'
 import { AuditLogsPage } from './admin/AuditLogsPage'
 import { DepartmentsPage } from './admin/DepartmentsPage'
+import { DouyinCliPage } from './admin/DouyinCliPage'
 import { GroupsPage } from './admin/GroupsPage'
 import { McpGatewayPage } from './admin/McpGatewayPage'
 import { ModelsPage } from './admin/ModelsPage'
@@ -180,6 +181,7 @@ const router = createBrowserRouter([
               { path: 'agent/skills', element: <SkillsPage /> },
               { path: 'agent/mcp', element: <McpGatewayPage /> },
               { path: 'agent/orchestration', element: <OrchestrationPage /> },
+              { path: 'agent/douyin', element: <DouyinCliPage /> },
               { path: 'ops/tasks', element: <TasksPage /> },
               { path: 'ops/audit', element: <AuditLogsPage /> },
               { path: 'system/config', element: <SystemConfigPage /> },

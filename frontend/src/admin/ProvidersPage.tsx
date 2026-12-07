@@ -271,6 +271,29 @@ export function ProvidersPage() {
 
       {data && (
         <>
+          <section className="studio-stat-strip" aria-label={t('算力与供应商概览')}>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('云端模型供应商')}</span>
+              <strong className="studio-stat-value studio-tabular">{data.providers.length}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('活跃网关')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {data.providers.filter((p) => p.status === 'active').length}
+              </strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('GPU 算力节点')}</span>
+              <strong className="studio-stat-value studio-tabular">{data.nodes.length}</strong>
+            </div>
+            <div className="studio-stat-cell">
+              <span className="studio-stat-label">{t('可用槽位并发')}</span>
+              <strong className="studio-stat-value studio-tabular">
+                {data.nodes.reduce((sum, n) => sum + (n.status === 'online' ? n.max_slots : 0), 0)}
+              </strong>
+            </div>
+          </section>
+
           <StudioCard title={t('模型供应商连接池')} eyebrow={`${data.providers.length}`}>
             <Table<ProviderItem>
               rowKey="id"

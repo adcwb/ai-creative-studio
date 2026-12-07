@@ -14,6 +14,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/avatarapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/canvasapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/editorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/healthapp"
@@ -53,6 +54,7 @@ type RouterConfig struct {
 	EditorService     *editorapp.Service
 	AvatarService     *avatarapp.Service
 	AssetService      *assetapp.Service
+	DouyinService     *douyinapp.Service
 	MediaStore        MediaStore
 	ConfigStore       *deployconfig.Store
 	TrustedOrigins    map[string]bool
@@ -168,6 +170,18 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/copilot/runs", handleStartCopilotRun(cfg.AgentService))
 	mux.HandleFunc("POST /api/v1/copilot/runs/{id}/resume", handleResumeCopilotRun(cfg.AgentService))
 	mux.HandleFunc("POST /api/v1/copilot/runs/{id}/reject", handleRejectCopilotRun(cfg.AgentService))
+
+	// Built-in Douyin Open CLI integration routes
+	mux.HandleFunc("GET /api/v1/admin/integrations/douyin/status", handleDouyinAdminStatus(cfg.DouyinService))
+	mux.HandleFunc("POST /api/v1/admin/integrations/douyin/install", handleDouyinAdminInstall(cfg.DouyinService))
+	mux.HandleFunc("GET /api/v1/integrations/douyin/status", handleDouyinUserStatus(cfg.DouyinService))
+	mux.HandleFunc("POST /api/v1/integrations/douyin/auth/begin", handleDouyinAuthBegin(cfg.DouyinService))
+	mux.HandleFunc("POST /api/v1/integrations/douyin/auth/complete", handleDouyinAuthComplete(cfg.DouyinService))
+	mux.HandleFunc("POST /api/v1/integrations/douyin/auth/logout", handleDouyinAuthLogout(cfg.DouyinService))
+	mux.HandleFunc("GET /api/v1/integrations/douyin/videos", handleDouyinListVideos(cfg.DouyinService))
+	mux.HandleFunc("GET /api/v1/integrations/douyin/favorites", handleDouyinListFavorites(cfg.DouyinService))
+	mux.HandleFunc("POST /api/v1/integrations/douyin/videos/text", handleDouyinExtractVideoText(cfg.DouyinService))
+	mux.HandleFunc("POST /api/v1/integrations/douyin/publish-prep", handleDouyinPublishPrep(cfg.DouyinService))
 
 	// Phase 3: Infinite Design Canvas (/studio/canvas) routes
 	mux.HandleFunc("GET /api/v1/canvas/boards", handleListCanvasBoards(cfg.CanvasService))

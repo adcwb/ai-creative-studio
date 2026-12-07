@@ -106,8 +106,35 @@ func (t *writeGuardTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	return "", einoTool.StatefulInterrupt(ctx, info, interruptSavedState{ArgsJSON: argumentsInJSON})
 }
 
-func buildBuiltinTools(spec agentapp.RunExecutionSpec, generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error)) []einoTool.BaseTool {
-	return []einoTool.BaseTool{
+type douyinReadTool struct {
+	name    string
+	desc    string
+	params  map[string]*schema.ParameterInfo
+	spec    agentapp.RunExecutionSpec
+	invoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
+}
+
+func (t *douyinReadTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	info := &schema.ToolInfo{Name: t.name, Desc: t.desc}
+	if len(t.params) > 0 {
+		info.ParamsOneOf = schema.NewParamsOneOfByParams(t.params)
+	}
+	return info, nil
+}
+
+func (t *douyinReadTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
+	if t.invoker == nil {
+		return `{"error":"抖音 CLI 运行时尚未启用"}`, nil
+	}
+	return t.invoker(ctx, t.spec, t.name, argumentsInJSON)
+}
+
+func buildBuiltinTools(
+	spec agentapp.RunExecutionSpec,
+	generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error),
+	douyinInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
+) []einoTool.BaseTool {
+	tools := []einoTool.BaseTool{
 		&readOnlyDomainTool{
 			name: "read_story_bible",
 			desc: "只读读取剧集设定库中的角色设定、三视图版本与连续性规则",
@@ -135,6 +162,44 @@ func buildBuiltinTools(spec agentapp.RunExecutionSpec, generate func(context.Con
 			summary:  "AI 导演拟向后台任务队列批量投递生图/合成作业",
 		},
 	}
+	if douyinInvoker != nil {
+		tools = append(tools,
+			&douyinReadTool{
+				name:    "douyin_auth_status",
+				desc:    "只读检查当前用户在内置 douyin-open-cli 中的抖音扫码授权状态与 OpenID",
+				spec:    spec,
+				invoker: douyinInvoker,
+			},
+			&douyinReadTool{
+				name: "douyin_list_videos",
+				desc: "只读拉取当前已授权抖音账号的近期作品列表及播放/点赞数据",
+				params: map[string]*schema.ParameterInfo{
+					"count": {Type: schema.Integer, Desc: "拉取条数，范围 1 到 30，默认 10"},
+				},
+				spec:    spec,
+				invoker: douyinInvoker,
+			},
+			&douyinReadTool{
+				name: "douyin_list_favorites",
+				desc: "只读拉取当前已授权抖音账号收藏的对标视频列表",
+				params: map[string]*schema.ParameterInfo{
+					"count": {Type: schema.Integer, Desc: "拉取条数，范围 1 到 30，默认 10"},
+				},
+				spec:    spec,
+				invoker: douyinInvoker,
+			},
+			&douyinReadTool{
+				name: "douyin_extract_video_text",
+				desc: "只读提取指定抖音作品 ID 的官方干净逐字稿文案（high_quality_text）用于剧本改写或选题拆解",
+				params: map[string]*schema.ParameterInfo{
+					"item_id": {Type: schema.String, Required: true, Desc: "抖音作品 item_id"},
+				},
+				spec:    spec,
+				invoker: douyinInvoker,
+			},
+		)
+	}
+	return tools
 }
 
 func extractInterruptProposal(action *agentic.InterruptProposal, info any, checkpointID string) *agentic.InterruptProposal {

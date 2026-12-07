@@ -198,6 +198,17 @@ const messages: Record<string, string> = {
   '时间轴字幕已同步导出 · SRT / VTT': 'Timed Subtitles Exported · SRT / VTT',
   '实时口型驱动': 'Real-Time Lipsync',
   '主播无缝接管': 'Seamless Host Takeover',
+  '抖音连接': 'Douyin Connect',
+  '从左侧 56px 图标轨或 ⌘K 快速进入专业创作域，右侧可随时呼出 AI 导演与参数检查器。':
+    'Jump into any creative workbench from the 56px icon rail or ⌘K, with AI Director and Capability Inspector on the right.',
+  '抖音账号衔接': 'Douyin Account Bridge',
+  '工作区概览': 'Workspace Overview',
+  '已授权创作工作台': 'Authorized Workbenches',
+  '可用空间数量': 'Available Workspaces',
+  '数据权限范围': 'Data Scope',
+  '抖音 CLI 生态': 'Douyin CLI Ecosystem',
+  '扫码授权 & 文案同步': 'QR OAuth & Script Sync',
+  '支持 AI 导演联动': 'AI Director Ready',
 }
 
 export default messages

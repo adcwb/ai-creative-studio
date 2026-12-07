@@ -3,10 +3,13 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/douyin"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 )
 
@@ -259,5 +262,266 @@ func handleProbeMCPServer(svc *agentapp.Service) http.HandlerFunc {
 			return
 		}
 		WriteJSON(w, http.StatusOK, srv)
+	}
+}
+
+func requireDouyinService(w http.ResponseWriter, svc *douyinapp.Service) bool {
+	if svc != nil {
+		return true
+	}
+	WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "抖音 CLI 集成服务尚未初始化")
+	return false
+}
+
+func writeDouyinError(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	var dErr *douyin.Error
+	if errors.As(err, &dErr) {
+		status := dErr.HTTPStatus
+		if status < 400 || status > 599 {
+			status = http.StatusBadRequest
+		}
+		WriteFieldError(w, status, dErr.Code, dErr.Message, dErr.Field)
+		return
+	}
+	var iamErr *iam.Error
+	if errors.As(err, &iamErr) {
+		writeIAMError(w, err)
+		return
+	}
+	WriteError(w, http.StatusInternalServerError, "storage_error", "抖音集成服务处理失败")
+}
+
+func parseIntQuery(r *http.Request, key string, fallback int) int {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return v
+}
+
+func parseInt64Query(r *http.Request, key string, fallback int64) int64 {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return v
+}
+
+func handleDouyinAdminStatus(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		report, err := svc.GetAdminStatus(r.Context(), subj)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, report)
+	}
+}
+
+func handleDouyinAdminInstall(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		report, err := svc.InstallCLI(r.Context(), subj)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, report)
+	}
+}
+
+func handleDouyinUserStatus(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		report, err := svc.GetUserStatus(r.Context(), subj)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, report)
+	}
+}
+
+func handleDouyinAuthBegin(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			Force bool `json:"force"`
+		}
+		if r.ContentLength > 0 {
+			if !DecodeJSON(w, r, &body) {
+				return
+			}
+		}
+		res, err := svc.BeginAuth(r.Context(), subj, body.Force)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleDouyinAuthComplete(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		res, err := svc.CompleteAuth(r.Context(), subj)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleDouyinAuthLogout(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.Logout(r.Context(), subj); err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"logged_out": true})
+	}
+}
+
+func handleDouyinListVideos(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		res, err := svc.ListVideos(r.Context(), subj, parseIntQuery(r, "count", 10), parseInt64Query(r, "cursor", 0))
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleDouyinListFavorites(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		res, err := svc.ListFavorites(r.Context(), subj, parseIntQuery(r, "count", 10), parseInt64Query(r, "cursor", 0))
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleDouyinExtractVideoText(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			ItemID string `json:"item_id"`
+		}
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.ExtractVideoText(r.Context(), subj, body.ItemID)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleDouyinPublishPrep(svc *douyinapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDouyinService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body douyin.PublishPrepInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.PreparePublish(r.Context(), subj, body)
+		if err != nil {
+			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
 	}
 }

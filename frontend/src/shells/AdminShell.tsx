@@ -75,6 +75,12 @@ export function AdminShell() {
   }
 
   const navGroups = visibleAdminNavGroups(session)
+  const activeNavGroup = navGroups.find((group) =>
+    group.items.some((item) => location.pathname.startsWith(item.path)),
+  )
+  const activeNavItem = activeNavGroup?.items.find((item) =>
+    location.pathname.startsWith(item.path),
+  )
 
   if (location.pathname !== prevPath) {
     setPrevPath(location.pathname)
@@ -150,6 +156,13 @@ export function AdminShell() {
             /
           </span>
           <StudioTag tone="warning">{t('管理后台')}</StudioTag>
+          {activeNavGroup && activeNavItem && (
+            <div className="admin-topbar-breadcrumb">
+              <span>{t(activeNavGroup.label)}</span>
+              <span aria-hidden="true">/</span>
+              <strong>{t(activeNavItem.label)}</strong>
+            </div>
+          )}
         </div>
 
         <div className="studio-topbar-right">

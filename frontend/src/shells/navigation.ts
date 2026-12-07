@@ -91,6 +91,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { path: '/admin/agent/skills', label: 'Skills 技能仓库' },
       { path: '/admin/agent/mcp', label: 'MCP 服务网关' },
       { path: '/admin/agent/orchestration', label: '专职 Agent 编排配置' },
+      { path: '/admin/agent/douyin', label: '抖音 CLI 集成' },
     ],
   },
   {

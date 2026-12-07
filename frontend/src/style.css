@@ -10,13 +10,13 @@
   --studio-ink: #F3F3F4;
   --studio-muted: #96989E;
   --studio-placeholder: #888A90;
-  --studio-accent: #5C68D4;
-  --studio-accent-hover: #4E5AC4;
-  --studio-accent-active: #404BB0;
+  --studio-accent: #1F8362;
+  --studio-accent-hover: #1B7759;
+  --studio-accent-active: #176A4F;
   --studio-on-accent: #FFFFFF;
-  --studio-link: #8F99F5;
-  --studio-link-hover: #A6AEF8;
-  --studio-link-active: #BEC4FB;
+  --studio-link: #5BD4AC;
+  --studio-link-hover: #7BE0BE;
+  --studio-link-active: #9CEAD0;
   --studio-tally: #F59E0B;
   --studio-on-tally: #111112;
   --studio-tally-text: #FBBF24;
@@ -32,7 +32,7 @@
   --studio-danger-text: #FCA5A5;
   --studio-danger-bg: #331717;
   --studio-danger-border: #C24A4F;
-  --studio-focus: #7B85EB;
+  --studio-focus: #38B28B;
   --studio-scrim: rgb(0 0 0 / 64%);
   --studio-shadow-subtle: 0 1px 3px rgb(0 0 0 / 35%);
   --studio-shadow-card: 0 6px 18px rgb(0 0 0 / 45%);

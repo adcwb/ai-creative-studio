@@ -1229,6 +1229,106 @@ paths:
         "200":
           description: Rejected CopilotRun
 
+  /api/v1/admin/integrations/douyin/status:
+    get:
+      tags: [Agentic]
+      operationId: getDouyinAdminStatus
+      summary: Inspect built-in douyin-open-cli installation, version, and skill sync status
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Built-in Douyin CLI status
+
+  /api/v1/admin/integrations/douyin/install:
+    post:
+      tags: [Agentic]
+      operationId: installDouyinCli
+      summary: Download and SHA-256 verify official douyin-open-cli binary and bundled SKILL.md
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Built-in Douyin CLI installed or updated
+
+  /api/v1/integrations/douyin/status:
+    get:
+      tags: [Agentic]
+      operationId: getDouyinUserStatus
+      summary: Inspect current user's isolated Douyin CLI QR OAuth status
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: User Douyin OAuth status
+
+  /api/v1/integrations/douyin/auth/begin:
+    post:
+      tags: [Agentic]
+      operationId: beginDouyinAuth
+      summary: Begin non-blocking douyin-open-cli QR code authorization flow
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: QR code data URI or existing valid authorization
+
+  /api/v1/integrations/douyin/auth/complete:
+    post:
+      tags: [Agentic]
+      operationId: completeDouyinAuth
+      summary: Check pending Douyin QR OAuth completion
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Pending or authorized state
+
+  /api/v1/integrations/douyin/auth/logout:
+    post:
+      tags: [Agentic]
+      operationId: logoutDouyinAuth
+      summary: Clear current user's isolated Douyin CLI login credentials
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Logged out
+
+  /api/v1/integrations/douyin/videos:
+    get:
+      tags: [Agentic]
+      operationId: listDouyinVideos
+      summary: List current user's published Douyin works via douyin-open-cli
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Published video items
+
+  /api/v1/integrations/douyin/favorites:
+    get:
+      tags: [Agentic]
+      operationId: listDouyinFavorites
+      summary: List current user's favorited Douyin benchmark videos via douyin-open-cli
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Favorited video items
+
+  /api/v1/integrations/douyin/videos/text:
+    post:
+      tags: [Agentic]
+      operationId: extractDouyinVideoText
+      summary: Extract clean high_quality_text transcript from a Douyin video ID
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Extracted transcript text
+
+  /api/v1/integrations/douyin/publish-prep:
+    post:
+      tags: [Agentic]
+      operationId: prepareDouyinPublish
+      summary: Validate editor export specs, format Douyin caption/hashtags, and determine CLI or Jianying publish workflow
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      responses:
+        "200":
+          description: Formatted publish preparation plan
+
   /api/v1/canvas/boards:
     get:
       tags: [Canvas]
