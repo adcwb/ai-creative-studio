@@ -33,7 +33,7 @@ const WORKBENCH_META: Record<Exclude<StudioDomainNavItem['id'], 'home'>, Workben
     desc: '剧本十要素分镜拆解、Story Bible 连续性校验，以及一键推送至多轨时间轴。',
   },
   editor: {
-    cover: '/brand/generated/hero-stage.jpg',
+    cover: '/brand/generated/login-backdrop.jpg',
     slotCode: 'editor.rough_cut',
     desc: '多轨视频/配音/BGM 自动闪避混音、AI 粗剪编排，以及实时 MP4 与剪映草稿导出。',
   },

@@ -36,24 +36,71 @@
 }
 
 .studio-canvas-composer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: flex-end;
-  padding: 12px 16px;
+  display: grid;
+  grid-template-columns: minmax(320px, 1.3fr) minmax(360px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+  padding: 14px 16px;
   background: var(--studio-surface-1);
   border: 1px solid var(--studio-hairline);
   border-radius: 10px;
 }
 
-.studio-canvas-composer > :first-child {
-  flex: 1 1 240px;
+.studio-canvas-composer-prompt,
+.studio-canvas-composer-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
 }
 
-.studio-canvas-composer > :nth-child(2) {
-  flex: 1 1 280px;
-  min-width: 0;
+.studio-canvas-composer-prompt .ant-input,
+.studio-canvas-composer-prompt textarea {
+  flex: 1;
+  min-height: 92px;
+}
+
+.studio-canvas-composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.studio-canvas-composer-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--studio-ink);
+  letter-spacing: 0.01em;
+}
+
+.studio-canvas-composer-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--studio-hairline);
+  padding-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.studio-canvas-composer-params {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-canvas-composer-params > .studio-select:first-child {
+  width: 104px;
+  flex: 0 0 auto;
+}
+
+.studio-canvas-composer-params > .studio-select:nth-child(2) {
+  width: 88px;
+  flex: 0 0 auto;
 }
 
 .studio-canvas-stage {
@@ -144,10 +191,6 @@
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.studio-canvas-composer .studio-canvas-topbar-group .studio-select {
-  width: 128px;
 }
 
 .studio-canvas-stage .studio-canvas-connection-tools {

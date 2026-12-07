@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -161,6 +162,12 @@ func (r *Runner) runCLI(ctx context.Context, userSegment string, args ...string)
 	return out, nil
 }
 
+var writeVideoSubcmdPattern = regexp.MustCompile(`(?im)^\s+(publish|upload)\b`)
+
+func hasWriteVideoSubcommand(helpOut []byte) bool {
+	return writeVideoSubcmdPattern.Match(helpOut)
+}
+
 func (r *Runner) BinaryStatus(ctx context.Context) (bool, string, string, bool, string, bool) {
 	bin := r.resolveBinary()
 	if bin == "" {
@@ -175,8 +182,7 @@ func (r *Runner) BinaryStatus(ctx context.Context) (bool, string, string, bool, 
 	}
 	writeReady := false
 	if helpOut, err := r.runCLI(ctx, "", "video", "--help"); err == nil {
-		lower := strings.ToLower(string(helpOut))
-		writeReady = strings.Contains(lower, "publish") || strings.Contains(lower, "upload")
+		writeReady = hasWriteVideoSubcommand(helpOut)
 	}
 	return true, bin, ver, skillOK, skillPath, writeReady
 }
@@ -317,11 +323,18 @@ func (r *Runner) BeginAuth(ctx context.Context, userSegment string, force bool) 
 	var payload struct {
 		Status      string `json:"status"`
 		QRImagePath string `json:"qr_image_path"`
+		QRPath      string `json:"qr_path"`
 		ExpiresAt   string `json:"expires_at"`
 		OpenID      string `json:"open_id"`
 		LoggedIn    bool   `json:"logged_in"`
 	}
 	_ = json.Unmarshal(env.Data, &payload)
+	if payload.QRImagePath == "" && payload.QRPath == "" && !payload.LoggedIn {
+		_ = json.Unmarshal(raw, &payload)
+	}
+	if payload.QRImagePath == "" && payload.QRPath != "" {
+		payload.QRImagePath = payload.QRPath
+	}
 	status := payload.Status
 	if status == "" {
 		if payload.LoggedIn || payload.OpenID != "" {

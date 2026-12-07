@@ -143,7 +143,7 @@ func main() {
 		return
 	}
 	if len(args) >= 2 && args[0] == "video" && args[1] == "--help" {
-		fmt.Println("video list\nvideo text\nvideo parse")
+		fmt.Println("Available Commands:\n  list     List published videos\n  text     Extract text\n  parse    Parse video metadata")
 		return
 	}
 	if len(args) >= 2 && args[0] == "auth" && args[1] == "login" {
@@ -209,5 +209,16 @@ func TestExtractFromTarGzAndZip(t *testing.T) {
 	zipBin, zipSkill, err := extractFromZip(zipRaw, "douyin-open-cli.exe")
 	if err != nil || string(zipBin) != "fake-douyin-binary" || !strings.Contains(string(zipSkill), "douyin-open-cli") {
 		t.Fatalf("extractFromZip failed: bin=%q skill=%q err=%v", string(zipBin), string(zipSkill), err)
+	}
+}
+
+func TestHasWriteVideoSubcommand(t *testing.T) {
+	readOnlyHelp := []byte("Available Commands:\n  list     List published videos\n  text     Extract high quality text\n")
+	if hasWriteVideoSubcommand(readOnlyHelp) {
+		t.Fatalf("expected false for read-only 'list  List published videos' help text")
+	}
+	writeHelp := []byte("Available Commands:\n  list     List published videos\n  publish  Publish a video to Douyin\n")
+	if !hasWriteVideoSubcommand(writeHelp) {
+		t.Fatalf("expected true when publish subcommand is listed")
 	}
 }

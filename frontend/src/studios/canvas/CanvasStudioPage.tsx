@@ -1080,7 +1080,7 @@ export function CanvasStudioPage() {
             placeholder={t('输入新画板名称')}
             aria-label={t('输入新画板名称')}
           />
-          <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateBoard()}>
+          <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleCreateBoard()}>
             {t('新建画板')}
           </StudioButton>
         </div>
@@ -1104,19 +1104,28 @@ export function CanvasStudioPage() {
 
       {composerOpen && (
         <div className="studio-canvas-composer">
-          <StudioField label={t('多模型并发生成提示词')}>
-            {(props) => (
-              <StudioTextArea
-                {...props}
-                rows={2}
-                value={prompt}
-                onChange={setPrompt}
-                placeholder={t('描述画面主体、光影与品牌构图，将在下方画布同时输出 1 至 4 组模型结果')}
-              />
-            )}
-          </StudioField>
+          <div className="studio-canvas-composer-prompt">
+            <div className="studio-canvas-composer-head">
+              <label htmlFor="canvas-multi-prompt" className="studio-canvas-composer-label">
+                {t('多模型并发生成提示词')}
+              </label>
+              <StudioTag tone={activeCompareSlots.length > 0 ? 'success' : 'default'}>
+                {`${t('已选模型')}: ${activeCompareSlots.length}`}
+              </StudioTag>
+            </div>
+            <StudioTextArea
+              id="canvas-multi-prompt"
+              rows={3}
+              value={prompt}
+              onChange={setPrompt}
+              placeholder={t('描述画面主体、光影与品牌构图，将在下方画布同时输出 1 至 4 组模型结果')}
+            />
+          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="studio-canvas-composer-controls">
+            <div className="studio-canvas-composer-head">
+              <span className="studio-canvas-composer-label">{t('并行对比模型槽位')}</span>
+            </div>
             <div className="studio-canvas-slot-pills">
               {imageSlots.length === 0 && slotsLoaded ? (
                 <StudioTag tone="warning">{t('未绑定生图模型槽位')}</StudioTag>
@@ -1143,34 +1152,36 @@ export function CanvasStudioPage() {
                 })
               )}
             </div>
-            <div className="studio-canvas-topbar-group">
-              <StudioSelect
-                value={aspectRatio}
-                aria-label={t('画幅比例')}
-                options={commonAspectRatios.map((r) => ({ label: r, value: r }))}
-                onChange={setAspectRatio}
-              />
-              <StudioSelect
-                value={resolution}
-                aria-label={t('输出分辨率')}
-                options={commonResolutions.map((r) => ({ label: r.toUpperCase(), value: r }))}
-                onChange={setResolution}
-              />
-              {activeCompareSlots.length > 0 && (
-                <StudioTag>{`${t('参考图上限')}: ${connectedRefUrls.length}/${commonMaxRefImages}`}</StudioTag>
-              )}
-            </div>
             {capabilityConflict && <StudioTag tone="error">{capabilityConflict}</StudioTag>}
+            <div className="studio-canvas-composer-footer">
+              <div className="studio-canvas-composer-params">
+                <StudioSelect
+                  value={aspectRatio}
+                  aria-label={t('画幅比例')}
+                  options={commonAspectRatios.map((r) => ({ label: r, value: r }))}
+                  onChange={setAspectRatio}
+                />
+                <StudioSelect
+                  value={resolution}
+                  aria-label={t('输出分辨率')}
+                  options={commonResolutions.map((r) => ({ label: r.toUpperCase(), value: r }))}
+                  onChange={setResolution}
+                />
+                {activeCompareSlots.length > 0 && (
+                  <StudioTag>{`${t('参考图上限')}: ${connectedRefUrls.length}/${commonMaxRefImages}`}</StudioTag>
+                )}
+              </div>
+              <StudioButton
+                size="small"
+                variant="primary"
+                loading={busy}
+                disabled={!activeBoardId || !prompt.trim() || Boolean(capabilityConflict) || activeCompareSlots.length === 0}
+                onClick={() => void handleGenerateMultiModel()}
+              >
+                {t('并发生成对比')}
+              </StudioButton>
+            </div>
           </div>
-
-          <StudioButton
-            variant="primary"
-            loading={busy}
-            disabled={!activeBoardId || !prompt.trim() || Boolean(capabilityConflict) || activeCompareSlots.length === 0}
-            onClick={() => void handleGenerateMultiModel()}
-          >
-            {t('并发生成对比')}
-          </StudioButton>
         </div>
       )}
 

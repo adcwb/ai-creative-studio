@@ -633,6 +633,9 @@ const messages: Record<string, string> = {
   '生成发布校验方案': 'Generate Publish Prep Plan',
   '画质规格通过': 'Specs Passed',
   '需调整分辨率': 'Adjust Resolution',
+  '并行对比模型槽位': 'Parallel Model Slots',
+  '已选模型': 'Selected',
+  '新增分集脚本': 'New Episode Script',
 }
 
 export default messages

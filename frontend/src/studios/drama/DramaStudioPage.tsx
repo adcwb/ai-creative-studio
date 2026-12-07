@@ -832,96 +832,113 @@ export function DramaStudioPage() {
       onDrop={(e) => void handleAssetDrop(e)}
     >
       <div className="studio-drama-topbar">
-        <div className="studio-drama-group">
-          <StudioSelect
-            disabled={productionBusy}
-            value={activeSeriesId}
-            aria-label={t('选择漫剧系列')}
-            options={seriesList.map((s) => ({ label: s.title, value: s.id }))}
-            onChange={(id) => {
-              setActiveSeriesId(id)
-              setActiveEpisodeId('')
-              setShots([])
-              setBibleDrafts([])
-              setConflicts(null)
-              void loadSeriesDetail(id)
-            }}
-          />
-          <StudioInput
-            value={newSeriesTitle}
-            onChange={setNewSeriesTitle}
-            placeholder={t('输入新系列标题')}
-            aria-label={t('输入新系列标题')}
-          />
-          <StudioButton variant="primary" loading={busy} disabled={productionBusy} onClick={() => void handleCreateSeries()}>
-            {t('新建漫剧系列')}
-          </StudioButton>
-          {activeSeriesId && (
-            <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteSeries()}>
-              {t('删除系列')}
+        <div className="studio-drama-topbar-row">
+          <div className="studio-drama-group">
+            <StudioSelect
+              disabled={productionBusy}
+              value={activeSeriesId}
+              aria-label={t('选择漫剧系列')}
+              options={seriesList.map((s) => ({ label: s.title, value: s.id }))}
+              onChange={(id) => {
+                setActiveSeriesId(id)
+                setActiveEpisodeId('')
+                setShots([])
+                setBibleDrafts([])
+                setConflicts(null)
+                void loadSeriesDetail(id)
+              }}
+            />
+            {activeSeriesId && (
+              <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteSeries()}>
+                {t('删除系列')}
+              </StudioButton>
+            )}
+            <span className="studio-drama-divider" aria-hidden="true" />
+            <StudioSelect
+              disabled={productionBusy}
+              value={activeEpisodeId}
+              aria-label={t('选择当前分集')}
+              options={episodes.map((e) => ({ label: e.title, value: e.id }))}
+              onChange={(id) => {
+                setActiveEpisodeId(id)
+                setShots([])
+                setBatchFailures([])
+                setConflicts(null)
+                void loadEpisodeShots(id)
+              }}
+            />
+            {activeEpisodeId && (
+              <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteEpisode()}>
+                {t('删除分集')}
+              </StudioButton>
+            )}
+          </div>
+
+          <div className="studio-drama-group">
+            <StudioInput
+              value={newSeriesTitle}
+              onChange={setNewSeriesTitle}
+              placeholder={t('输入新系列标题')}
+              aria-label={t('输入新系列标题')}
+            />
+            <StudioButton size="small" variant="primary" loading={busy} disabled={productionBusy} onClick={() => void handleCreateSeries()}>
+              {t('新建漫剧系列')}
             </StudioButton>
-          )}
+          </div>
         </div>
 
-        <div className="studio-drama-group">
-          <StudioSelect
-            disabled={productionBusy}
-            value={activeEpisodeId}
-            aria-label={t('选择当前分集')}
-            options={episodes.map((e) => ({ label: e.title, value: e.id }))}
-            onChange={(id) => {
-              setActiveEpisodeId(id)
-              setShots([])
-              setBatchFailures([])
-              setConflicts(null)
-              void loadEpisodeShots(id)
-            }}
-          />
-          {activeEpisodeId && (
-            <StudioButton size="small" disabled={productionBusy} onClick={() => void handleDeleteEpisode()}>
-              {t('删除分集')}
+        <div className="studio-drama-topbar-row">
+          <div className="studio-drama-group" role="status">
+            {activeEpisodeId && shots.length > 0 && (
+              <StudioTag tone={readyVideos === shots.length ? 'success' : 'default'}>
+                {`${t('分镜视频就绪')} ${readyVideos}/${shots.length}`}
+              </StudioTag>
+            )}
+            {pendingVideos > 0 && <StudioTag tone="warning">{`${t('视频生成中')} ${pendingVideos}`}</StudioTag>}
+            {activeEpisodeId && readyVideos === 0 && (
+              <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                {t(shots.length
+                  ? '视频生成后即可推送并在剪辑台播放。'
+                  : '已有分镜会直接用于视频生成，也可以从剧本自动拆分分镜。')}
+              </span>
+            )}
+          </div>
+
+          <div className="studio-drama-group">
+            <StudioButton
+              size="small"
+              data-testid="drama-douyin-import-btn"
+              onClick={() => setDouyinOpen(true)}
+            >
+              {t('抖音文案导入')}
             </StudioButton>
-          )}
-          <StudioButton disabled={!activeEpisodeId || productionBusy} onClick={() => void handleCheckContinuity()}>
-            {t('连续性冲突检查')}
-          </StudioButton>
-          <StudioButton
-            data-testid="drama-douyin-import-btn"
-            onClick={() => setDouyinOpen(true)}
-          >
-            {t('抖音文案导入')}
-          </StudioButton>
-          <StudioButton
-            variant="primary"
-            disabled={!activeEpisodeId || productionBusy ||
-              (shots.length ? eligibleShots('video').length === 0 : !activeEpisode?.script_text?.trim())}
-            loading={batchKind === 'video'}
-            onClick={() => void handleBatchGenerate('video')}
-          >
-            {t('剧本生成分镜视频')}
-          </StudioButton>
-          <StudioButton
-            variant={readyVideos ? 'primary' : 'default'}
-            disabled={!activeEpisodeId || shots.length === 0 || productionBusy ||
-              (!!returnProjectId && readyVideos === 0)}
-            loading={busy}
-            onClick={() => void handlePushToEditor()}
-          >
-            {returnProjectId ? t('更新原剪辑工程') : t('一键推送至剪辑台')}
-          </StudioButton>
+            <StudioButton size="small" disabled={!activeEpisodeId || productionBusy} onClick={() => void handleCheckContinuity()}>
+              {t('连续性冲突检查')}
+            </StudioButton>
+            <StudioButton
+              size="small"
+              variant="primary"
+              disabled={!activeEpisodeId || productionBusy ||
+                (shots.length ? eligibleShots('video').length === 0 : !activeEpisode?.script_text?.trim())}
+              loading={batchKind === 'video'}
+              onClick={() => void handleBatchGenerate('video')}
+            >
+              {t('剧本生成分镜视频')}
+            </StudioButton>
+            <StudioButton
+              size="small"
+              variant={readyVideos ? 'primary' : 'default'}
+              disabled={!activeEpisodeId || shots.length === 0 || productionBusy ||
+                (!!returnProjectId && readyVideos === 0)}
+              loading={busy}
+              onClick={() => void handlePushToEditor()}
+            >
+              {returnProjectId ? t('更新原剪辑工程') : t('一键推送至剪辑台')}
+            </StudioButton>
+          </div>
         </div>
       </div>
 
-      {activeEpisodeId && (
-        <div className="studio-drama-group" role="status">
-          {shots.length ? <StudioTag tone={readyVideos === shots.length ? 'success' : 'default'}>
-            {`${t('分镜视频就绪')} ${readyVideos}/${shots.length}`}
-          </StudioTag> : null}
-          {pendingVideos > 0 && <StudioTag tone="warning">{`${t('视频生成中')} ${pendingVideos}`}</StudioTag>}
-          {readyVideos === 0 && <span>{t(shots.length
-            ? '视频生成后即可推送并在剪辑台播放。' : '已有分镜会直接用于视频生成，也可以从剧本自动拆分分镜。')}</span>}
-        </div>
-      )}
       {error ? <StudioError error={error} /> : null}
       {engineNotice && (
         <div role="status">
@@ -978,23 +995,24 @@ export function DramaStudioPage() {
       )}
 
       {shots.length > 0 && (
-        <StudioCard title={t('批量生成分镜素材')}>
-          <div className="studio-form-stack">
-            <div className="studio-drama-group">
-              {([{ kind: 'image', label: t('批量生成分镜图') },
-                { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
-                <StudioButton key={kind} variant={kind === 'image' ? 'primary' : 'default'}
-                  disabled={productionBusy || eligibleShots(kind).length === 0}
-                  loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
-                  {label} {`(${eligibleShots(kind).length})`}
-                </StudioButton>
-              ))}
-            </div>
-            {batchFailures.length > 0 && (
-              <div role="status">{t('提交失败的镜头')} · {batchFailures.join('、')}</div>
-            )}
+        <div className="studio-drama-batch-bar">
+          <span className="studio-drama-batch-title">{t('批量生成分镜素材')}</span>
+          <div className="studio-drama-group">
+            {([{ kind: 'image', label: t('批量生成分镜图') },
+              { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
+              <StudioButton key={kind} size="small" variant={kind === 'image' ? 'primary' : 'default'}
+                disabled={productionBusy || eligibleShots(kind).length === 0}
+                loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
+                {label} {`(${eligibleShots(kind).length})`}
+              </StudioButton>
+            ))}
           </div>
-        </StudioCard>
+          {batchFailures.length > 0 && (
+            <div role="status" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+              {t('提交失败的镜头')} · {batchFailures.join('、')}
+            </div>
+          )}
+        </div>
       )}
 
       {!activeSeriesId ? (
@@ -1065,6 +1083,7 @@ export function DramaStudioPage() {
               </StudioButton>
               <div style={{ display: 'flex', gap: 8 }}>
                 <StudioButton
+                  size="small"
                   disabled={productionBusy || !sceneIdea.trim()}
                   loading={generatingLLM}
                   onClick={() => void handleGenerateFromScene(false)}
@@ -1072,6 +1091,7 @@ export function DramaStudioPage() {
                   {t('仅生成剧本与角色设定')}
                 </StudioButton>
                 <StudioButton
+                  size="small"
                   variant="primary"
                   disabled={productionBusy || !sceneIdea.trim()}
                   loading={generatingLLM}
@@ -1133,32 +1153,34 @@ export function DramaStudioPage() {
                         data-active={active ? 'true' : 'false'}
                         onClick={() => setActiveParagraphId(para.id)}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                          <span className="studio-mono">{para.id}</span>
+                        <div className="studio-para-head">
+                          <span className="studio-para-id">{para.id}</span>
                           {para.speaker && <StudioTag>{para.speaker}</StudioTag>}
                         </div>
-                        <div style={{ fontSize: 13 }}>{para.text}</div>
+                        <div className="studio-para-text">{para.text}</div>
                       </button>
                     )
                   })}
                 </div>
-                <hr style={{ borderColor: 'var(--studio-hairline)', width: '100%' }} />
-                <StudioInput
-                  value={epTitle}
-                  onChange={setEpTitle}
-                  placeholder={t('输入分集标题（如 第2集）')}
-                  aria-label={t('输入分集标题')}
-                />
-                <StudioTextArea
-                  rows={3}
-                  value={epScript}
-                  onChange={setEpScript}
-                  placeholder={t('粘贴剧本段落，每行按“角色：台词”格式自动切分锚点')}
-                  aria-label={t('剧本正文')}
-                />
-                <StudioButton variant="primary" disabled={productionBusy} loading={busy} onClick={() => void handleCreateEpisode()}>
-                  {t('新增分集并切分段落')}
-                </StudioButton>
+                <div className="studio-drama-subpanel">
+                  <span className="studio-drama-subpanel-label">{t('新增分集脚本')}</span>
+                  <StudioInput
+                    value={epTitle}
+                    onChange={setEpTitle}
+                    placeholder={t('输入分集标题（如 第2集）')}
+                    aria-label={t('输入分集标题')}
+                  />
+                  <StudioTextArea
+                    rows={3}
+                    value={epScript}
+                    onChange={setEpScript}
+                    placeholder={t('粘贴剧本段落，每行按“角色：台词”格式自动切分锚点')}
+                    aria-label={t('剧本正文')}
+                  />
+                  <StudioButton size="small" variant="primary" disabled={productionBusy} loading={busy} onClick={() => void handleCreateEpisode()}>
+                    {t('新增分集并切分段落')}
+                  </StudioButton>
+                </div>
               </div>
             </StudioCard>
           </div>
@@ -1306,6 +1328,7 @@ export function DramaStudioPage() {
                 </StudioField>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <StudioButton
+                    size="small"
                     variant="primary"
                     disabled={!activeEpisodeId}
                     loading={busy}
@@ -1314,7 +1337,7 @@ export function DramaStudioPage() {
                     {editingShotId ? t('保存分镜修改') : t('新增十要素分镜')}
                   </StudioButton>
                   {editingShotId && (
-                    <StudioButton onClick={handleCancelEditShot}>{t('取消编辑')}</StudioButton>
+                    <StudioButton size="small" onClick={handleCancelEditShot}>{t('取消编辑')}</StudioButton>
                   )}
                   <StudioButton size="small" onClick={() => setShowExtraTenFields((v) => !v)}>
                     {showExtraTenFields ? t('收起更多导演参数') : t('展开更多导演参数')}
@@ -1475,18 +1498,26 @@ export function DramaStudioPage() {
 
           {/* Right Column: Fixed Story Bible Assets */}
           <div className="studio-drama-col">
-            <StudioCard title={t('世界观与视觉风格设定')}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <StudioButton variant="primary" loading={draftingBible}
+            <StudioCard
+              title={t('世界观与视觉风格设定')}
+              extra={
+                <StudioButton
+                  size="small"
+                  variant="primary"
+                  loading={draftingBible}
                   disabled={productionBusy || (!activeEpisode?.script_text?.trim() && !sceneIdea.trim())}
-                  onClick={() => void handleDraftBible()}>
+                  onClick={() => void handleDraftBible()}
+                >
                   {t('AI 补全设定')}
                 </StudioButton>
+              }
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <StudioField label={t('世界观设定')}>
                   {(props) => (
                     <StudioTextArea
                       {...props}
-                      rows={2}
+                      rows={3}
                       value={worldSettingInput}
                       onChange={setWorldSettingInput}
                     />
@@ -1496,13 +1527,13 @@ export function DramaStudioPage() {
                   {(props) => (
                     <StudioTextArea
                       {...props}
-                      rows={2}
+                      rows={3}
                       value={styleGuideInput}
                       onChange={setStyleGuideInput}
                     />
                   )}
                 </StudioField>
-                <StudioButton loading={busy} disabled={productionBusy} onClick={() => void handleSaveSeriesMeta()}>
+                <StudioButton size="small" loading={busy} disabled={productionBusy} onClick={() => void handleSaveSeriesMeta()}>
                   {t('保存世界观与风格')}
                 </StudioButton>
               </div>
@@ -1527,7 +1558,7 @@ export function DramaStudioPage() {
                         </StudioButton>
                       </div>
                     ))}
-                    <StudioButton variant="primary" disabled={productionBusy || bibleDrafts.some((draft) => !draft.description.trim())}
+                    <StudioButton size="small" variant="primary" disabled={productionBusy || bibleDrafts.some((draft) => !draft.description.trim())}
                       loading={savingBibleDrafts} onClick={() => void handleSaveBibleDrafts()}>
                       {t('加入固定设定库')}
                     </StudioButton>
@@ -1564,7 +1595,7 @@ export function DramaStudioPage() {
                     <StudioTextArea {...props} rows={2} value={assetDesc} onChange={setAssetDesc} />
                   )}
                 </StudioField>
-                <StudioButton variant="primary" loading={busy} onClick={() => void handleUpsertAsset()}>
+                <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleUpsertAsset()}>
                   {t('锁定并保存设定')}
                 </StudioButton>
 

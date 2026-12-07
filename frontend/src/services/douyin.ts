@@ -85,12 +85,18 @@ export interface DouyinPublishPrepPlan {
   dry_run_command?: string
 }
 
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
 export function getDouyinAdminStatus(): Promise<DouyinStatusReport> {
   return request<DouyinStatusReport>('/admin/integrations/douyin/status')
 }
 
 export function installDouyinCli(): Promise<DouyinStatusReport> {
-  return request<DouyinStatusReport>('/admin/integrations/douyin/install', { method: 'POST' })
+  return request<DouyinStatusReport>('/admin/integrations/douyin/install', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: '{}',
+  })
 }
 
 export function getDouyinUserStatus(): Promise<DouyinStatusReport> {
@@ -100,6 +106,7 @@ export function getDouyinUserStatus(): Promise<DouyinStatusReport> {
 export function beginDouyinAuth(force = false): Promise<DouyinAuthBeginResult> {
   return request<DouyinAuthBeginResult>('/integrations/douyin/auth/begin', {
     method: 'POST',
+    headers: JSON_HEADERS,
     body: JSON.stringify({ force }),
   })
 }
@@ -107,12 +114,16 @@ export function beginDouyinAuth(force = false): Promise<DouyinAuthBeginResult> {
 export function completeDouyinAuth(): Promise<DouyinAuthCompleteResult> {
   return request<DouyinAuthCompleteResult>('/integrations/douyin/auth/complete', {
     method: 'POST',
+    headers: JSON_HEADERS,
+    body: '{}',
   })
 }
 
 export function logoutDouyinAuth(): Promise<{ logged_out: boolean }> {
   return request<{ logged_out: boolean }>('/integrations/douyin/auth/logout', {
     method: 'POST',
+    headers: JSON_HEADERS,
+    body: '{}',
   })
 }
 
@@ -131,6 +142,7 @@ export function listDouyinFavorites(count = 10, cursor = 0): Promise<DouyinVideo
 export function extractDouyinVideoText(itemId: string): Promise<DouyinVideoTextResult> {
   return request<DouyinVideoTextResult>('/integrations/douyin/videos/text', {
     method: 'POST',
+    headers: JSON_HEADERS,
     body: JSON.stringify({ item_id: itemId }),
   })
 }
@@ -138,6 +150,7 @@ export function extractDouyinVideoText(itemId: string): Promise<DouyinVideoTextR
 export function prepareDouyinPublish(input: DouyinPublishPrepInput): Promise<DouyinPublishPrepPlan> {
   return request<DouyinPublishPrepPlan>('/integrations/douyin/publish-prep', {
     method: 'POST',
+    headers: JSON_HEADERS,
     body: JSON.stringify(input),
   })
 }

@@ -87,7 +87,7 @@ describe('Built-in douyin-open-cli UI & Admin Page', () => {
   it('supports QR login flow and importing extracted video transcript into workbench', async () => {
     const onImportText = vi.fn()
     const onClose = vi.fn()
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/integrations/douyin/status')) {
         return Response.json({
@@ -102,6 +102,8 @@ describe('Built-in douyin-open-cli UI & Admin Page', () => {
         })
       }
       if (url.includes('/integrations/douyin/auth/begin')) {
+        const ct = new Headers(init?.headers).get('Content-Type')
+        expect(ct).toBe('application/json')
         return Response.json({
           status: 'pending',
           qr_data_uri: 'data:image/png;base64,AAAA',
