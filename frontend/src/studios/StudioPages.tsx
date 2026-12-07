@@ -14,7 +14,6 @@ interface WorkbenchMeta {
   cover: string
   slotCode: string
   desc: string
-  gradedDrama?: boolean
 }
 
 const WORKBENCH_META: Record<Exclude<StudioDomainNavItem['id'], 'home'>, WorkbenchMeta> = {
@@ -29,10 +28,9 @@ const WORKBENCH_META: Record<Exclude<StudioDomainNavItem['id'], 'home'>, Workben
     desc: '无限节点画布编排、多模型并行出图对比、局部蒙版重绘与分层海报打包导出。',
   },
   drama: {
-    cover: '/brand/scenes/sequence.webp',
+    cover: '/brand/generated/drama-stage.jpg',
     slotCode: 'drama.storyboard_llm',
     desc: '剧本十要素分镜拆解、Story Bible 连续性校验，以及一键推送至多轨时间轴。',
-    gradedDrama: true,
   },
   editor: {
     cover: '/brand/generated/hero-stage.jpg',
@@ -109,11 +107,7 @@ export function StudioHomePage() {
           return (
             <article key={domain.id} className="studio-launchpad-card">
               <div className="studio-launchpad-media">
-                <img
-                  src={meta.cover}
-                  alt={t(domain.label)}
-                  className={meta.gradedDrama ? 'is-drama-graded' : undefined}
-                />
+                <img src={meta.cover} alt={t(domain.label)} />
                 <span className="studio-launchpad-badge">{meta.slotCode}</span>
               </div>
               <div className="studio-launchpad-body">

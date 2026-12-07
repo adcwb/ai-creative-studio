@@ -36,7 +36,7 @@ const STAGE_TABS: readonly StageTabSpec[] = [
   {
     key: 'drama',
     tabLabel: '漫剧工坊',
-    img: '/brand/scenes/sequence.webp',
+    img: '/brand/generated/drama-stage.jpg',
     title: '漫剧工坊 · 十要素分镜拆解与剪辑联动',
     desc: '通过 Eino ADK 与标准 @Skill 对剧本完成连续性校对，一键推入多轨剪辑线。',
     slot: 'drama.storyboard_llm',

@@ -1093,10 +1093,6 @@
   object-fit: cover;
 }
 
-.studio-launchpad-media .is-drama-graded {
-  filter: brightness(0.68) contrast(1.2) saturate(0.9);
-}
-
 .studio-launchpad-badge {
   position: absolute;
   top: 10px;

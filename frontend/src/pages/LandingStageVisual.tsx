@@ -64,7 +64,7 @@ export function LandingStageVisual({
           key={stageKey}
           src={img}
           alt={alt}
-          className={`landing-stage-img${stageKey === 'drama' ? ' is-drama-graded' : ''}`}
+          className="landing-stage-img"
         />
       )}
       <div className="stage-photo-hud" aria-hidden="true">
