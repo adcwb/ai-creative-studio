@@ -10,10 +10,25 @@
   margin-bottom: var(--space-5);
 }
 
+.studio-card-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
 .studio-card-header h2 {
   margin: 0;
   font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--studio-ink);
+}
+
+.studio-card-meta {
+  font-size: var(--text-sm);
+  color: var(--studio-muted);
 }
 
 .studio-card-extra {

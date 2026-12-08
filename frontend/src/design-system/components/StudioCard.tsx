@@ -28,9 +28,9 @@ export function StudioCard({
     >
       {(title || extra) && (
         <div className="studio-card-header">
-          <div>
-            {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+          <div className="studio-card-title-group">
             {title && <h2>{title}</h2>}
+            {eyebrow && <span className="studio-card-meta studio-tabular">{eyebrow}</span>}
           </div>
           {extra && <div className="studio-card-extra">{extra}</div>}
         </div>

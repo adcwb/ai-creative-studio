@@ -1,5 +1,5 @@
-import { Button } from 'antd'
 import { useI18n } from '../../i18n'
+import { StudioButton } from './StudioButton'
 import { StudioDialog } from './StudioDialog'
 import { StudioError } from './StudioError'
 
@@ -37,12 +37,12 @@ export function ConfirmDialog({
         {error && <StudioError className="studio-alert" message={error} />}
       </div>
       <div className="studio-dialog-actions">
-        <Button data-dialog-cancel disabled={busy} onClick={onCancel}>
+        <StudioButton data-dialog-cancel disabled={busy} onClick={onCancel}>
           {cancelLabel ?? t('继续编辑')}
-        </Button>
-        <Button type="primary" loading={busy} disabled={busy} onClick={onConfirm}>
+        </StudioButton>
+        <StudioButton variant="primary" loading={busy} disabled={busy} onClick={onConfirm}>
           {confirmLabel}
-        </Button>
+        </StudioButton>
       </div>
     </StudioDialog>
   )

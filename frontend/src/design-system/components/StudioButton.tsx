@@ -16,6 +16,7 @@ export function StudioButton({
   title,
   active = false,
   'data-testid': dataTestId,
+  'data-dialog-cancel': dataDialogCancel,
 }: {
   children?: ReactNode
   variant?: 'primary' | 'default' | 'danger' | 'text'
@@ -31,11 +32,13 @@ export function StudioButton({
   title?: string
   active?: boolean
   'data-testid'?: string
+  'data-dialog-cancel'?: boolean
 }) {
   return (
     <Button
       className={`studio-button${active ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
       data-testid={dataTestId}
+      data-dialog-cancel={dataDialogCancel ? true : undefined}
       type={
         variant === 'danger'
           ? 'primary'

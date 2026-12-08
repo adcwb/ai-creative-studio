@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandMark } from '../design-system/components/BrandMark'
 import { Icon } from '../design-system/components/Icon'
@@ -152,6 +152,7 @@ export function HomePage() {
   )
   const [stagePaused, setStagePaused] = useState(false)
   const [headerScrolled, setHeaderScrolled] = useState(false)
+  const tabRefs = useRef<Partial<Record<StageTabSpec['key'], HTMLButtonElement | null>>>({})
 
   useEffect(() => {
     const onScroll = () => {
@@ -182,6 +183,19 @@ export function HomePage() {
     setAutoPlay(false)
   }
 
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
+    let nextIdx = -1
+    if (event.key === 'ArrowRight') nextIdx = (currentIdx + 1) % STAGE_TABS.length
+    else if (event.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + STAGE_TABS.length) % STAGE_TABS.length
+    else if (event.key === 'Home') nextIdx = 0
+    else if (event.key === 'End') nextIdx = STAGE_TABS.length - 1
+    if (nextIdx < 0) return
+    event.preventDefault()
+    const nextKey = STAGE_TABS[nextIdx].key
+    handleSelectStage(nextKey)
+    tabRefs.current[nextKey]?.focus()
+  }
+
   const authenticated = Boolean(session?.authenticated)
   const registrationEnabled = session?.registration_enabled !== false
   const showAdmin = canOpenAdminConsole(session)
@@ -189,6 +203,9 @@ export function HomePage() {
 
   return (
     <div className="landing-root">
+      <a href="#landing-main" className="studio-skip-link">
+        {t('跳转至主要内容')}
+      </a>
       <div className="landing-ambient" aria-hidden="true" />
 
       <header className="landing-header" data-scrolled={headerScrolled ? 'true' : 'false'}>
@@ -240,7 +257,7 @@ export function HomePage() {
         </div>
       </header>
 
-      <main className="landing-main">
+      <main id="landing-main" tabIndex={-1} className="landing-main">
         <section className="landing-hero">
           <h1 className="landing-hero-title">
             {t('面向影视与视觉团队的私有化多模态创作中台')}
@@ -258,9 +275,6 @@ export function HomePage() {
                 {t('进入创作工作台')}
               </StudioButton>
             </Link>
-            <a href="#workbenches" className="landing-hero-secondary-link">
-              {t('探索六大工作台')}
-            </a>
           </div>
 
           <div
@@ -284,27 +298,42 @@ export function HomePage() {
               </div>
 
               <div className="landing-stage-tabs" role="tablist" aria-label={t('场景预览')}>
-                {STAGE_TABS.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={item.key === activeStage.key}
-                    className={`landing-stage-tab${item.key === activeStage.key ? ' is-active' : ''}`}
-                    onClick={(event) => {
-                      handleSelectStage(item.key)
-                      event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-                    }}
-                  >
-                    {t(item.tabLabel)}
-                  </button>
-                ))}
+                {STAGE_TABS.map((item, idx) => {
+                  const isActive = item.key === activeStage.key
+                  return (
+                    <button
+                      key={item.key}
+                      ref={(el) => {
+                        tabRefs.current[item.key] = el
+                      }}
+                      id={`landing-tab-${item.key}`}
+                      type="button"
+                      role="tab"
+                      tabIndex={isActive ? 0 : -1}
+                      aria-selected={isActive}
+                      aria-controls={`landing-panel-${item.key}`}
+                      className={`landing-stage-tab${isActive ? ' is-active' : ''}`}
+                      onKeyDown={(event) => handleTabKeyDown(event, idx)}
+                      onClick={(event) => {
+                        handleSelectStage(item.key)
+                        event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+                      }}
+                    >
+                      {t(item.tabLabel)}
+                    </button>
+                  )
+                })}
               </div>
 
               <span className="landing-stage-shortcut">{t('快捷键 ⌘K')}</span>
             </div>
 
-            <div className="landing-stage-body">
+            <div
+              id={`landing-panel-${activeStage.key}`}
+              role="tabpanel"
+              aria-labelledby={`landing-tab-${activeStage.key}`}
+              className="landing-stage-body"
+            >
               <div className="landing-stage-rail">
                 <div className="landing-stage-label" key={`rail-title-${activeStage.key}`}>
                   {t(activeStage.railTitle)}
@@ -312,7 +341,7 @@ export function HomePage() {
                 {activeStage.railItems.map((item, idx) => (
                   <div
                     key={`${activeStage.key}-rail-${idx}`}
-                    className="landing-stage-pill"
+                    className="landing-stage-rail-row"
                     style={{ '--stagger': idx } as Record<string, number>}
                   >
                     <span>{t(item.label)}</span>
@@ -383,84 +412,80 @@ export function HomePage() {
             </p>
           </div>
 
-          <div className="landing-bento-grid">
-            <article className="landing-bento-card is-wide">
-              <div>
+          <div className="landing-workbench-matrix">
+            <article className="landing-workbench-cell is-wide">
+              <div className="landing-workbench-copy">
                 <h3>
                   <Icon name="layers" />
                   <span>{t('无限设计画布 · 节点连线与多模型同台')}</span>
                 </h3>
                 <p>{t('支持参考图拖入、多模型并行出图比较、局部蒙版重绘与分层海报图层包导出。')}</p>
               </div>
-              <div className="landing-bento-visual">
-                <div className="landing-mini-nodes">
-                  <div className="landing-mini-node">
-                    <strong>Prompt Node</strong>
-                    <span>{t('主视觉暗房建筑构图 · 16:9')}</span>
-                  </div>
-                  <div className="landing-mini-node">
-                    <strong>flux-pro</strong>
-                    <span>{t('2K 渲染完成 · 4.2s')}</span>
-                  </div>
-                  <div className="landing-mini-node">
-                    <strong>seedream-4</strong>
-                    <span>{t('局部重绘校验通过')}</span>
-                  </div>
+              <div className="landing-workbench-readout">
+                <div className="landing-readout-row">
+                  <strong>Prompt Node</strong>
+                  <span>{t('主视觉暗房建筑构图 · 16:9')}</span>
+                </div>
+                <div className="landing-readout-row">
+                  <strong>flux-pro</strong>
+                  <span>{t('2K 渲染完成 · 4.2s')}</span>
+                </div>
+                <div className="landing-readout-row">
+                  <strong>seedream-4</strong>
+                  <span>{t('局部重绘校验通过')}</span>
                 </div>
               </div>
             </article>
 
-            <article className="landing-bento-card is-wide">
-              <div>
+            <article className="landing-workbench-cell is-wide">
+              <div className="landing-workbench-copy">
                 <h3>
                   <Icon name="clapper" />
                   <span>{t('漫剧工坊 · Eino ADK 与 @Skill 分镜引擎')}</span>
                 </h3>
                 <p>{t('将长篇剧本与人物设定通过标准 SKILL.md 与 MCP 工具网关，自动拆解为十要素分镜并校验连续性。')}</p>
               </div>
-              <div className="landing-bento-visual">
-                <div className="landing-mini-nodes">
-                  <div className="landing-mini-node">
-                    <strong>@storyboard</strong>
-                    <span>{t('十要素分镜拆解中…')}</span>
-                  </div>
-                  <div className="landing-mini-node">
-                    <strong>Interrupt</strong>
-                    <span>{t('等待主创确认 8 个镜头')}</span>
-                  </div>
-                  <div className="landing-mini-node">
-                    <strong>Push Editor</strong>
-                    <span>{t('一键推入剪辑时间轴')}</span>
-                  </div>
+              <div className="landing-workbench-readout">
+                <div className="landing-readout-row">
+                  <strong>@storyboard</strong>
+                  <span>{t('十要素分镜拆解中…')}</span>
+                </div>
+                <div className="landing-readout-row">
+                  <strong>Interrupt</strong>
+                  <span>{t('等待主创确认 8 个镜头')}</span>
+                </div>
+                <div className="landing-readout-row">
+                  <strong>Push Editor</strong>
+                  <span>{t('一键推入剪辑时间轴')}</span>
                 </div>
               </div>
             </article>
 
-            <article className="landing-bento-card">
-              <div>
+            <article className="landing-workbench-cell">
+              <div className="landing-workbench-copy">
                 <h3>
                   <Icon name="image" />
                   <span>{t('图像创作')}</span>
                 </h3>
                 <p>{t('契约级参数校验，杜绝越界分辨率与静默裁切。')}</p>
               </div>
-              <div className="landing-bento-visual">
-                <div className="landing-mini-node">
+              <div className="landing-workbench-readout">
+                <div className="landing-readout-row">
                   <strong>qwen-image-plus</strong>
                   <span>{t('1:1 · 2K · 4 参考图')}</span>
                 </div>
               </div>
             </article>
 
-            <article className="landing-bento-card">
-              <div>
+            <article className="landing-workbench-cell">
+              <div className="landing-workbench-copy">
                 <h3>
                   <Icon name="timeline" />
                   <span>{t('剪辑合成')}</span>
                 </h3>
                 <p>{t('多轨画面、对白、BGM 自动闪避与 MP4 / 剪映包导出。')}</p>
               </div>
-              <div className="landing-bento-visual">
+              <div className="landing-workbench-readout">
                 <div className="landing-mini-timeline">
                   <div className="landing-mini-track">
                     <div className="landing-mini-clip" style={{ width: '45%' }} />
@@ -473,15 +498,15 @@ export function HomePage() {
               </div>
             </article>
 
-            <article className="landing-bento-card">
-              <div>
+            <article className="landing-workbench-cell">
+              <div className="landing-workbench-copy">
                 <h3>
                   <Icon name="wave" />
                   <span>{t('声音实验室')}</span>
                 </h3>
                 <p>{t('零样本音色克隆、多角色配音台账与字幕导出。')}</p>
               </div>
-              <div className="landing-bento-visual">
+              <div className="landing-workbench-readout">
                 <div className="landing-mini-wave" aria-hidden="true">
                   {WAVE_HEIGHTS.map((height, idx) => (
                     <span key={idx} style={{ height }} />
@@ -490,16 +515,16 @@ export function HomePage() {
               </div>
             </article>
 
-            <article className="landing-bento-card">
-              <div>
+            <article className="landing-workbench-cell">
+              <div className="landing-workbench-copy">
                 <h3>
                   <Icon name="person" />
                   <span>{t('数字人演播厅')}</span>
                 </h3>
                 <p>{t('管理员专控唇形口播、WebRTC 低延迟接管与 OBS 洁净舞台。')}</p>
               </div>
-              <div className="landing-bento-visual">
-                <div className="landing-mini-node">
+              <div className="landing-workbench-readout">
+                <div className="landing-readout-row">
                   <strong>ADM · Live</strong>
                   <span>{t('WebRTC 24ms · OBS 洁净流就绪')}</span>
                 </div>
@@ -518,23 +543,23 @@ export function HomePage() {
 
           <div className="landing-arch-flow">
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('第一层 · 供应商池')}</span>
               <h3>{t('一键同步上游模型')}</h3>
+              <span className="landing-arch-meta">{t('第一层 · 供应商池')}</span>
               <p>{t('自动拉取阿里云百炼、OpenAI、Anthropic、Gemini 与 ComfyUI 模型列表并加密保存密钥。')}</p>
             </div>
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('第二层 · 能力契约')}</span>
               <h3>{t('物理边界强校验')}</h3>
+              <span className="landing-arch-meta">{t('第二层 · 能力契约')}</span>
               <p>{t('为每个模型自动推断或精细声明画幅、时长、字数与参考图上限，拦截无效入队请求。')}</p>
             </div>
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('第三层 · 业务槽位')}</span>
               <h3>{t('热切换与主备回退')}</h3>
+              <span className="landing-arch-meta">{t('第三层 · 业务槽位')}</span>
               <p>{t('按业务用途绑定主选与候选模型，随时在后台零停机切换底层引擎。')}</p>
             </div>
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('第四层 · 租约队列')}</span>
               <h3>{t('防重放与全链路审计')}</h3>
+              <span className="landing-arch-meta">{t('第四层 · 租约队列')}</span>
               <p>{t('PostgreSQL 单事务任务租约保障高并发不丢失，全部管理变更写入审计台账。')}</p>
             </div>
           </div>

@@ -32,6 +32,7 @@ export function CommandPalette({
   const toggleAssetDrawer = useShellStore((state) => state.toggleAssetDrawer)
   const openCopilotWithSkill = useShellStore((state) => state.openCopilotWithSkill)
   const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
   const [skills, setSkills] = useState<SkillItem[]>([])
 
   useEffect(() => {
@@ -132,12 +133,35 @@ export function CommandPalette({
     )
   }, [commands, query])
 
+  const safeActiveIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1
+
   return (
     <StudioDialog title={t('全局指令与技能面板')} onClose={onClose} width={560}>
-      <div className="studio-dialog-body">
+      <div
+        className="studio-dialog-body"
+        onKeyDown={(event) => {
+          if (filtered.length === 0) return
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setActiveIndex((prev) => (prev + 1) % filtered.length)
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length)
+          } else if (event.key === 'Enter' && safeActiveIndex >= 0) {
+            const target = filtered[safeActiveIndex]
+            if (target) {
+              event.preventDefault()
+              target.run()
+            }
+          }
+        }}
+      >
         <StudioInput
           value={query}
-          onChange={setQuery}
+          onChange={(val) => {
+            setQuery(val)
+            setActiveIndex(0)
+          }}
           placeholder={t('搜索页面、操作或 @Skill…')}
           aria-label={t('搜索页面、操作或 @Skill…')}
         />
@@ -147,17 +171,24 @@ export function CommandPalette({
               {t('无匹配指令')}
             </p>
           ) : (
-            filtered.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="cmdk-item"
-                onClick={item.run}
-              >
-                <span>{item.label}</span>
-                <StudioTag>{item.category}</StudioTag>
-              </button>
-            ))
+            filtered.map((item, idx) => {
+              const isSelected = idx === safeActiveIndex
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  data-active={isSelected ? 'true' : undefined}
+                  className="cmdk-item"
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={item.run}
+                >
+                  <span>{item.label}</span>
+                  <StudioTag>{item.category}</StudioTag>
+                </button>
+              )
+            })
           )}
         </div>
       </div>

@@ -39,15 +39,15 @@
   --studio-shadow-dialog: 0 20px 64px rgb(0 0 0 / 65%);
   --studio-font-sans: "Inter Variable", "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --studio-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --text-2xs: 11px;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-md: 15px;
-  --text-lg: 16px;
-  --text-xl: 18px;
-  --text-2xl: 20px;
-  --text-3xl: 24px;
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.25rem;
+  --text-3xl: 1.5rem;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -164,7 +164,12 @@ h3 {
   text-wrap: balance;
 }
 
+p {
+  text-wrap: pretty;
+}
+
 .studio-tabular,
+.studio-mono,
 [data-tabular="true"],
 code,
 pre,
@@ -240,15 +245,57 @@ code {
 .language-picker select:where(:not([class*="ant-"])) {
   width: auto;
   min-width: 96px;
-  height: 28px;
-  padding: 0 26px 0 10px;
+  min-block-size: 30px;
+  padding: 4px 26px 4px 10px;
   font-size: var(--text-xs);
-  line-height: 26px;
+  line-height: 1.4;
   border: 1px solid var(--studio-hairline);
   border-radius: var(--radius-sm);
   background: var(--studio-surface-2);
   color: var(--studio-ink);
   cursor: pointer;
+}
+
+.studio-skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 1200;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--studio-accent);
+  background: var(--studio-surface-2);
+  color: var(--studio-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--studio-shadow-card);
+}
+
+.studio-skip-link:where(:not(:focus-visible, :active)) {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .panel,
+  .studio-card,
+  .studio-rail-btn.is-active,
+  .admin-nav-link.is-active {
+    border-color: CanvasText;
+  }
 }
 
 .language-picker select:where(:not([class*="ant-"])):hover {

@@ -95,6 +95,9 @@ function AuthPageInner({
 
   return (
     <div className="auth-page">
+      <a href="#auth-main" className="studio-skip-link">
+        {t('跳转至主要内容')}
+      </a>
       <header className="auth-topbar">
         <div className="auth-topbar-inner">
           {inRouter ? (
@@ -123,7 +126,7 @@ function AuthPageInner({
         </div>
       </header>
 
-      <main className="auth-canvas">
+      <main id="auth-main" tabIndex={-1} className="auth-canvas">
         <img
           src="/brand/generated/login-backdrop.jpg"
           alt=""

@@ -118,7 +118,7 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
             style={{
               padding: '4px 6px',
               borderRadius: 6,
-              background: 'var(--studio-bg)',
+              background: 'var(--studio-canvas)',
               marginBottom: 6,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -296,7 +296,7 @@ export function StickyNoteNode({ id, data }: NodeProps<CanvasFlowNode>) {
           width: '100%',
           resize: 'vertical',
           borderRadius: 6,
-          border: '1px solid var(--studio-border)',
+          border: '1px solid var(--studio-hairline)',
           background: 'transparent',
           color: 'inherit',
           padding: 6,

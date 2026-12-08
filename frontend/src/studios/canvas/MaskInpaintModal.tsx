@@ -110,8 +110,8 @@ export function MaskInpaintModal({
             marginInline: 'auto',
             aspectRatio: size ? `${size.width} / ${size.height}` : '16 / 9',
             borderRadius: 8,
-            border: '1px solid var(--studio-border)',
-            background: '#111827',
+            border: '1px solid var(--studio-hairline)',
+            background: 'var(--studio-canvas)',
             overflow: 'hidden',
           }}
         >

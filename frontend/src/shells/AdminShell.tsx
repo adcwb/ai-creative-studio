@@ -146,6 +146,9 @@ export function AdminShell() {
 
   return (
     <div className="admin-shell-frame" data-shell="admin">
+      <a href="#admin-main-content" className="studio-skip-link">
+        {t('跳转至主要内容')}
+      </a>
       <header className="studio-topbar">
         <div className="studio-topbar-left">
           <Link className="studio-brand" to="/admin/iam/departments">
@@ -259,7 +262,7 @@ export function AdminShell() {
                 )
                 const panelId = `admin-tree-panel-${group.key}`
                 return (
-                  <section key={group.key} className="admin-tree-group" role="treeitem" aria-expanded={isExpanded}>
+                  <section key={group.key} className="admin-tree-group" role="group" aria-label={t(group.label)}>
                     <button
                       type="button"
                       className={`admin-tree-toggle${hasActiveChild ? ' has-active' : ''}`}
@@ -300,7 +303,7 @@ export function AdminShell() {
           </aside>
         )}
 
-        <main className="admin-content">
+        <main id="admin-main-content" tabIndex={-1} className="admin-content">
           <Outlet />
         </main>
       </div>

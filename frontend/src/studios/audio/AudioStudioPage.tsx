@@ -703,7 +703,7 @@ export function AudioStudioPage() {
                       flexDirection: 'column',
                       gap: 8,
                       padding: 12,
-                      border: '1px solid var(--studio-border)',
+                      border: '1px solid var(--studio-hairline)',
                       borderRadius: 8,
                     }}
                   >
@@ -959,7 +959,7 @@ export function AudioStudioPage() {
                     key={seg.id}
                     style={{
                       padding: 12,
-                      border: '1px solid var(--studio-border)',
+                      border: '1px solid var(--studio-hairline)',
                       borderRadius: 8,
                     }}
                   >
@@ -999,7 +999,7 @@ export function AudioStudioPage() {
                   </div>
                 ))}
                 {subtitlePreview && (
-                  <pre className="studio-mono" style={{ padding: 12, border: '1px solid var(--studio-border)', borderRadius: 8 }}>
+                  <pre className="studio-mono" style={{ padding: 12, border: '1px solid var(--studio-hairline)', borderRadius: 8 }}>
                     {subtitlePreview.text}
                   </pre>
                 )}

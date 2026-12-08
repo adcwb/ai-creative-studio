@@ -977,17 +977,8 @@ export function ImageStudioPage() {
 
             {reuseWarnings.length > 0 && (
               <div
+                className="studio-image-reuse-warn"
                 data-testid="image-reuse-warnings"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--studio-warn, #d97706)',
-                  background: 'var(--studio-surface-2)',
-                  fontSize: 12,
-                }}
               >
                 {reuseWarnings.map((w, idx) => (
                   <div key={idx}>{w}</div>

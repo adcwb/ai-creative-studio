@@ -598,7 +598,7 @@ export function AvatarStudioPage() {
               <StudioTag>{`${t('Peer 状态')}: ${rtcConnState}`}</StudioTag>
             </div>
             {rtcState && (
-              <div style={{ padding: 12, border: '1px solid var(--studio-border)', borderRadius: 8 }}>
+              <div style={{ padding: 12, border: '1px solid var(--studio-hairline)', borderRadius: 8 }}>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                   <StudioTag tone="success">{`${t('已协商通道')}: ${rtcState.session_id}`}</StudioTag>
                   <StudioTag>{rtcState.vad}</StudioTag>

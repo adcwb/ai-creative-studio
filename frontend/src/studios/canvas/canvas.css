@@ -143,8 +143,8 @@
 }
 
 .studio-canvas-node.is-sticky {
-  background: color-mix(in srgb, #faad14 14%, var(--studio-surface-1));
-  border-color: color-mix(in srgb, #faad14 45%, var(--studio-hairline));
+  background: color-mix(in oklab, #faad14 14%, var(--studio-surface-1));
+  border-color: color-mix(in oklab, #faad14 45%, var(--studio-hairline));
 }
 
 .studio-canvas-node-head {

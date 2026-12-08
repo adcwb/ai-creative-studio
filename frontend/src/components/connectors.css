@@ -214,7 +214,7 @@
   border-color: var(--studio-border-strong);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .connector-hub-grid {
     grid-template-columns: 1fr;
   }

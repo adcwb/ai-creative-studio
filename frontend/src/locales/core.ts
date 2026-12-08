@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   '删除': 'Delete',
   '搜索': 'Search',
   '重置': 'Reset',
+  '跳转至主要内容': 'Skip to main content',
   '继续编辑': 'Continue editing',
   '语言': 'Language',
   '界面语言': 'Interface language',

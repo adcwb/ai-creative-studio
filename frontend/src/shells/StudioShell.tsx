@@ -113,6 +113,9 @@ export function StudioShell() {
 
   return (
     <div className="studio-shell-frame" data-shell="studio">
+      <a href="#studio-main-stage" className="studio-skip-link">
+        {t('跳转至主要内容')}
+      </a>
       <header className="studio-topbar">
         <div className="studio-topbar-left">
           <Link className="studio-brand" to="/studio">
@@ -133,7 +136,7 @@ export function StudioShell() {
               onChange={(next) => selectWorkspace(user.id, next)}
             />
           </div>
-          <span className="studio-route-pill">
+          <span className="studio-route-indicator">
             <span className="studio-route-dot" aria-hidden="true" />
             <span>{t(currentDomain.label)}</span>
           </span>
@@ -266,7 +269,7 @@ export function StudioShell() {
           id="studio-workspace-split"
         >
           <Panel id="studio-main-panel" defaultSize="74%" minSize="45%">
-            <main className="studio-main-stage" id="studio-main-stage">
+            <main className="studio-main-stage" id="studio-main-stage" tabIndex={-1}>
               <Outlet context={{ activeWorkspace }} />
             </main>
           </Panel>

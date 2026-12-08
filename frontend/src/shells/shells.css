@@ -71,15 +71,13 @@
   width: 100%;
 }
 
-.studio-route-pill {
+.studio-route-indicator {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--studio-surface-2);
-  border: 1px solid var(--studio-hairline);
+  gap: 7px;
+  padding: 2px 4px;
   font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--studio-ink);
   white-space: nowrap;
 }
@@ -95,12 +93,14 @@
 .studio-cmdk-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  height: 28px;
-  padding: 0 10px;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 240px;
+  min-block-size: 30px;
+  padding: 3px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--studio-hairline);
-  background: var(--studio-surface-2);
+  background: var(--studio-surface-input);
   color: var(--studio-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -696,7 +696,7 @@
   z-index: 20;
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  background: color-mix(in srgb, var(--brand-canvas) 72%, transparent);
+  background: color-mix(in oklab, var(--brand-canvas) 72%, transparent);
   border-bottom: 1px solid transparent;
 }
 
@@ -765,8 +765,8 @@
     radial-gradient(50% 60% at 75% 45%, var(--brand-glow-a), transparent 70%),
     linear-gradient(
       120deg,
-      color-mix(in srgb, var(--brand-canvas) 90%, transparent) 0%,
-      color-mix(in srgb, var(--brand-canvas) 68%, transparent) 100%
+      color-mix(in oklab, var(--brand-canvas) 90%, transparent) 0%,
+      color-mix(in oklab, var(--brand-canvas) 68%, transparent) 100%
     );
   pointer-events: none;
 }
@@ -827,6 +827,7 @@
 .auth-glass-card.studio-card {
   border-radius: 18px;
   border: 1px solid var(--brand-border-strong);
+  border-top-color: color-mix(in oklab, var(--brand-ink) 20%, var(--brand-border-strong));
   background: var(--brand-elevated);
   backdrop-filter: blur(26px);
   -webkit-backdrop-filter: blur(26px);
@@ -834,7 +835,10 @@
 }
 
 .auth-home-link {
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 30px;
+  font-size: var(--text-xs);
   color: var(--brand-muted);
   text-decoration: none;
   padding: 4px 10px;
@@ -891,7 +895,9 @@
   text-align: left;
 }
 
-.cmdk-item:hover {
+.cmdk-item:hover,
+.cmdk-item[data-active='true'],
+.cmdk-item[aria-selected='true'] {
   border-color: var(--studio-accent);
   background: var(--studio-surface-2);
 }
@@ -900,7 +906,8 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 10px;
+  min-block-size: 30px;
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--studio-hairline);
   background: var(--studio-surface-2);
@@ -959,13 +966,29 @@
   padding: var(--space-3);
   border: 1px solid var(--studio-hairline);
   border-radius: var(--radius-md);
+  background: var(--studio-canvas);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.studio-director-turn {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--studio-hairline);
+}
+.studio-director-turn:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
 .studio-director-user {
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--studio-surface-2);
+  font-size: var(--text-sm);
+}
+.studio-director-reply {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--studio-accent);
+  font-size: var(--text-sm);
+  line-height: 1.65;
 }
 .studio-director-composer,
 .studio-director-actions {
@@ -1051,12 +1074,25 @@
   flex-direction: column;
   border-radius: var(--radius-lg);
   border: 1px solid var(--studio-hairline);
+  border-top-color: color-mix(in oklab, var(--studio-ink) 14%, var(--studio-hairline));
   background: var(--studio-surface-1);
   overflow: hidden;
   transition:
     border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.admin-content .ant-table-wrapper {
+  border: 1px solid var(--studio-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.admin-content .ant-table-thead > tr > th {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--studio-muted);
 }
 
 .studio-launchpad-card:hover {

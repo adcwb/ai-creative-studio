@@ -87,6 +87,11 @@
   transform: translate3d(0, -1px, 0);
 }
 
+.studio-image-task-card.is-selected {
+  border-color: var(--studio-accent);
+  box-shadow: 0 0 0 1px var(--studio-accent);
+}
+
 .studio-image-thumb-btn {
   position: relative;
   display: block;
@@ -221,6 +226,18 @@
 .studio-image-ref-zone.is-drop-active {
   border-color: var(--studio-accent);
   box-shadow: inset 0 0 0 1px var(--studio-accent);
+}
+
+.studio-image-reuse-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--studio-tally-border);
+  background: var(--studio-tally-bg);
+  color: var(--studio-tally-text);
+  font-size: var(--text-xs);
 }
 
 .studio-image-unrenderable {

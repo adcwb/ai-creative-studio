@@ -34,7 +34,7 @@ export function StudioError({
       className={`studio-error${className ? ` ${className}` : ''}`}
       type="error"
       role="alert"
-      showIcon={false}
+      showIcon
       title={guidance ? guidance.title : text}
       description={
         extra ? (

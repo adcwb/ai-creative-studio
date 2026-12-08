@@ -1022,24 +1022,24 @@ export function DramaStudioPage() {
         />
       ) : (
         <>
-          <div className="studio-drama-stepper">
-            <div className={`studio-drama-step${activeSeriesId ? ' is-done' : ''}`}>
-              <StudioTag>01</StudioTag>
+          <ol className="studio-drama-stepper">
+            <li className={`studio-drama-step${activeSeriesId ? ' is-done' : ''}`}>
+              <span className="studio-drama-step-num studio-tabular">1</span>
               <span>{t('场景灵感创意')}</span>
-            </div>
-            <div className={`studio-drama-step${activeEpisodeId ? ' is-done' : ''}`}>
-              <StudioTag>02</StudioTag>
+            </li>
+            <li className={`studio-drama-step${activeEpisodeId ? ' is-done' : ''}`}>
+              <span className="studio-drama-step-num studio-tabular">2</span>
               <span>{t('AI 剧本与角色设定')}</span>
-            </div>
-            <div className={`studio-drama-step${shots.length > 0 ? ' is-done' : ''}`}>
-              <StudioTag>03</StudioTag>
+            </li>
+            <li className={`studio-drama-step${shots.length > 0 ? ' is-done' : ''}`}>
+              <span className="studio-drama-step-num studio-tabular">3</span>
               <span>{t('十要素分镜板')}</span>
-            </div>
-            <div className={`studio-drama-step${conflicts?.length === 0 ? ' is-done' : ''}`}>
-              <StudioTag>04</StudioTag>
+            </li>
+            <li className={`studio-drama-step${conflicts?.length === 0 ? ' is-done' : ''}`}>
+              <span className="studio-drama-step-num studio-tabular">4</span>
               <span>{t('连续性检查与剪辑')}</span>
-            </div>
-          </div>
+            </li>
+          </ol>
 
           <section className="studio-drama-ai-card" data-testid="drama-llm-scene-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -1125,7 +1125,7 @@ export function DramaStudioPage() {
                     </StudioTag>
                     <span>{run.kind}</span>
                     {run.prompt_summary && <span style={{ color: 'var(--studio-muted)' }}>{run.prompt_summary}</span>}
-                    {run.error_message && <span style={{ color: '#f87171' }}>{run.error_message}</span>}
+                    {run.error_message && <span style={{ color: 'var(--studio-danger-text)' }}>{run.error_message}</span>}
                   </div>
                 ))}
               </div>
@@ -1475,7 +1475,7 @@ export function DramaStudioPage() {
                                   )}
                                 </div>
                                 {cand.error_message && (
-                                  <div style={{ fontSize: 12, color: '#f87171' }}>{cand.error_message}</div>
+                                  <div style={{ fontSize: 12, color: 'var(--studio-danger-text)' }}>{cand.error_message}</div>
                                 )}
                                 {cand.media_url && isLegacyS3Url(cand.media_url) && (
                                   <div style={{ fontSize: 11, color: 'var(--studio-muted)' }}>

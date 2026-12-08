@@ -142,7 +142,8 @@ export function WaveformPreview({ seed, audioUrl, durationMs = 2400 }: WaveformP
         gap: 10,
         padding: '6px 8px',
         borderRadius: 6,
-        background: 'var(--studio-bg)',
+        background: 'var(--studio-canvas)',
+        border: '1px solid var(--studio-hairline)',
       }}
     >
       <canvas

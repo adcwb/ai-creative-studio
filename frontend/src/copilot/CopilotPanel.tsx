@@ -219,13 +219,17 @@ export function CopilotPanel({
         <div className="studio-form-stack studio-scroll-panel studio-director-log"
           data-testid="copilot-output-log" role="log" aria-label={t('AI 导演')} tabIndex={0}>
           {runs.map((run) => (
-            <div className="studio-form-stack" key={run.id}>
+            <div className="studio-form-stack studio-director-turn" key={run.id}>
               <div className="studio-director-user">{run.prompt}</div>
-              {run.output_text && <div>{run.output_text}</div>}
+              {run.output_text && <div className="studio-director-reply">{run.output_text}</div>}
               {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
             </div>
           ))}
-          {streamEvents.filter((ev) => ev.type === 'token').map((ev) => ev.text).join('')}
+          {streamEvents.length > 0 && (
+            <div className="studio-director-reply">
+              {streamEvents.filter((ev) => ev.type === 'token').map((ev) => ev.text).join('')}
+            </div>
+          )}
           <div ref={logEnd} />
         </div>
       )}

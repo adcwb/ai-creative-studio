@@ -88,6 +88,9 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .studio-drama-step {
@@ -96,7 +99,7 @@
   border: 1px solid var(--studio-hairline);
   background: var(--studio-surface-1);
   color: var(--studio-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -106,11 +109,31 @@
     background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.studio-drama-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 20px;
+  min-block-size: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--studio-hairline);
+  background: var(--studio-surface-2);
+  color: var(--studio-muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
 .studio-drama-step.is-done {
   border-color: var(--studio-accent);
   background: var(--studio-surface-2);
   color: var(--studio-ink);
   font-weight: 500;
+}
+
+.studio-drama-step.is-done .studio-drama-step-num {
+  border-color: var(--studio-accent);
+  background: var(--studio-accent);
+  color: var(--studio-on-accent);
 }
 
 .studio-drama-ai-card {
@@ -222,7 +245,7 @@
   border-color: var(--studio-accent);
   border-left-color: var(--studio-accent);
   background: var(--studio-surface-2);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--studio-accent) 45%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--studio-accent) 45%, transparent);
 }
 
 .studio-para-head {
