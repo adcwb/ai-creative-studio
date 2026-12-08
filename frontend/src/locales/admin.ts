@@ -325,6 +325,34 @@ const messages: Record<string, string> = {
   '已打通平台能力矩阵': 'Integrated Platform Capabilities',
   '创作端用户可通过顶部「抖音连接」、漫剧工坊「抖音文案导入」与剪辑台「抖音发布衔接」直接调用已隔离的个人抖音授权目录；AI 导演内置 @douyin-assistant 技能也可直接拉取账号作品与官方逐字稿。':
     'Creators can use Topbar "Douyin Connect", Drama Studio "Import Douyin Script", and Editor Studio "Douyin Publish Prep" via isolated per-user auth directories; AI Director @douyin-assistant also reads works and transcripts.',
+  '飞书官方 CLI 二进制路径覆盖 (FEISHU_CLI_BIN)': 'Feishu Official CLI Binary Override (FEISHU_CLI_BIN)',
+  '可选：留空时自动使用管理后台安装的 @larksuite/cli (lark-cli) 或系统 PATH。':
+    'Optional: leave blank to use @larksuite/cli (lark-cli) installed via Admin Console or system PATH.',
+  '小红书 CLI 二进制路径覆盖 (XHS_CLI_BIN)': 'Xiaohongshu CLI Binary Override (XHS_CLI_BIN)',
+  '可选：留空时自动使用受管 Python venv 中的 xiaohongshu-cli (xhs) 或系统 PATH。':
+    'Optional: leave blank to use xiaohongshu-cli (xhs) inside managed Python venv or system PATH.',
+  '连接器与 CLI 运维': 'Connectors & CLI Ops',
+  'CLI 部署就绪': 'CLI Deployed',
+  '已停用': 'Disabled',
+  '二进制路径覆盖已保存': 'Binary override saved',
+  '统一维护抖音、飞书与小红书等外部平台 CLI 驱动的安装、升级、路径覆盖、启停开关与多租户授权隔离。':
+    'Install, upgrade, override paths, toggle, and isolate multi-tenant auth for Douyin, Feishu, and Xiaohongshu CLIs.',
+  '打开连接器调试台': 'Open Connector Debugger',
+  '连接器运维概览': 'Connector Operations Summary',
+  '已注册连接器': 'Registered Connectors',
+  '已安装 CLI': 'Installed CLIs',
+  '已启用平台': 'Enabled Platforms',
+  '可升级版本': 'Updates Available',
+  '可升级': 'Update',
+  '启用连接器': 'Enable Connector',
+  '安装方式': 'Install Method',
+  '当前 / 最新发布版本': 'Installed / Latest Version',
+  '凭据隔离模式': 'Credential Isolation Mode',
+  '配套 Agent Skill': 'Bundled Agent Skill',
+  '二进制路径覆盖': 'Binary Override Path',
+  '测试与授权调试': 'Test & Auth Debug',
+  '检查并升级 CLI': 'Check & Upgrade CLI',
+  '一键安装 CLI': 'One-Click Install CLI',
 }
 
 export default messages

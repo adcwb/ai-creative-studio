@@ -36,6 +36,7 @@ export type IconName =
   | 'sidebar'
   | 'moon'
   | 'sun'
+  | 'plug'
 
 const paths: Record<IconName, string> = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
@@ -75,6 +76,7 @@ const paths: Record<IconName, string> = {
   sidebar: 'M3 4h18v16H3zM15 4v16',
   moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z',
   sun: 'M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  plug: 'M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8Z',
 }
 
 export function Icon({ name, className = '' }: { name: IconName; className?: string }) {

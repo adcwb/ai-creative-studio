@@ -1,6 +1,4 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { DouyinBridgeModal } from '../components/DouyinBridgeModal'
 import { Icon } from '../design-system/components/Icon'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioTag } from '../design-system/components/StudioTag'
@@ -16,7 +14,10 @@ interface WorkbenchMeta {
   desc: string
 }
 
-const WORKBENCH_META: Record<Exclude<StudioDomainNavItem['id'], 'home'>, WorkbenchMeta> = {
+const WORKBENCH_META: Record<
+  Exclude<StudioDomainNavItem['id'], 'home' | 'connectors'>,
+  WorkbenchMeta
+> = {
   image: {
     cover: '/brand/generated/image-stage.jpg',
     slotCode: 'image.hero_render',
@@ -53,11 +54,13 @@ export function StudioHomePage() {
   const { t } = useI18n()
   const session = useSessionStore((state) => state.session)
   const toggleAssetDrawer = useShellStore((state) => state.toggleAssetDrawer)
-  const [douyinOpen, setDouyinOpen] = useState(false)
 
   const domains = visibleStudioDomains(session).filter(
-    (item): item is StudioDomainNavItem & { id: Exclude<StudioDomainNavItem['id'], 'home'> } =>
-      item.id !== 'home',
+    (
+      item,
+    ): item is StudioDomainNavItem & {
+      id: Exclude<StudioDomainNavItem['id'], 'home' | 'connectors'>
+    } => item.id !== 'home' && item.id !== 'connectors',
   )
 
   return (
@@ -68,13 +71,14 @@ export function StudioHomePage() {
           <p>{t('从左侧 56px 图标轨或 ⌘K 快速进入专业创作域，右侧可随时呼出 AI 导演与参数检查器。')}</p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <StudioTag tone="success">{t('全功能工作台就绪')}</StudioTag>
           <StudioButton size="small" onClick={toggleAssetDrawer}>
             {t('企业资产抽屉')}
           </StudioButton>
-          <StudioButton size="small" variant="primary" onClick={() => setDouyinOpen(true)}>
-            {t('抖音账号衔接')}
-          </StudioButton>
+          <Link to="/studio/connectors">
+            <StudioButton size="small" variant="primary" icon={<Icon name="plug" />}>
+              {t('连接器中心')}
+            </StudioButton>
+          </Link>
         </div>
       </header>
 
@@ -96,8 +100,12 @@ export function StudioHomePage() {
           </strong>
         </div>
         <div className="studio-stat-cell">
-          <span className="studio-stat-label">{t('抖音 CLI 生态')}</span>
-          <strong className="studio-stat-value">{t('扫码授权 & 文案同步')}</strong>
+          <span className="studio-stat-label">{t('生态连接器')}</span>
+          <strong className="studio-stat-value">
+            <Link to="/studio/connectors" style={{ color: 'inherit', textDecoration: 'none' }}>
+              {t('抖音 · 飞书 · 小红书')}
+            </Link>
+          </strong>
         </div>
       </section>
 
@@ -108,7 +116,6 @@ export function StudioHomePage() {
             <article key={domain.id} className="studio-launchpad-card">
               <div className="studio-launchpad-media">
                 <img src={meta.cover} alt={t(domain.label)} />
-                <span className="studio-launchpad-badge">{meta.slotCode}</span>
               </div>
               <div className="studio-launchpad-body">
                 <div className="studio-launchpad-head">
@@ -120,8 +127,8 @@ export function StudioHomePage() {
                 </div>
                 <p className="studio-launchpad-desc">{t(meta.desc)}</p>
                 <div className="studio-launchpad-foot">
-                  <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-                    {t('支持 AI 导演联动')}
+                  <span className="studio-tabular" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                    {meta.slotCode}
                   </span>
                   <Link to={domain.path}>
                     <StudioButton size="small" variant="primary">
@@ -134,8 +141,6 @@ export function StudioHomePage() {
           )
         })}
       </div>
-
-      <DouyinBridgeModal open={douyinOpen} onClose={() => setDouyinOpen(false)} />
     </div>
   )
 }

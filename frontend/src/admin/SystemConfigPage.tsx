@@ -148,6 +148,16 @@ const FIELD_METADATA: Record<string, FieldMeta> = {
     hint: '可选：留空时自动使用平台内置下载或系统 PATH 中的 douyin-open-cli。',
     placeholder: '/usr/local/bin/douyin-open-cli',
   },
+  FEISHU_CLI_BIN: {
+    label: '飞书官方 CLI 二进制路径覆盖 (FEISHU_CLI_BIN)',
+    hint: '可选：留空时自动使用管理后台安装的 @larksuite/cli (lark-cli) 或系统 PATH。',
+    placeholder: '/usr/local/bin/lark-cli',
+  },
+  XHS_CLI_BIN: {
+    label: '小红书 CLI 二进制路径覆盖 (XHS_CLI_BIN)',
+    hint: '可选：留空时自动使用受管 Python venv 中的 xiaohongshu-cli (xhs) 或系统 PATH。',
+    placeholder: '/usr/local/bin/xhs',
+  },
   STUDIO_CONFIG_FILE: {
     label: '配置文件持久化路径 (STUDIO_CONFIG_FILE)',
     hint: '由部署环境变量只读控制，保存的配置将原子写入此文件。',
@@ -221,6 +231,8 @@ const SECTION_CONFIG: Array<{ key: string; title: string; eyebrow: string; keys:
       'TRACE_MODE',
       'TRACE_JSON_PATH',
       'DOUYIN_CLI_BIN',
+      'FEISHU_CLI_BIN',
+      'XHS_CLI_BIN',
       'STUDIO_CONFIG_FILE',
       'STUDIO_KEK_FILE',
       'STUDIO_KEK_BASE64',

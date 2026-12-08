@@ -90,6 +90,8 @@ body {
   background: var(--studio-canvas);
   color: var(--studio-ink);
   font-family: var(--studio-font-sans);
+  scrollbar-width: thin;
+  scrollbar-color: var(--studio-border-strong) transparent;
 }
 
 button,
@@ -110,7 +112,11 @@ button:where(:not([class*="ant-"])) {
   background: var(--studio-surface-1);
   color: var(--studio-ink);
   padding: 8px 12px;
-  transition: background 150ms, border-color 150ms, box-shadow 150ms;
+  transition:
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button:where(:not([class*="ant-"])):hover:not(:disabled) {

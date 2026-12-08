@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/connectorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/connector"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/douyin"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 )
@@ -520,6 +522,252 @@ func handleDouyinPublishPrep(svc *douyinapp.Service) http.HandlerFunc {
 		res, err := svc.PreparePublish(r.Context(), subj, body)
 		if err != nil {
 			writeDouyinError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func requireConnectorService(w http.ResponseWriter, svc *connectorapp.Service) bool {
+	if svc != nil {
+		return true
+	}
+	WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "统一连接器服务尚未初始化")
+	return false
+}
+
+func writeConnectorError(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	var cErr *connector.Error
+	if errors.As(err, &cErr) {
+		status := cErr.HTTPStatus
+		if status < 400 || status > 599 {
+			status = http.StatusBadRequest
+		}
+		WriteFieldError(w, status, cErr.Code, cErr.Message, cErr.Field)
+		return
+	}
+	var iamErr *iam.Error
+	if errors.As(err, &iamErr) {
+		writeIAMError(w, err)
+		return
+	}
+	WriteError(w, http.StatusInternalServerError, "storage_error", "连接器服务处理失败")
+}
+
+func handleListAdminConnectors(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListAdminConnectors(r.Context(), subj)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleInstallConnector(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		res, err := svc.InstallConnector(r.Context(), subj, r.PathValue("code"))
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleUpdateConnectorConfig(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body connector.UpdateConfigInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.UpdateConnectorConfig(r.Context(), subj, r.PathValue("code"), body)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleListUserConnectors(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListUserConnectors(r.Context(), subj)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleConnectorAuthBegin(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body connector.AuthBeginInput
+		if r.ContentLength > 0 {
+			if !DecodeJSON(w, r, &body) {
+				return
+			}
+		}
+		res, err := svc.BeginAuth(r.Context(), subj, r.PathValue("code"), body)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleConnectorAuthComplete(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		res, err := svc.CompleteAuth(r.Context(), subj, r.PathValue("code"))
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleConnectorAuthLogout(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.Logout(r.Context(), subj, r.PathValue("code")); err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"logged_out": true})
+	}
+}
+
+func handleConnectorListResources(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		q := connector.ResourceQuery{
+			Kind:   r.URL.Query().Get("kind"),
+			Query:  r.URL.Query().Get("query"),
+			Count:  parseIntQuery(r, "count", 10),
+			Cursor: r.URL.Query().Get("cursor"),
+		}
+		res, err := svc.ListResources(r.Context(), subj, r.PathValue("code"), q)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleConnectorReadResource(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		}
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.ReadResource(r.Context(), subj, r.PathValue("code"), body.ID, body.Kind)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func handleConnectorPublishPrep(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireConnectorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body connector.PublishPrepInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.PreparePublish(r.Context(), subj, r.PathValue("code"), body)
+		if err != nil {
+			writeConnectorError(w, err)
 			return
 		}
 		WriteJSON(w, http.StatusOK, res)

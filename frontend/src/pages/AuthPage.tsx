@@ -134,23 +134,18 @@ function AuthPageInner({
 
         <div className="auth-container">
           <div>
-            <span className="auth-kicker">
-              <span className="auth-kicker-dot" aria-hidden="true" />
-              <span>{t('映创 · 企业级私有 AI 创作平台')}</span>
-            </span>
-
             <h1 className="auth-hero-title">{t('暗房沉静聚焦，日光通透明朗')}</h1>
 
             <p className="auth-hero-copy">
               {t('员工仅通过注册页自主注册，后台不提供批量导入或代建账号')}
             </p>
 
-            <div className="auth-points-grid">
-              <div className="auth-point-card">
+            <div className="auth-points-list">
+              <div className="auth-point-item">
                 <strong>{t('四层模型自动同步')}</strong>
                 <span>{t('供应商一键拉取上游可用模型并推断能力契约')}</span>
               </div>
-              <div className="auth-point-card">
+              <div className="auth-point-item">
                 <strong>{t('五级企业资产隔离')}</strong>
                 <span>{t('个人、项目组与部门权限边界严格受控')}</span>
               </div>

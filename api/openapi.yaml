@@ -1329,6 +1329,146 @@ paths:
         "200":
           description: Formatted publish preparation plan
 
+  /api/v1/admin/connectors:
+    get:
+      tags: [Agentic]
+      operationId: listAdminConnectors
+      summary: List all registered platform CLI connectors with install, version, and enable states
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Registered connector reports
+
+  /api/v1/admin/connectors/{code}/install:
+    post:
+      tags: [Agentic]
+      operationId: installOrUpgradeConnector
+      summary: Install or upgrade the connector's underlying CLI binary in its sandbox directory
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated connector status
+
+  /api/v1/admin/connectors/{code}:
+    patch:
+      tags: [Agentic]
+      operationId: updateConnectorConfig
+      summary: Toggle connector enabled state or configure binary path override
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated connector configuration state
+
+  /api/v1/connectors:
+    get:
+      tags: [Agentic]
+      operationId: listUserConnectors
+      summary: List enabled connectors and the current user's isolated authorization status
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Enabled user connector statuses
+
+  /api/v1/connectors/{code}/auth/begin:
+    post:
+      tags: [Agentic]
+      operationId: beginConnectorAuth
+      summary: Initiate per-user isolated QR, OAuth link, or Cookie login for a connector
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Authorization challenge or completion status
+
+  /api/v1/connectors/{code}/auth/complete:
+    post:
+      tags: [Agentic]
+      operationId: completeConnectorAuth
+      summary: Check or finalize per-user connector authorization status
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Completed or pending authorization result
+
+  /api/v1/connectors/{code}/auth/logout:
+    post:
+      tags: [Agentic]
+      operationId: logoutConnectorAuth
+      summary: Clear the current user's isolated credentials for a connector
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Logged out
+
+  /api/v1/connectors/{code}/resources:
+    get:
+      tags: [Agentic]
+      operationId: listConnectorResources
+      summary: List or search documents, notes, or videos from an authorized connector
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Standardized connector resource list
+
+  /api/v1/connectors/{code}/resources/read:
+    post:
+      tags: [Agentic]
+      operationId: readConnectorResource
+      summary: Read full text or media references of a specific connector resource
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Extracted connector resource content
+
+  /api/v1/connectors/{code}/publish-prep:
+    post:
+      tags: [Agentic]
+      operationId: prepareConnectorPublish
+      summary: Prepare export specs and formatting for a connector supporting publishing bridge
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Publish preparation plan
+
   /api/v1/canvas/boards:
     get:
       tags: [Canvas]

@@ -133,6 +133,7 @@ func buildBuiltinTools(
 	spec agentapp.RunExecutionSpec,
 	generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error),
 	douyinInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
+	connectorInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
 ) []einoTool.BaseTool {
 	tools := []einoTool.BaseTool{
 		&readOnlyDomainTool{
@@ -196,6 +197,39 @@ func buildBuiltinTools(
 				},
 				spec:    spec,
 				invoker: douyinInvoker,
+			},
+		)
+	}
+	if connectorInvoker != nil {
+		tools = append(tools,
+			&douyinReadTool{
+				name:    "connector_list_available",
+				desc:    "只读列出当前已启用且用户可访问的外部生态连接器（如 douyin、feishu、xiaohongshu）及其登录与能力状态",
+				spec:    spec,
+				invoker: connectorInvoker,
+			},
+			&douyinReadTool{
+				name: "connector_search_resources",
+				desc: "只读检索指定连接器（feishu 飞书文档/云盘、xiaohongshu 小红书笔记、douyin 抖音作品/收藏）的资料列表",
+				params: map[string]*schema.ParameterInfo{
+					"code":  {Type: schema.String, Required: true, Desc: "连接器编码：douyin、feishu 或 xiaohongshu"},
+					"kind":  {Type: schema.String, Desc: "资源类型（可选）：如 docs / drive / notes / topics / videos / favorites"},
+					"query": {Type: schema.String, Desc: "搜索关键词"},
+					"count": {Type: schema.Integer, Desc: "返回数量，1 到 30，默认 10"},
+				},
+				spec:    spec,
+				invoker: connectorInvoker,
+			},
+			&douyinReadTool{
+				name: "connector_read_resource",
+				desc: "只读读取指定连接器中的单条文档、笔记正文或视频逐字稿文本，用于创作灵感与分镜改写",
+				params: map[string]*schema.ParameterInfo{
+					"code": {Type: schema.String, Required: true, Desc: "连接器编码：douyin、feishu 或 xiaohongshu"},
+					"id":   {Type: schema.String, Required: true, Desc: "目标资源 ID（如飞书 doc token、小红书 note_id 或抖音 item_id）"},
+					"kind": {Type: schema.String, Desc: "可选资源子类型"},
+				},
+				spec:    spec,
+				invoker: connectorInvoker,
 			},
 		)
 	}

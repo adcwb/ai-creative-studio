@@ -58,7 +58,10 @@ const STAGE_TABS: readonly StageTabSpec[] = [
       { label: '剧本段落锚点', badge: 'para_1..N' },
       { label: '固定角色与场景', badge: 'v1 locked' },
       { label: '十要素分镜板', badge: '10-elem' },
-      { label: '抖音口播导入', badge: 'douyin-cli' },
+      {
+        label: '连接器素材导入',
+        badge: 'cli-hub',
+      },
     ],
     inspectorTitle: '剧集与分镜契约',
     specs: [
@@ -148,6 +151,16 @@ export function HomePage() {
       ),
   )
   const [stagePaused, setStagePaused] = useState(false)
+  const [headerScrolled, setHeaderScrolled] = useState(false)
+
+  useEffect(() => {
+    const onScroll = () => {
+      setHeaderScrolled(window.scrollY > 12)
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   useEffect(() => {
     if (!autoPlay || stagePaused) return undefined
@@ -178,7 +191,7 @@ export function HomePage() {
     <div className="landing-root">
       <div className="landing-ambient" aria-hidden="true" />
 
-      <header className="landing-header">
+      <header className="landing-header" data-scrolled={headerScrolled ? 'true' : 'false'}>
         <div className="landing-header-inner">
           <Link to="/" className="studio-brand">
             <BrandMark size={28} />
@@ -229,51 +242,24 @@ export function HomePage() {
 
       <main className="landing-main">
         <section className="landing-hero">
-          <span className="landing-kicker">
-            <span className="landing-kicker-dot" aria-hidden="true" />
-            <span>{t('映创 · 企业级私有 AI 创作平台')}</span>
-          </span>
-
           <h1 className="landing-hero-title">
             {t('面向影视与视觉团队的私有化多模态创作中台')}
           </h1>
 
           <p className="landing-hero-desc">
             {t(
-              '统一纳管云端模型网关与内网 GPU 算力节点，将图像生成、无限画布、漫剧分镜、多轨剪辑、声音实验室与数字人演播整合在同一座权限可控的企业创作底座之中。',
+              '统一纳管云端模型网关与内网 GPU 算力，将生图、画布、分镜、剪辑、声库与外部连接器协同于企业工作台之中。',
             )}
           </p>
 
           <div className="landing-hero-cta">
-            {authenticated ? (
-              <>
-                <Link to="/studio">
-                  <StudioButton size="large" variant="primary">
-                    {t('进入创作工作台')}
-                  </StudioButton>
-                </Link>
-                {showAdmin && (
-                  <Link to="/admin/iam/departments">
-                    <StudioButton size="large">{t('打开管理后台')}</StudioButton>
-                  </Link>
-                )}
-              </>
-            ) : (
-              <>
-                <Link to="/login">
-                  <StudioButton size="large" variant="primary">
-                    {t('进入创作工作台')}
-                  </StudioButton>
-                </Link>
-                {registrationEnabled && (
-                  <Link to="/register">
-                    <StudioButton size="large">{t('员工自主注册')}</StudioButton>
-                  </Link>
-                )}
-              </>
-            )}
-            <a href="#workbenches">
-              <StudioButton size="large">{t('探索六大工作台')}</StudioButton>
+            <Link to={authenticated ? '/studio' : '/login'}>
+              <StudioButton size="large" variant="primary">
+                {t('进入创作工作台')}
+              </StudioButton>
+            </Link>
+            <a href="#workbenches" className="landing-hero-secondary-link">
+              {t('探索六大工作台')}
             </a>
           </div>
 
@@ -351,8 +337,7 @@ export function HomePage() {
               </div>
 
               <div className="landing-stage-inspector">
-                <div className="landing-stage-label landing-stage-label-live" key={`insp-title-${activeStage.key}`}>
-                  <span className="landing-live-dot" aria-hidden="true" />
+                <div className="landing-stage-label" key={`insp-title-${activeStage.key}`}>
                   <span>{t(activeStage.inspectorTitle)}</span>
                 </div>
                 {activeStage.specs.map((spec, idx) => (
@@ -533,22 +518,22 @@ export function HomePage() {
 
           <div className="landing-arch-flow">
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('Layer 1 · 供应商池')}</span>
+              <span className="landing-arch-tag">{t('第一层 · 供应商池')}</span>
               <h3>{t('一键同步上游模型')}</h3>
               <p>{t('自动拉取阿里云百炼、OpenAI、Anthropic、Gemini 与 ComfyUI 模型列表并加密保存密钥。')}</p>
             </div>
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('Layer 2 · 能力契约')}</span>
+              <span className="landing-arch-tag">{t('第二层 · 能力契约')}</span>
               <h3>{t('物理边界强校验')}</h3>
               <p>{t('为每个模型自动推断或精细声明画幅、时长、字数与参考图上限，拦截无效入队请求。')}</p>
             </div>
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('Layer 3 · 业务槽位')}</span>
+              <span className="landing-arch-tag">{t('第三层 · 业务槽位')}</span>
               <h3>{t('热切换与主备回退')}</h3>
               <p>{t('按业务用途绑定主选与候选模型，随时在后台零停机切换底层引擎。')}</p>
             </div>
             <div className="landing-arch-step">
-              <span className="landing-arch-tag">{t('Layer 4 · 租约队列')}</span>
+              <span className="landing-arch-tag">{t('第四层 · 租约队列')}</span>
               <h3>{t('防重放与全链路审计')}</h3>
               <p>{t('PostgreSQL 单事务任务租约保障高并发不丢失，全部管理变更写入审计台账。')}</p>
             </div>

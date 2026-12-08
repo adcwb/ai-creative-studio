@@ -3,7 +3,7 @@ import { canAccessAvatarStudio, hasPermission } from '../permissions'
 import type { SessionPayload } from '../services/iam'
 
 export interface StudioDomainNavItem {
-  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'avatar'
+  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'connectors' | 'avatar'
   path: string
   label: string
   icon: IconName
@@ -18,6 +18,7 @@ export const STUDIO_DOMAINS: readonly StudioDomainNavItem[] = [
   { id: 'drama', path: '/studio/drama', label: '漫剧工坊', icon: 'clapper', phase: 'Phase 4' },
   { id: 'editor', path: '/studio/editor', label: '剪辑合成', icon: 'timeline', phase: 'Phase 4' },
   { id: 'audio', path: '/studio/audio', label: '声音实验室', icon: 'wave', phase: 'Phase 3' },
+  { id: 'connectors', path: '/studio/connectors', label: '连接器中心', icon: 'plug', phase: 'Phase 5' },
   {
     id: 'avatar',
     path: '/studio/avatar',
@@ -37,6 +38,13 @@ export function canAccessStudioDomain(
   }
   if (domainId === 'avatar') {
     return canAccessAvatarStudio(session)
+  }
+  if (domainId === 'connectors') {
+    return (
+      session.is_super_admin === true ||
+      hasPermission(session, 'menu:studio:home') ||
+      hasPermission(session, 'menu:studio:connectors')
+    )
   }
   return session.is_super_admin === true || hasPermission(session, `menu:studio:${domainId}`)
 }
@@ -91,7 +99,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { path: '/admin/agent/skills', label: 'Skills 技能仓库' },
       { path: '/admin/agent/mcp', label: 'MCP 服务网关' },
       { path: '/admin/agent/orchestration', label: '专职 Agent 编排配置' },
-      { path: '/admin/agent/douyin', label: '抖音 CLI 集成' },
+      { path: '/admin/agent/connectors', label: '连接器与 CLI 运维' },
     ],
   },
   {

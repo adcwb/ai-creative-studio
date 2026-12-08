@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
+import { ConnectorPickerModal } from '../../components/ConnectorPickerModal'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
@@ -215,6 +216,7 @@ export function ImageStudioPage() {
   const [dropActive, setDropActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [enhancing, setEnhancing] = useState(false)
+  const [connectorOpen, setConnectorOpen] = useState(false)
   const [previousPromptBeforeEnhance, setPreviousPromptBeforeEnhance] = useState<string | null>(null)
   const [pendingEnhancedPrompt, setPendingEnhancedPrompt] = useState<{
     enhanced: string
@@ -853,6 +855,14 @@ export function ImageStudioPage() {
                   {t('撤销增强')}
                 </StudioButton>
               )}
+              <StudioButton
+                size="small"
+                data-testid="image-connector-import-btn"
+                disabled={busy}
+                onClick={() => setConnectorOpen(true)}
+              >
+                {t('连接器灵感')}
+              </StudioButton>
               <StudioButton
                 size="small"
                 loading={enhancing}
@@ -1615,6 +1625,16 @@ export function ImageStudioPage() {
           })()}
         </StudioDialog>
       )}
+      <ConnectorPickerModal
+        open={connectorOpen}
+        initialConnector="xiaohongshu"
+        initialTab="resources"
+        onClose={() => setConnectorOpen(false)}
+        onImportText={(text) => {
+          setPrompt((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text))
+          promptVersionRef.current += 1
+        }}
+      />
     </div>
   )
 }

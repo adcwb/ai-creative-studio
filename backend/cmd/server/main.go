@@ -20,6 +20,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/avatarapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/canvasapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/connectorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/editorapp"
@@ -30,6 +31,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/compute"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/connectors"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/douyincli"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/einort"
@@ -117,9 +119,16 @@ func run(parent context.Context) (resultErr error) {
 	var avatarService *avatarapp.Service
 	var assetService *assetapp.Service
 	dataDir := env("DATA_DIR", "./data")
+	douyinRunner := douyincli.NewRunner(dataDir)
+	douyinInstaller := douyincli.NewInstaller(dataDir)
 	douyinService := douyinapp.NewService(
-		douyincli.NewRunner(dataDir),
-		douyincli.NewInstaller(dataDir),
+		douyinRunner,
+		douyinInstaller,
+		cryptoTokenGenerator{},
+	)
+	connectorService := connectorapp.NewService(
+		connectors.NewDefaultRegistry(dataDir, douyinRunner, douyinInstaller),
+		connectors.NewFileStateStore(dataDir),
 		cryptoTokenGenerator{},
 	)
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
@@ -180,7 +189,9 @@ func run(parent context.Context) (resultErr error) {
 		einoRuntime := einort.NewRuntime(catalogService, mcpClient, postgres.NewAgentCheckPointStore(pool))
 		einoRuntime.SetImageGenerator(directorImageGenerator(catalogService))
 		einoRuntime.SetDouyinTools(directorDouyinTools(douyinService))
+		einoRuntime.SetConnectorTools(directorConnectorTools(connectorService))
 		douyinService.SetAuditWriter(iamRepo)
+		connectorService.SetAuditWriter(iamRepo)
 		agentService = agentapp.NewService(
 			postgres.NewAgentRepo(pool),
 			agCipher,
@@ -237,6 +248,7 @@ func run(parent context.Context) (resultErr error) {
 		AvatarService:     avatarService,
 		AssetService:      assetService,
 		DouyinService:     douyinService,
+		ConnectorService:  connectorService,
 		MediaStore:        mediaStore,
 		ConfigStore:       configStore,
 		TrustedOrigins:    trustedOrigins,

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { AssetDrawer } from '../asset-drawer/AssetDrawer'
-import { DouyinBridgeModal } from '../components/DouyinBridgeModal'
+import { ConnectorPickerModal } from '../components/ConnectorPickerModal'
 import { CopilotPanel } from '../copilot/CopilotPanel'
 import { TaskCenterPanel } from '../copilot/TaskCenterPanel'
 import { BrandMark } from '../design-system/components/BrandMark'
@@ -37,7 +37,7 @@ export function StudioShell() {
 
   const [tasksOpen, setTasksOpen] = useState(false)
   const [prefsOpen, setPrefsOpen] = useState(false)
-  const [douyinOpen, setDouyinOpen] = useState(false)
+  const [connectorOpen, setConnectorOpen] = useState(false)
 
   const paletteOpen = useShellStore((state) => state.paletteOpen)
   const setPaletteOpen = useShellStore((state) => state.setPaletteOpen)
@@ -153,10 +153,11 @@ export function StudioShell() {
         <div className="studio-topbar-right">
           <StudioButton
             size="small"
+            icon={<Icon name="plug" />}
             data-testid="topbar-douyin-btn"
-            onClick={() => setDouyinOpen(true)}
+            onClick={() => setConnectorOpen(true)}
           >
-            {t('抖音连接')}
+            {t('连接器')}
           </StudioButton>
           <ThemeToggle />
           <LanguagePicker />
@@ -382,7 +383,7 @@ export function StudioShell() {
         </StudioDialog>
       )}
 
-      <DouyinBridgeModal open={douyinOpen} onClose={() => setDouyinOpen(false)} />
+      <ConnectorPickerModal open={connectorOpen} onClose={() => setConnectorOpen(false)} />
     </div>
   )
 }

@@ -8,8 +8,10 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/connectorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/connector"
 )
 
 func directorImageGenerator(service *catalogapp.Service) func(context.Context, agentapp.RunExecutionSpec, string) (string, error) {
@@ -75,6 +77,46 @@ func directorDouyinTools(service *douyinapp.Service) func(context.Context, agent
 			out, err = service.ExtractVideoText(ctx, spec.Actor, args.ItemID)
 		default:
 			return `{"error":"未知的抖音工具"}`, nil
+		}
+		if err != nil {
+			raw, _ := json.Marshal(map[string]any{"error": err.Error()})
+			return string(raw), nil
+		}
+		raw, _ := json.Marshal(out)
+		return string(raw), nil
+	}
+}
+
+func directorConnectorTools(service *connectorapp.Service) func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error) {
+	return func(ctx context.Context, spec agentapp.RunExecutionSpec, toolName, argsJSON string) (string, error) {
+		if service == nil {
+			return `{"error":"连接器中心服务尚未启用"}`, nil
+		}
+		var args struct {
+			Code  string `json:"code"`
+			Kind  string `json:"kind"`
+			Query string `json:"query"`
+			Count int    `json:"count"`
+			ID    string `json:"id"`
+		}
+		if strings.TrimSpace(argsJSON) != "" {
+			_ = json.Unmarshal([]byte(argsJSON), &args)
+		}
+		var out any
+		var err error
+		switch toolName {
+		case "connector_list_available":
+			out, err = service.ListUserConnectors(ctx, spec.Actor)
+		case "connector_search_resources":
+			out, err = service.ListResources(ctx, spec.Actor, args.Code, connector.ResourceQuery{
+				Kind:  args.Kind,
+				Query: args.Query,
+				Count: args.Count,
+			})
+		case "connector_read_resource":
+			out, err = service.ReadResource(ctx, spec.Actor, args.Code, args.ID, args.Kind)
+		default:
+			return `{"error":"未知的连接器工具"}`, nil
 		}
 		if err != nil {
 			raw, _ := json.Marshal(map[string]any{"error": err.Error()})

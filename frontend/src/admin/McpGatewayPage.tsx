@@ -273,6 +273,8 @@ export function McpGatewayPage() {
                       { value: 'studio-mcp-brand', label: 'studio-mcp-brand' },
                       { value: 'studio-mcp-asset', label: 'studio-mcp-asset' },
                       { value: 'studio-mcp-douyin', label: 'studio-mcp-douyin' },
+                      { value: 'studio-mcp-feishu', label: 'studio-mcp-feishu' },
+                      { value: 'studio-mcp-xiaohongshu', label: 'studio-mcp-xiaohongshu' },
                     ]}
                   />
                 )}

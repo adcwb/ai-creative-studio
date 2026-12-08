@@ -179,7 +179,7 @@ func validValue(key, value string) bool {
 			return err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") && u.User == nil
 		case "AUTH_ALLOW_REGISTRATION", "AUTH_COOKIE_SECURE", "BLOB_S3_ALLOW_LOOPBACK_HTTP", "BLOB_S3_USE_PATH_STYLE":
 			return value == "true" || value == "false"
-		case "DOUYIN_CLI_BIN":
+		case "DOUYIN_CLI_BIN", "FEISHU_CLI_BIN", "XHS_CLI_BIN":
 			return !strings.ContainsAny(value, ";|&$<>\"'")
 		}
 	}

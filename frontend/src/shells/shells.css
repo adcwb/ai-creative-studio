@@ -169,7 +169,11 @@
   justify-content: center;
   cursor: pointer;
   text-decoration: none;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .studio-rail-btn:hover {
@@ -692,8 +696,8 @@
   z-index: 20;
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  background: color-mix(in srgb, var(--brand-canvas) 82%, transparent);
-  border-bottom: 1px solid var(--brand-hairline);
+  background: color-mix(in srgb, var(--brand-canvas) 72%, transparent);
+  border-bottom: 1px solid transparent;
 }
 
 .auth-topbar-inner {
@@ -779,31 +783,11 @@
   align-items: center;
 }
 
-.auth-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--brand-hairline);
-  background: var(--brand-elevated);
-  color: var(--brand-muted);
-  font-size: 12px;
-}
-
-.auth-kicker-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--brand-accent-ink);
-  box-shadow: 0 0 0 3px var(--brand-accent-soft);
-}
-
 .auth-hero-title {
-  margin: 16px 0 14px;
-  font-size: clamp(30px, 3.2vw, 44px);
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  margin: 0 0 14px;
+  font-size: clamp(32px, 3.6vw, 48px);
+  line-height: 1.14;
+  letter-spacing: -0.03em;
   font-weight: 650;
   color: var(--brand-ink);
 }
@@ -811,34 +795,32 @@
 .auth-hero-copy {
   margin: 0;
   max-width: 48ch;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.75;
   color: var(--brand-muted);
 }
 
-.auth-points-grid {
+.auth-points-list {
   margin-top: 28px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 20px;
   max-width: 520px;
+  padding-top: 20px;
+  border-top: 1px solid var(--brand-hairline);
 }
 
-.auth-point-card {
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1px solid var(--brand-hairline);
-  background: var(--brand-elevated);
-  backdrop-filter: blur(12px);
-  font-size: 12.5px;
+.auth-point-item {
+  font-size: 13.5px;
   line-height: 1.65;
   color: var(--brand-muted);
 }
 
-.auth-point-card strong {
+.auth-point-item strong {
   display: block;
   margin-bottom: 4px;
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--brand-ink);
 }
 
@@ -872,7 +854,7 @@
     gap: 28px;
   }
 
-  .auth-points-grid {
+  .auth-points-list {
     grid-template-columns: 1fr;
   }
 }
@@ -944,6 +926,8 @@
 .studio-page-header h1 {
   margin: 0;
   font-size: var(--text-2xl);
+  font-weight: 650;
+  letter-spacing: -0.025em;
 }
 
 .studio-page-header p {
@@ -1069,7 +1053,10 @@
   border: 1px solid var(--studio-hairline);
   background: var(--studio-surface-1);
   overflow: hidden;
-  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  transition:
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .studio-launchpad-card:hover {
@@ -1091,6 +1078,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.studio-launchpad-card:hover .studio-launchpad-media img {
+  transform: scale(1.03);
 }
 
 .studio-launchpad-badge {

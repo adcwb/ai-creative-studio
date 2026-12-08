@@ -99,6 +99,14 @@ func For(code string, status int) Detail {
 		d.Category, d.Suggestion = "configuration", "请检查 KEK 密钥配置及信封加密状态。"
 	case code == "provider_not_ready" || code == "provider_unavailable" || code == "gateway_target_denied" || code == "gateway_model_required" || code == "unsupported_capability":
 		d.Category, d.Suggestion = "configuration", "请核对已启用的网关、模型能力、功能绑定及部署允许的目标地址；本地配置就绪不代表已经验证上游服务。"
+	case code == "douyin_cli_not_installed" || code == "installer_unavailable" || code == "connector_cli_not_installed" || code == "connector_disabled":
+		d.Category, d.Suggestion = "configuration", "请先由管理员在管理后台「连接器与 CLI 运维」确认该连接器已启用并完成二进制安装后再试。"
+	case code == "douyin_auth_required" || code == "connector_auth_required":
+		d.Category, d.Suggestion = "access", "当前账号尚未完成该连接器授权或凭据已过期，请先前往「连接器中心」完成扫码/授权。"
+	case code == "connector_not_found":
+		d.Category, d.Suggestion = "input", "未找到对应的连接器驱动，请核对连接器编码或联系管理员。"
+	case strings.HasPrefix(code, "douyin_") || strings.HasPrefix(code, "connector_"):
+		d.Category, d.Suggestion = "upstream", "外部平台连接器 CLI 返回异常，请检查服务器外网连通性、运行目录权限或重新发起授权。"
 	case strings.HasPrefix(code, "provider_") || code == "gateway_catalog_unavailable":
 		d.Category, d.Suggestion = "upstream", "请核对网关厂商、地址、模型和输入参数，并用上游请求编号查询供应商记录；此分类不能确定上游内部原因。"
 	case strings.Contains(code, "storage") || strings.Contains(code, "audit") || strings.Contains(code, "persistence"):

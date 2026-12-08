@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
-import { DouyinBridgeModal } from '../../components/DouyinBridgeModal'
+import { ConnectorPickerModal } from '../../components/ConnectorPickerModal'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
@@ -66,7 +66,7 @@ export function EditorStudioPage() {
   const [rendering, setRendering] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [mediaDecodeError, setMediaDecodeError] = useState('')
-  const [douyinOpen, setDouyinOpen] = useState(false)
+  const [connectorOpen, setConnectorOpen] = useState(false)
 
   // Selected clip & inspector fields (BUG-05)
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null)
@@ -590,7 +590,7 @@ export function EditorStudioPage() {
           <StudioButton
             disabled={!activeProject}
             data-testid="editor-douyin-publish-btn"
-            onClick={() => setDouyinOpen(true)}
+            onClick={() => setConnectorOpen(true)}
           >
             {t('抖音发布衔接')}
           </StudioButton>
@@ -843,10 +843,11 @@ export function EditorStudioPage() {
         </>
       )}
 
-      <DouyinBridgeModal
-        open={douyinOpen}
+      <ConnectorPickerModal
+        open={connectorOpen}
+        initialConnector="douyin"
         initialTab="publish"
-        onClose={() => setDouyinOpen(false)}
+        onClose={() => setConnectorOpen(false)}
         publishDefaults={
           activeProject
             ? {

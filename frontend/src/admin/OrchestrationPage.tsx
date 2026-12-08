@@ -38,8 +38,8 @@ export function OrchestrationPage() {
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
-          <Link to="/admin/agent/douyin">
-            <StudioButton>{t('抖音 CLI 集成')}</StudioButton>
+          <Link to="/admin/agent/connectors">
+            <StudioButton>{t('连接器与 CLI 运维')}</StudioButton>
           </Link>
           <Link to="/admin/catalog/slots">
             <StudioButton variant="primary">{t('前往槽位绑定')}</StudioButton>

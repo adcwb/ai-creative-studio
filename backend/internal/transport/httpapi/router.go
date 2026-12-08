@@ -14,6 +14,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/avatarapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/canvasapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/connectorapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/douyinapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/editorapp"
@@ -55,6 +56,7 @@ type RouterConfig struct {
 	AvatarService     *avatarapp.Service
 	AssetService      *assetapp.Service
 	DouyinService     *douyinapp.Service
+	ConnectorService  *connectorapp.Service
 	MediaStore        MediaStore
 	ConfigStore       *deployconfig.Store
 	TrustedOrigins    map[string]bool
@@ -182,6 +184,18 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/integrations/douyin/favorites", handleDouyinListFavorites(cfg.DouyinService))
 	mux.HandleFunc("POST /api/v1/integrations/douyin/videos/text", handleDouyinExtractVideoText(cfg.DouyinService))
 	mux.HandleFunc("POST /api/v1/integrations/douyin/publish-prep", handleDouyinPublishPrep(cfg.DouyinService))
+
+	// Unified Connector Hub routes (Douyin, Feishu lark-cli, Xiaohongshu xhs-cli, etc.)
+	mux.HandleFunc("GET /api/v1/admin/connectors", handleListAdminConnectors(cfg.ConnectorService))
+	mux.HandleFunc("POST /api/v1/admin/connectors/{code}/install", handleInstallConnector(cfg.ConnectorService))
+	mux.HandleFunc("PATCH /api/v1/admin/connectors/{code}", handleUpdateConnectorConfig(cfg.ConnectorService))
+	mux.HandleFunc("GET /api/v1/connectors", handleListUserConnectors(cfg.ConnectorService))
+	mux.HandleFunc("POST /api/v1/connectors/{code}/auth/begin", handleConnectorAuthBegin(cfg.ConnectorService))
+	mux.HandleFunc("POST /api/v1/connectors/{code}/auth/complete", handleConnectorAuthComplete(cfg.ConnectorService))
+	mux.HandleFunc("POST /api/v1/connectors/{code}/auth/logout", handleConnectorAuthLogout(cfg.ConnectorService))
+	mux.HandleFunc("GET /api/v1/connectors/{code}/resources", handleConnectorListResources(cfg.ConnectorService))
+	mux.HandleFunc("POST /api/v1/connectors/{code}/resources/read", handleConnectorReadResource(cfg.ConnectorService))
+	mux.HandleFunc("POST /api/v1/connectors/{code}/publish-prep", handleConnectorPublishPrep(cfg.ConnectorService))
 
 	// Phase 3: Infinite Design Canvas (/studio/canvas) routes
 	mux.HandleFunc("GET /api/v1/canvas/boards", handleListCanvasBoards(cfg.CanvasService))

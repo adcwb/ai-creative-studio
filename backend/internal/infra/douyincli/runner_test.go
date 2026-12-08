@@ -222,3 +222,32 @@ func TestHasWriteVideoSubcommand(t *testing.T) {
 		t.Fatalf("expected true when publish subcommand is listed")
 	}
 }
+
+func TestWithEnvAndEnvelopeErrMessage(t *testing.T) {
+	merged := withEnv([]string{"HOME=/old", "PATH=/bin", "HOME=/dup"}, map[string]string{
+		"HOME":           "/app/data/douyin-home",
+		"XDG_CACHE_HOME": "/app/data/douyin-cache",
+	})
+	homeCount := 0
+	for _, entry := range merged {
+		if strings.HasPrefix(entry, "HOME=") {
+			homeCount++
+			if entry != "HOME=/app/data/douyin-home" {
+				t.Fatalf("unexpected HOME value: %q", entry)
+			}
+		}
+	}
+	if homeCount != 1 {
+		t.Fatalf("expected deduplicated HOME count 1, got %d (%v)", homeCount, merged)
+	}
+
+	env := cliEnvelope{Error: &struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		LogID   string `json:"log_id"`
+	}{Code: "AUTH_DEVICE_UNAVAILABLE", Message: "PC device identity unavailable", LogID: "log_123"}}
+	msg := envelopeErrMessage(env, "发起抖音扫码登录失败")
+	if !strings.Contains(msg, "发起抖音扫码登录失败:") || !strings.Contains(msg, "PC device identity unavailable") || !strings.Contains(msg, "log_123") {
+		t.Fatalf("unexpected envelopeErrMessage: %q", msg)
+	}
+}

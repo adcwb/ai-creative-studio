@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -114,6 +115,29 @@ func (r *Runner) userAuthDir(userSegment string) (string, error) {
 	return dir, nil
 }
 
+func withEnv(base []string, overrides map[string]string) []string {
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, entry := range base {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if _, replaced := overrides[k]; replaced {
+			continue
+		}
+		out = append(out, entry)
+	}
+	keys := make([]string, 0, len(overrides))
+	for k := range overrides {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		out = append(out, k+"="+overrides[k])
+	}
+	return out
+}
+
 func (r *Runner) runCLI(ctx context.Context, userSegment string, args ...string) ([]byte, error) {
 	bin := r.resolveBinary()
 	if bin == "" {
@@ -127,18 +151,32 @@ func (r *Runner) runCLI(ctx context.Context, userSegment string, args ...string)
 
 	// #nosec G204 -- binary path resolved from vetted config/install locations and arguments are discrete flags
 	cmd := exec.CommandContext(runCtx, bin, args...)
-	env := append(os.Environ(),
-		"METRICS_LOG_LEVEL=none",
-		"DOUYIN_OPEN_CLI_CONFIG_DIR="+cfgDir,
-	)
+	cmd.Dir = cfgDir
+	overrides := map[string]string{
+		"METRICS_LOG_LEVEL":          "none",
+		"DOUYIN_OPEN_CLI_TELEMETRY":  "0",
+		"DOUYIN_OPEN_CLI_CONFIG_DIR": cfgDir,
+	}
+	if runtime.GOOS != "windows" {
+		homeDir := filepath.Join(r.dataDir, "douyin-home")
+		cacheDir := filepath.Join(r.dataDir, "douyin-cache")
+		dataSubDir := filepath.Join(r.dataDir, "douyin-data")
+		_ = nativefs.EnsurePrivateDirectory(homeDir)
+		_ = nativefs.EnsurePrivateDirectory(cacheDir)
+		_ = nativefs.EnsurePrivateDirectory(dataSubDir)
+		overrides["HOME"] = homeDir
+		overrides["XDG_CONFIG_HOME"] = cfgDir
+		overrides["XDG_CACHE_HOME"] = cacheDir
+		overrides["XDG_DATA_HOME"] = dataSubDir
+	}
 	if userSegment != "" {
 		authDir, err := r.userAuthDir(userSegment)
 		if err != nil {
 			return nil, douyin.NewError(500, "storage_error", "无法创建抖音授权隔离目录")
 		}
-		env = append(env, "DOUYIN_OPEN_CLI_AUTH_DIR="+authDir)
+		overrides["DOUYIN_OPEN_CLI_AUTH_DIR"] = authDir
 	}
-	cmd.Env = env
+	cmd.Env = withEnv(os.Environ(), overrides)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -157,7 +195,7 @@ func (r *Runner) runCLI(ctx context.Context, userSegment string, args ...string)
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, douyin.NewError(502, "douyin_cli_error", msg)
+		return nil, douyin.NewError(502, "douyin_cli_error", fmt.Sprintf("抖音 CLI 执行异常: %s", msg))
 	}
 	return out, nil
 }
@@ -234,9 +272,9 @@ func decodeEnvelope(raw []byte) (cliEnvelope, error) {
 func envelopeErrMessage(env cliEnvelope, fallback string) string {
 	if env.Error != nil && strings.TrimSpace(env.Error.Message) != "" {
 		if env.Error.LogID != "" {
-			return fmt.Sprintf("%s (LogID: %s)", env.Error.Message, env.Error.LogID)
+			return fmt.Sprintf("%s: %s (LogID: %s)", fallback, env.Error.Message, env.Error.LogID)
 		}
-		return env.Error.Message
+		return fmt.Sprintf("%s: %s", fallback, env.Error.Message)
 	}
 	return fallback
 }

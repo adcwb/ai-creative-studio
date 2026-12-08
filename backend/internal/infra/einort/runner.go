@@ -73,11 +73,12 @@ func (b *memorySkillBackend) Get(_ context.Context, name string) (skill.Skill, e
 
 // Runtime implements agentapp.CopilotRuntime using CloudWeGo Eino ADK.
 type Runtime struct {
-	slotResolver   SlotResolver
-	mcpClient      *mcpgw.Client
-	checkpoints    adk.CheckPointStore
-	generateImages func(context.Context, agentapp.RunExecutionSpec, string) (string, error)
-	douyinInvoker  func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
+	slotResolver     SlotResolver
+	mcpClient        *mcpgw.Client
+	checkpoints      adk.CheckPointStore
+	generateImages   func(context.Context, agentapp.RunExecutionSpec, string) (string, error)
+	douyinInvoker    func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
+	connectorInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 }
 
 func NewRuntime(resolver SlotResolver, mcpClient *mcpgw.Client, cpStore ...adk.CheckPointStore) *Runtime {
@@ -103,9 +104,13 @@ func (r *Runtime) SetDouyinTools(invoker func(context.Context, agentapp.RunExecu
 	r.douyinInvoker = invoker
 }
 
+func (r *Runtime) SetConnectorTools(invoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)) {
+	r.connectorInvoker = invoker
+}
+
 func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpec, resumed bool) (*adk.Runner, error) {
 	var allTools []einoTool.BaseTool
-	allTools = append(allTools, buildBuiltinTools(spec, r.generateImages, r.douyinInvoker)...)
+	allTools = append(allTools, buildBuiltinTools(spec, r.generateImages, r.douyinInvoker, r.connectorInvoker)...)
 	for _, mcp := range spec.AllowedMCPs {
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}

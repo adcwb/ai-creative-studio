@@ -247,6 +247,16 @@ const messages: Record<string, string> = {
   '推流画幅规格': 'Stream Aspect Spec',
   '安全与推流隔离': 'Security & Clean Output',
   'RBAC 强权限锁 · 零 UI 污染输出': 'Strict RBAC Lock · Zero UI Overlay',
+  '连接器': 'Connectors',
+  '连接器中心': 'Connector Hub',
+  '统一纳管云端模型网关与内网 GPU 算力，将生图、画布、分镜、剪辑、声库与外部连接器协同于企业工作台之中。':
+    'Unify cloud AI gateways and internal GPU nodes across image creation, canvas, storyboards, editing, audio, and external connectors.',
+  '第一层 · 供应商池': 'Tier 1 · Provider Pool',
+  '第二层 · 能力契约': 'Tier 2 · Capability Spec',
+  '第三层 · 业务槽位': 'Tier 3 · Semantic Slots',
+  '第四层 · 租约队列': 'Tier 4 · Leased Queue',
+  '连接器素材导入': 'Import Connector Media',
+  '抖音 · 飞书 · 小红书': 'Douyin · Feishu · Xiaohongshu',
 }
 
 export default messages

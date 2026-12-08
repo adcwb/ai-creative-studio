@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 import { createBrowserRouter, Navigate, Outlet, RouterProvider } from 'react-router-dom'
 import { AuditLogsPage } from './admin/AuditLogsPage'
+import { ConnectorsAdminPage } from './admin/ConnectorsAdminPage'
 import { DepartmentsPage } from './admin/DepartmentsPage'
-import { DouyinCliPage } from './admin/DouyinCliPage'
 import { GroupsPage } from './admin/GroupsPage'
 import { McpGatewayPage } from './admin/McpGatewayPage'
 import { ModelsPage } from './admin/ModelsPage'
@@ -28,6 +28,7 @@ import { AudioStudioPage } from './studios/audio/AudioStudioPage'
 import { AvatarStudioPage } from './studios/avatar/AvatarStudioPage'
 import { ObsCleanStagePage } from './studios/avatar/ObsCleanStagePage'
 import { CanvasStudioPage } from './studios/canvas/CanvasStudioPage'
+import { ConnectorsStudioPage } from './studios/connectors/ConnectorsStudioPage'
 import { DramaStudioPage } from './studios/drama/DramaStudioPage'
 import { EditorStudioPage } from './studios/editor/EditorStudioPage'
 import { ImageStudioPage } from './studios/image/ImageStudioPage'
@@ -158,6 +159,14 @@ const router = createBrowserRouter([
                 ),
               },
               {
+                path: 'connectors',
+                element: (
+                  <StudioRouteGuard domain="connectors">
+                    <ConnectorsStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
                 path: 'avatar',
                 element: (
                   <StudioRouteGuard domain="avatar">
@@ -181,7 +190,8 @@ const router = createBrowserRouter([
               { path: 'agent/skills', element: <SkillsPage /> },
               { path: 'agent/mcp', element: <McpGatewayPage /> },
               { path: 'agent/orchestration', element: <OrchestrationPage /> },
-              { path: 'agent/douyin', element: <DouyinCliPage /> },
+              { path: 'agent/connectors', element: <ConnectorsAdminPage /> },
+              { path: 'agent/douyin', element: <ConnectorsAdminPage /> },
               { path: 'ops/tasks', element: <TasksPage /> },
               { path: 'ops/audit', element: <AuditLogsPage /> },
               { path: 'system/config', element: <SystemConfigPage /> },
