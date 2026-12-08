@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandMark } from '../design-system/components/BrandMark'
 import { Icon } from '../design-system/components/Icon'
@@ -18,8 +18,10 @@ interface StageTabSpec {
   title: string
   desc: string
   slot: string
-  modality: string
-  ratios: string
+  railTitle: string
+  railItems: readonly { label: string; badge: string }[]
+  inspectorTitle: string
+  specs: readonly { label: string; value: string; mono?: boolean }[]
 }
 
 const STAGE_TABS: readonly StageTabSpec[] = [
@@ -30,8 +32,19 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     title: '无限设计画布 · 多模型并行对比与分层重绘',
     desc: '同一提示词同时分发至多个绑定模型，画幅比例与参考图上限入队前严格校验。',
     slot: 'canvas.image_hq',
-    modality: 'image_generation',
-    ratios: '1:1 · 16:9 · 9:16',
+    railTitle: '节点编排 & 五级资产域',
+    railItems: [
+      { label: '部门参考资产', badge: 'scope:3' },
+      { label: '全公司品牌标', badge: 'scope:5' },
+      { label: '多模型对比组', badge: '1-4 slots' },
+      { label: '海报分层导出', badge: 'JSON / PNG' },
+    ],
+    inspectorTitle: 'capability_spec 物理契约',
+    specs: [
+      { label: '绑定能力模态', value: 'image_generation', mono: true },
+      { label: '白名单画幅比例', value: '1:1 · 16:9 · 9:16', mono: true },
+      { label: '队列与画布保障', value: 'PG 单事务租约锁 · 蒙版重绘与抠图' },
+    ],
   },
   {
     key: 'drama',
@@ -40,8 +53,19 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     title: '漫剧工坊 · 十要素分镜拆解与剪辑联动',
     desc: '通过 Eino ADK 与标准 @Skill 对剧本完成连续性校对，一键推入多轨剪辑线。',
     slot: 'drama.storyboard_llm',
-    modality: 'text_chat',
-    ratios: 'Script -> Shot -> Timeline',
+    railTitle: '剧本锚点 & Story Bible',
+    railItems: [
+      { label: '剧本段落锚点', badge: 'para_1..N' },
+      { label: '固定角色与场景', badge: 'v1 locked' },
+      { label: '十要素分镜板', badge: '10-elem' },
+      { label: '抖音口播导入', badge: 'douyin-cli' },
+    ],
+    inspectorTitle: '剧集与分镜契约',
+    specs: [
+      { label: '绑定能力模态', value: 'text_chat + video_gen', mono: true },
+      { label: '生产流水线', value: 'Script -> Shot -> Timeline', mono: true },
+      { label: '连续性与导出', value: '版本冲突一键修复 · 推送剪辑台' },
+    ],
   },
   {
     key: 'image',
@@ -50,8 +74,19 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     title: '图像创作 · 严格契约参数校验与入库复用',
     desc: '绑定上游同步模型与画幅白名单，生成作品可直接沉淀至企业五级资产库。',
     slot: 'image.hero_render',
-    modality: 'image_generation',
-    ratios: '1:1 · 4:3 · 16:9 · 21:9',
+    railTitle: '提示词预设 & 入库资产',
+    railItems: [
+      { label: '企业视觉预设', badge: 'presets' },
+      { label: '参考图上限约束', badge: 'max_ref' },
+      { label: 'LLM 提示词增强', badge: 'enhance' },
+      { label: '一键送入画布', badge: 'to canvas' },
+    ],
+    inspectorTitle: 'capability_spec 物理契约',
+    specs: [
+      { label: '绑定能力模态', value: 'image_generation', mono: true },
+      { label: '白名单画幅比例', value: '1:1 · 4:3 · 16:9 · 21:9', mono: true },
+      { label: '契约与资产治理', value: '入队前白名单校验 · 五级资产沉淀' },
+    ],
   },
   {
     key: 'audio',
@@ -60,8 +95,19 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     title: '声音实验室 · 零样本音色克隆与台词合成',
     desc: '建立企业专属声库，批量合成剧集角色对白并导出带时间轴字幕文件。',
     slot: 'audio.voice_tts',
-    modality: 'audio_tts',
-    ratios: '48kHz WAV / MP3',
+    railTitle: '企业声库 & 字幕同步',
+    railItems: [
+      { label: '零样本音色克隆', badge: 'zero-shot' },
+      { label: '剧集对白合成', badge: 'batch TTS' },
+      { label: '角色音色绑定', badge: 'voice_id' },
+      { label: '字幕轨推剪辑', badge: 'SRT / VTT' },
+    ],
+    inspectorTitle: '声音与字幕契约',
+    specs: [
+      { label: '绑定能力模态', value: 'audio_tts + audio_asr', mono: true },
+      { label: '音频交付规格', value: '48kHz WAV / MP3', mono: true },
+      { label: '混音与同步保障', value: '字级时间戳对齐 · BGM 自动闪避' },
+    ],
   },
   {
     key: 'avatar',
@@ -70,8 +116,19 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     title: '数字人演播厅 · WebRTC 接管与 OBS 洁净舞台',
     desc: '仅限超级管理员控制，支持实时口型驱动与主播人工无缝接管。',
     slot: 'avatar.lipsync_hd',
-    modality: 'avatar_rtc',
-    ratios: '16:9 · 9:16 (Clean Stage)',
+    railTitle: '演播权限 & 实时链路',
+    railItems: [
+      { label: '超级管理员专控', badge: 'ADM only' },
+      { label: '唇形口播驱动', badge: 'lipsync' },
+      { label: 'WebRTC 人工接管', badge: '18ms' },
+      { label: 'OBS 洁净舞台', badge: 'clean feed' },
+    ],
+    inspectorTitle: '实时演播契约',
+    specs: [
+      { label: '绑定能力模态', value: 'avatar_rtc', mono: true },
+      { label: '推流画幅规格', value: '16:9 · 9:16 (Clean Stage)', mono: true },
+      { label: '安全与推流隔离', value: 'RBAC 强权限锁 · 零 UI 污染输出' },
+    ],
   },
 ]
 
@@ -81,6 +138,36 @@ export function HomePage() {
   const { t } = useI18n()
   const session = useSessionStore((state) => state.session)
   const [activeStageKey, setActiveStageKey] = useState<StageTabSpec['key']>('canvas')
+  const [direction, setDirection] = useState<'forward' | 'backward'>('forward')
+  const [autoPlay, setAutoPlay] = useState(
+    () =>
+      !(
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ),
+  )
+  const [stagePaused, setStagePaused] = useState(false)
+
+  useEffect(() => {
+    if (!autoPlay || stagePaused) return undefined
+    const timer = window.setInterval(() => {
+      setDirection('forward')
+      setActiveStageKey((current) => {
+        const idx = STAGE_TABS.findIndex((item) => item.key === current)
+        return STAGE_TABS[(idx + 1) % STAGE_TABS.length].key
+      })
+    }, 6500)
+    return () => window.clearInterval(timer)
+  }, [autoPlay, stagePaused])
+
+  const handleSelectStage = (nextKey: StageTabSpec['key']) => {
+    const curIdx = STAGE_TABS.findIndex((item) => item.key === activeStageKey)
+    const nextIdx = STAGE_TABS.findIndex((item) => item.key === nextKey)
+    setDirection(nextIdx >= curIdx ? 'forward' : 'backward')
+    setActiveStageKey(nextKey)
+    setAutoPlay(false)
+  }
 
   const authenticated = Boolean(session?.authenticated)
   const registrationEnabled = session?.registration_enabled !== false
@@ -190,7 +277,19 @@ export function HomePage() {
             </a>
           </div>
 
-          <div className="landing-stage-shell">
+          <div
+            className="landing-stage-shell"
+            data-direction={direction}
+            data-autoplay={autoPlay && !stagePaused ? 'running' : 'paused'}
+            onMouseEnter={() => setStagePaused(true)}
+            onMouseLeave={() => setStagePaused(false)}
+            onFocusCapture={() => setStagePaused(true)}
+            onBlurCapture={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setStagePaused(false)
+              }
+            }}
+          >
             <div className="landing-stage-bar">
               <div className="landing-window-dots" aria-hidden="true">
                 <span />
@@ -207,7 +306,7 @@ export function HomePage() {
                     aria-selected={item.key === activeStage.key}
                     className={`landing-stage-tab${item.key === activeStage.key ? ' is-active' : ''}`}
                     onClick={(event) => {
-                      setActiveStageKey(item.key)
+                      handleSelectStage(item.key)
                       event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
                     }}
                   >
@@ -221,32 +320,28 @@ export function HomePage() {
 
             <div className="landing-stage-body">
               <div className="landing-stage-rail">
-                <div className="landing-stage-label">{t('五级资产域 & 模型槽位')}</div>
-                <div className="landing-stage-pill">
-                  <span>{t('部门参考资产')}</span>
-                  <code>scope:3</code>
+                <div className="landing-stage-label" key={`rail-title-${activeStage.key}`}>
+                  {t(activeStage.railTitle)}
                 </div>
-                <div className="landing-stage-pill">
-                  <span>{t('项目组角色卡')}</span>
-                  <code>scope:2</code>
-                </div>
-                <div className="landing-stage-pill">
-                  <span>{t('全公司品牌标')}</span>
-                  <code>scope:5</code>
-                </div>
-                <div className="landing-stage-pill">
-                  <span>{t('模型同步池')}</span>
-                  <code>synced</code>
-                </div>
+                {activeStage.railItems.map((item, idx) => (
+                  <div
+                    key={`${activeStage.key}-rail-${idx}`}
+                    className="landing-stage-pill"
+                    style={{ '--stagger': idx } as Record<string, number>}
+                  >
+                    <span>{t(item.label)}</span>
+                    <code>{item.badge}</code>
+                  </div>
+                ))}
               </div>
 
-              <div className="landing-stage-canvas">
+              <div className="landing-stage-canvas" data-direction={direction}>
                 <LandingStageVisual
                   stageKey={activeStage.key}
                   img={activeStage.img}
                   alt={t(activeStage.title)}
                 />
-                <div className="landing-stage-overlay">
+                <div key={`overlay-${activeStage.key}`} className="landing-stage-overlay">
                   <div>
                     <h3>{t(activeStage.title)}</h3>
                     <p>{t(activeStage.desc)}</p>
@@ -256,19 +351,22 @@ export function HomePage() {
               </div>
 
               <div className="landing-stage-inspector">
-                <div className="landing-stage-label">{t('capability_spec 物理契约')}</div>
-                <div className="landing-spec-row">
-                  <div className="landing-spec-key">{t('绑定能力模态')}</div>
-                  <div className="landing-spec-val">{activeStage.modality}</div>
+                <div className="landing-stage-label landing-stage-label-live" key={`insp-title-${activeStage.key}`}>
+                  <span className="landing-live-dot" aria-hidden="true" />
+                  <span>{t(activeStage.inspectorTitle)}</span>
                 </div>
-                <div className="landing-spec-row">
-                  <div className="landing-spec-key">{t('白名单画幅比例')}</div>
-                  <div className="landing-spec-val">{activeStage.ratios}</div>
-                </div>
-                <div className="landing-spec-row">
-                  <div className="landing-spec-key">{t('执行队列保障')}</div>
-                  <div className="landing-spec-val">{t('PG 单事务租约锁 · 零静默裁切')}</div>
-                </div>
+                {activeStage.specs.map((spec, idx) => (
+                  <div
+                    key={`${activeStage.key}-spec-${idx}`}
+                    className="landing-spec-row"
+                    style={{ '--stagger': idx } as Record<string, number>}
+                  >
+                    <div className="landing-spec-key">{t(spec.label)}</div>
+                    <div className={`landing-spec-val${spec.mono ? ' is-mono' : ''}`}>
+                      {spec.mono ? spec.value : t(spec.value)}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
