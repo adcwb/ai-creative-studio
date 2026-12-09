@@ -193,6 +193,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/connectors/{code}/auth/begin", handleConnectorAuthBegin(cfg.ConnectorService))
 	mux.HandleFunc("POST /api/v1/connectors/{code}/auth/complete", handleConnectorAuthComplete(cfg.ConnectorService))
 	mux.HandleFunc("POST /api/v1/connectors/{code}/auth/logout", handleConnectorAuthLogout(cfg.ConnectorService))
+	mux.HandleFunc("GET /api/v1/connectors/{code}/oauth/callback", handleConnectorOAuthCallback(cfg.ConnectorService))
 	mux.HandleFunc("GET /api/v1/connectors/{code}/resources", handleConnectorListResources(cfg.ConnectorService))
 	mux.HandleFunc("POST /api/v1/connectors/{code}/resources/read", handleConnectorReadResource(cfg.ConnectorService))
 	mux.HandleFunc("POST /api/v1/connectors/{code}/publish-prep", handleConnectorPublishPrep(cfg.ConnectorService))

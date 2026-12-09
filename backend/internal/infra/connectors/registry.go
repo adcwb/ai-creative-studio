@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,6 +202,31 @@ func runSandboxedCLI(
 		errBytes = errBytes[:maxCLIOutputBytes]
 	}
 	return strings.TrimSpace(string(out)), strings.TrimSpace(string(errBytes)), err
+}
+
+func extractAllowedAuthURL(raw string, allowedHosts ...string) string {
+	candidates := httpURLRe.FindAllString(raw, -1)
+	for _, cand := range candidates {
+		cleaned := strings.TrimRight(cand, ".,);:]'\"")
+		parsed, err := url.Parse(cleaned)
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") {
+			continue
+		}
+		host := strings.ToLower(parsed.Hostname())
+		if host == "" {
+			continue
+		}
+		for _, allowed := range allowedHosts {
+			a := strings.ToLower(strings.TrimSpace(allowed))
+			if a == "" {
+				continue
+			}
+			if host == a || strings.HasSuffix(host, "."+a) {
+				return cleaned
+			}
+		}
+	}
+	return ""
 }
 
 func probeVersionString(ctx context.Context, dataDir, code, bin string) string {

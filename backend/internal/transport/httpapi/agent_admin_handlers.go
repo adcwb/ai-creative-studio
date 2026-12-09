@@ -2,8 +2,11 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
+	"html"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
@@ -654,6 +657,13 @@ func handleConnectorAuthBegin(svc *connectorapp.Service) http.HandlerFunc {
 				return
 			}
 		}
+		if body.RedirectOrigin == "" && r.Host != "" {
+			scheme := "http"
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") || r.TLS != nil {
+				scheme = "https"
+			}
+			body.RedirectOrigin = scheme + "://" + r.Host
+		}
 		res, err := svc.BeginAuth(r.Context(), subj, r.PathValue("code"), body)
 		if err != nil {
 			writeConnectorError(w, err)
@@ -771,5 +781,88 @@ func handleConnectorPublishPrep(svc *connectorapp.Service) http.HandlerFunc {
 			return
 		}
 		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+func writeOAuthCallbackHTML(w http.ResponseWriter, status int, ok bool, title, message, accountLabel string) {
+	badgeBg := "#132920"
+	badgeColor := "#a7f3d0"
+	badgeText := "授权成功"
+	if !ok {
+		badgeBg = "#351618"
+		badgeColor = "#fecaca"
+		badgeText = "授权未完成"
+	}
+	acctHTML := ""
+	if strings.TrimSpace(accountLabel) != "" {
+		acctHTML = fmt.Sprintf(`<p class="acct">账号：%s</p>`, html.EscapeString(accountLabel))
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>%s</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0e1013;color:#f3f4f2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:24px;}
+    .card{max-width:420px;width:100%%;background:#16191e;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;box-sizing:border-box;text-align:center;}
+    .badge{display:inline-block;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;background:%s;color:%s;margin-bottom:14px;}
+    h1{font-size:18px;margin:0 0 10px;font-weight:600;}
+    p{margin:0 0 12px;font-size:14px;line-height:1.6;color:#b2b8c2;}
+    .acct{color:#f3f4f2;font-weight:500;}
+    button{margin-top:8px;padding:9px 18px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:#244b3b;color:#f3f4f2;font-size:13px;cursor:pointer;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">%s</span>
+    <h1>%s</h1>
+    %s
+    <p>%s</p>
+    <button type="button" onclick="window.close()">关闭页面</button>
+  </div>
+</body>
+</html>`,
+		html.EscapeString(title),
+		badgeBg,
+		badgeColor,
+		html.EscapeString(badgeText),
+		html.EscapeString(title),
+		acctHTML,
+		html.EscapeString(message),
+	)
+}
+
+func handleConnectorOAuthCallback(svc *connectorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil {
+			writeOAuthCallbackHTML(w, http.StatusServiceUnavailable, false, "连接器服务暂不可用", "统一连接器服务尚未初始化，请稍后重试。", "")
+			return
+		}
+		if providerErr := strings.TrimSpace(r.URL.Query().Get("error")); providerErr != "" {
+			desc := strings.TrimSpace(r.URL.Query().Get("error_description"))
+			if desc == "" {
+				desc = providerErr
+			}
+			writeOAuthCallbackHTML(w, http.StatusBadRequest, false, "平台授权已取消或失败", desc, "")
+			return
+		}
+		code := r.PathValue("code")
+		authCode := r.URL.Query().Get("code")
+		state := r.URL.Query().Get("state")
+		res, err := svc.HandleOAuthCallback(r.Context(), code, authCode, state)
+		if err != nil {
+			status := http.StatusBadRequest
+			var cErr *connector.Error
+			if errors.As(err, &cErr) && cErr.HTTPStatus >= 400 && cErr.HTTPStatus <= 599 {
+				status = cErr.HTTPStatus
+			}
+			writeOAuthCallbackHTML(w, status, false, "扫码授权未完成", err.Error(), "")
+			return
+		}
+		writeOAuthCallbackHTML(w, http.StatusOK, true, "连接器授权完成", res.Message, res.AccountLabel)
 	}
 }

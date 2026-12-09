@@ -1,4 +1,4 @@
-import { Alert } from 'antd'
+import { Alert, QRCode } from 'antd'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { StudioButton } from '../design-system/components/StudioButton'
@@ -61,11 +61,20 @@ const KIND_LABELS: Record<string, string> = {
   topics: '热门话题',
 }
 
-function authModeLabel(mode: string): string {
+function authModeLabel(mode: string, oauthConfigured?: boolean): string {
   if (mode === 'qr_oauth') return '抖音扫码授权'
-  if (mode === 'oauth_device_url') return 'OAuth 授权链接'
+  if (mode === 'oauth_device_url') {
+    return oauthConfigured ? '飞书个人扫码 OAuth（免自建应用）' : '飞书 OAuth 扫码 / 链接授权'
+  }
   if (mode === 'qr_or_cookie') return '二维码 / Cookie'
   return mode || 'CLI 鉴权'
+}
+
+function authReadyTitle(code: string): string {
+  if (code === 'feishu') return '飞书扫码授权已就绪'
+  if (code === 'xiaohongshu') return '小红书扫码授权已就绪'
+  if (code === 'douyin') return '抖音扫码授权已就绪'
+  return '平台授权链接已生成'
 }
 
 export function ConnectorPickerModal({
@@ -161,6 +170,32 @@ export function ConnectorPickerModal({
       setTab('resources')
     }
   }, [active, tab])
+
+  useEffect(() => {
+    if (!open || !active || active.logged_in || authBegin?.status !== 'pending') {
+      return
+    }
+    if (active.code !== 'feishu' && active.code !== 'douyin') {
+      return
+    }
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await completeConnectorAuth(active.code)
+        if (!cancelled && res.logged_in) {
+          setAuthBegin(null)
+          setNotice(res.message || t('平台授权状态已确认生效'))
+          await loadConnectors()
+        }
+      } catch {
+        // Polling silently retries until auth succeeds or modal closes.
+      }
+    }, 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [active, authBegin?.status, loadConnectors, open, t])
 
   if (!open) return null
 
@@ -443,7 +478,7 @@ export function ConnectorPickerModal({
                 <dl className="studio-detail-kv">
                   <div className="studio-detail-kv-item">
                     <dt>{t('认证方式')}</dt>
-                    <dd>{t(authModeLabel(active.auth_mode))}</dd>
+                    <dd>{t(authModeLabel(active.auth_mode, active.oauth_configured))}</dd>
                   </div>
                   <div className="studio-detail-kv-item">
                     <dt>{t('当前绑定账号')}</dt>
@@ -462,29 +497,66 @@ export function ConnectorPickerModal({
                 </dl>
 
                 {active.auth_mode === 'oauth_device_url' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-                    <StudioField label={t('飞书应用 App ID（企业自建应用可选）')}>
-                      {(p) => (
-                        <StudioInput
-                          {...p}
-                          value={feishuAppId}
-                          onChange={setFeishuAppId}
-                          placeholder="cli_xxxxxxxxxx"
-                        />
-                      )}
-                    </StudioField>
-                    <StudioField label={t('飞书应用 App Secret（可选）')}>
-                      {(p) => (
-                        <StudioInput
-                          {...p}
-                          type="password"
-                          value={feishuAppSecret}
-                          onChange={setFeishuAppSecret}
-                          placeholder={t('仅用于初次初始化飞书 OAuth 配置')}
-                        />
-                      )}
-                    </StudioField>
-                  </div>
+                  active.oauth_configured ? (
+                    <details className="connector-advanced-details">
+                      <summary>{t('高级：使用自定义飞书自建应用凭据覆盖（个人用户无需填写）')}</summary>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, marginTop: 8 }}>
+                        <StudioField label={t('飞书应用 App ID（企业自建应用可选）')}>
+                          {(p) => (
+                            <StudioInput
+                              {...p}
+                              name="connector_feishu_app_id"
+                              autoComplete="off"
+                              value={feishuAppId}
+                              onChange={setFeishuAppId}
+                              placeholder="cli_xxxxxxxxxx"
+                            />
+                          )}
+                        </StudioField>
+                        <StudioField label={t('飞书应用 App Secret（可选）')}>
+                          {(p) => (
+                            <StudioInput
+                              {...p}
+                              name="connector_feishu_app_secret"
+                              type="password"
+                              autoComplete="new-password"
+                              value={feishuAppSecret}
+                              onChange={setFeishuAppSecret}
+                              placeholder={t('仅用于覆盖平台默认 OAuth 应用')}
+                            />
+                          )}
+                        </StudioField>
+                      </div>
+                    </details>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                      <StudioField label={t('飞书应用 App ID（企业自建应用可选）')}>
+                        {(p) => (
+                          <StudioInput
+                            {...p}
+                            name="connector_feishu_app_id"
+                            autoComplete="off"
+                            value={feishuAppId}
+                            onChange={setFeishuAppId}
+                            placeholder="cli_xxxxxxxxxx"
+                          />
+                        )}
+                      </StudioField>
+                      <StudioField label={t('飞书应用 App Secret（可选）')}>
+                        {(p) => (
+                          <StudioInput
+                            {...p}
+                            name="connector_feishu_app_secret"
+                            type="password"
+                            autoComplete="new-password"
+                            value={feishuAppSecret}
+                            onChange={setFeishuAppSecret}
+                            placeholder={t('仅用于初次初始化飞书 OAuth 配置')}
+                          />
+                        )}
+                      </StudioField>
+                    </div>
+                  )
                 )}
 
                 {active.auth_mode === 'qr_or_cookie' && (
@@ -513,7 +585,7 @@ export function ConnectorPickerModal({
                     onClick={() => void handleBeginAuth()}
                   >
                     {active.auth_mode === 'oauth_device_url'
-                      ? t('发起飞书 OAuth 授权')
+                      ? t('生成飞书扫码授权二维码')
                       : active.logged_in
                         ? t('检查 / 刷新扫码授权')
                         : t('生成扫码授权二维码')}
@@ -575,19 +647,43 @@ export function ConnectorPickerModal({
                 )}
 
                 {authBegin?.auth_url && (
-                  <div className="connector-qr-box">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
-                      <strong>{t('飞书 OAuth 授权链接已生成')}</strong>
+                  <div className="connector-qr-box" data-testid="connector-auth-url-qr-box">
+                    <div className="connector-qr-svg-wrap">
+                      <QRCode
+                        type="svg"
+                        value={authBegin.auth_url}
+                        size={148}
+                        bordered={false}
+                        bgColor="#ffffff"
+                        color="#111215"
+                      />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, minWidth: 0 }}>
+                      <strong>{t(authReadyTitle(active.code))}</strong>
                       <p style={{ margin: 0, color: 'var(--studio-muted)' }}>
-                        {authBegin.instructions || t('点击下方链接在浏览器中确认授权后，返回点击「核对授权状态」。')}
+                        {authBegin.instructions || t('使用对应平台手机 App 扫描左侧二维码，或点击下方链接在浏览器完成授权。')}
                       </p>
-                      <div>
+                      <div style={{ overflowWrap: 'anywhere' }}>
                         <a href={authBegin.auth_url} target="_blank" rel="noreferrer">
                           {authBegin.auth_url}
                         </a>
                       </div>
+                      {authBegin.expires_at && (
+                        <span className="studio-tabular" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                          {t('二维码有效期至')}: {formatDate(authBegin.expires_at)}
+                        </span>
+                      )}
                     </div>
                   </div>
+                )}
+
+                {authBegin?.status === 'manual_required' && !authBegin.auth_url && !authBegin.qr_data_uri && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={t('当前环境需改用手工 / 管理员配置完成授权')}
+                    description={authBegin.instructions}
+                  />
                 )}
               </div>
             )}

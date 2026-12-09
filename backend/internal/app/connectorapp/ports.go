@@ -20,6 +20,12 @@ type Driver interface {
 	PreparePublish(ctx context.Context, cfg connector.ConfigState, in connector.PublishPrepInput) (connector.PublishPrepPlan, error)
 }
 
+// OAuthCallbackDriver is implemented by connectors supporting web/QR OAuth 2.0 callbacks
+// so end-users can scan a QR code on mobile without creating individual developer apps.
+type OAuthCallbackDriver interface {
+	HandleOAuthCallback(ctx context.Context, cfg connector.ConfigState, authCode, state string) (connector.OAuthCallbackResult, error)
+}
+
 // Registry resolves registered connector drivers in display order.
 type Registry interface {
 	List() []Driver

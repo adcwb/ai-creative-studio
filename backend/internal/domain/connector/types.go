@@ -56,17 +56,23 @@ type Meta struct {
 }
 
 type ConfigState struct {
-	Code           string    `json:"code"`
-	Enabled        bool      `json:"enabled"`
-	BinaryOverride string    `json:"binary_override,omitempty"`
-	Notes          string    `json:"notes,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+	Code             string    `json:"code"`
+	Enabled          bool      `json:"enabled"`
+	BinaryOverride   string    `json:"binary_override,omitempty"`
+	Notes            string    `json:"notes,omitempty"`
+	OAuthAppID       string    `json:"oauth_app_id,omitempty"`
+	OAuthAppSecret   string    `json:"oauth_app_secret,omitempty"`
+	OAuthRedirectURI string    `json:"oauth_redirect_uri,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at,omitempty"`
 }
 
 type UpdateConfigInput struct {
-	Enabled        *bool   `json:"enabled,omitempty"`
-	BinaryOverride *string `json:"binary_override,omitempty"`
-	Notes          *string `json:"notes,omitempty"`
+	Enabled          *bool   `json:"enabled,omitempty"`
+	BinaryOverride   *string `json:"binary_override,omitempty"`
+	Notes            *string `json:"notes,omitempty"`
+	OAuthAppID       *string `json:"oauth_app_id,omitempty"`
+	OAuthAppSecret   *string `json:"oauth_app_secret,omitempty"`
+	OAuthRedirectURI *string `json:"oauth_redirect_uri,omitempty"`
 }
 
 type StatusReport struct {
@@ -86,16 +92,26 @@ type StatusReport struct {
 	SkillPath         string     `json:"skill_path,omitempty"`
 	AuthIsolationMode string     `json:"auth_isolation_mode"`
 	WritePublishReady bool       `json:"write_publish_ready"`
+	OAuthConfigured   bool       `json:"oauth_configured"`
+	OAuthAppID        string     `json:"oauth_app_id,omitempty"`
+	OAuthRedirectURI  string     `json:"oauth_redirect_uri,omitempty"`
 	PrereqHint        string     `json:"prereq_hint,omitempty"`
 	Message           string     `json:"message,omitempty"`
 }
 
 type AuthBeginInput struct {
-	Force     bool   `json:"force,omitempty"`
-	AppID     string `json:"app_id,omitempty"`
-	AppSecret string `json:"app_secret,omitempty"`
-	Cookie    string `json:"cookie,omitempty"`
-	Tenant    string `json:"tenant,omitempty"`
+	Force          bool   `json:"force,omitempty"`
+	AppID          string `json:"app_id,omitempty"`
+	AppSecret      string `json:"app_secret,omitempty"`
+	Cookie         string `json:"cookie,omitempty"`
+	Tenant         string `json:"tenant,omitempty"`
+	RedirectOrigin string `json:"-"`
+}
+
+type OAuthCallbackResult struct {
+	Code         string `json:"code"`
+	AccountLabel string `json:"account_label,omitempty"`
+	Message      string `json:"message,omitempty"`
 }
 
 type AuthBeginResult struct {

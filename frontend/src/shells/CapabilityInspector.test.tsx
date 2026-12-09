@@ -89,4 +89,101 @@ describe('CapabilityInspector & live AssetDrawer', () => {
     expect(screen.getByText('支持蒙版局部重绘')).toBeTruthy()
     await waitFor(() => expect(screen.getByText('双十一品牌主标')).toBeTruthy())
   })
+
+  it('prefers video/editor slot over audio ASR and displays live EditorInspectorContext', async () => {
+    useShellStore.setState({
+      editorContext: {
+        projectId: 'ed_demo',
+        title: '锚潮群岛成片',
+        width: 1920,
+        height: 1080,
+        fps: 25,
+        totalMs: 12000,
+        playheadMs: 3000,
+        trackCount: 4,
+        clipCount: 6,
+        renderableVideoClips: 3,
+        legacyMediaClips: 0,
+        duckingEnabled: true,
+        ducked: true,
+        bgmGain: 0.25,
+        selectedClip: {
+          trackName: '主视频轨',
+          trackKind: 'video',
+          label: '航拍灯塔',
+          startMs: 0,
+          durationMs: 4000,
+          volume: 1,
+          hasMedia: true,
+        },
+      },
+    })
+
+    globalThis.fetch = vi.fn(async () =>
+      Response.json({
+        items: [
+          {
+            binding: {
+              slot_code: 'audio.asr',
+              display_name: '声音实验室转录',
+              modality: 'audio_asr',
+              candidate_capability_ids: [],
+              updated_at: '',
+            },
+            provider_code: 'bailian',
+            model_code: 'qwen-audio-asr',
+            primary: {
+              id: 'cap_asr',
+              model_id: 'm_asr',
+              modality: 'audio_asr',
+              enabled: true,
+              created_at: '',
+              updated_at: '',
+              capability_spec: { modality: 'audio_asr', maxPromptChars: 4000 },
+            },
+          },
+          {
+            binding: {
+              slot_code: 'video.default',
+              display_name: '默认视频合成槽位',
+              modality: 'video_generation',
+              candidate_capability_ids: ['cap_cand_1'],
+              fallback_capability_id: 'cap_fb_1',
+              updated_at: '',
+            },
+            provider_code: 'ark',
+            model_code: 'seedance-1.0',
+            primary: {
+              id: 'cap_vid',
+              model_id: 'm_vid',
+              modality: 'video_generation',
+              enabled: true,
+              created_at: '',
+              updated_at: '',
+              capability_spec: {
+                modality: 'video_generation',
+                aspectRatios: ['16:9', '9:16'],
+                durations: [5, 10],
+              },
+            },
+          },
+        ],
+      }),
+    ) as typeof fetch
+
+    render(
+      <StudioTheme>
+        <CapabilityInspector studioDomain="editor" />
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('inspector-editor-context')).toBeTruthy())
+    expect(screen.getByText('锚潮群岛成片')).toBeTruthy()
+    expect(screen.getByText('可渲染导出')).toBeTruthy()
+    expect(screen.getByText('航拍灯塔')).toBeTruthy()
+    await waitFor(() => expect(screen.getByText('seedance-1.0')).toBeTruthy())
+    expect(screen.getByText('已配容灾回退')).toBeTruthy()
+    expect(screen.getByText('10s')).toBeTruthy()
+    expect(screen.getByTestId('copy-capability-spec-btn')).toBeTruthy()
+  })
 })

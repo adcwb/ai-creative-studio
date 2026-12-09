@@ -4,6 +4,7 @@ import './atoms.css'
 
 interface CommonProps {
   id?: string
+  name?: string
   value?: string
   onChange?: (value: string) => void
   placeholder?: string
@@ -21,6 +22,7 @@ interface CommonProps {
 
 export function StudioInput({
   id,
+  name,
   value,
   onChange,
   placeholder,
@@ -39,6 +41,7 @@ export function StudioInput({
   return (
     <Field
       id={id}
+      name={name}
       type={type === 'password' ? undefined : type}
       autoComplete={autoComplete}
       className={`studio-input${className ? ` ${className}` : ''}`}

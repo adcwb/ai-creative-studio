@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
@@ -24,6 +24,7 @@ import {
   type EditorStoryboardSource,
   type TimelineClip,
   type TimelineTrack,
+  type TransitionSpec,
 } from '../../services/editor'
 import { useShellStore } from '../../stores/shell'
 import '../drama/drama.css'
@@ -33,10 +34,34 @@ import {
   computeTotalDurationMS,
   findActivePreviewAtTime,
 } from './audioEngine'
+import {
+  MIN_CLIP_DURATION_MS,
+  cloneTracks,
+  closeGapsInTrack,
+  duplicateClipInTrack,
+  findSplitTarget,
+  formatTimecode,
+  snapTimeMs,
+  splitClipAtTime,
+} from './timelineOps'
 
 function isImageMediaUrl(url?: string): boolean {
   if (!url) return false
   return /^data:image\//i.test(url) || /\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(url)
+}
+
+interface ActiveDragState {
+  mode: 'move' | 'trim-left' | 'trim-right'
+  trackId: string
+  clipId: string
+  startX: number
+  laneWidth: number
+  origStartMs: number
+  origDurationMs: number
+  origTrimInMs: number
+  origTrimOutMs: number
+  baselineTracks: TimelineTrack[]
+  latestTracks: TimelineTrack[]
 }
 
 export function EditorStudioPage() {
@@ -46,6 +71,7 @@ export function EditorStudioPage() {
   const requestedProject = searchParams.get('project')
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const setEditorContext = useShellStore((state) => state.setEditorContext)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [projects, setProjects] = useState<EditorProject[]>([])
@@ -58,6 +84,14 @@ export function EditorStudioPage() {
     setPlayheadState(Math.round(value))
   }, [])
   const [playing, setPlaying] = useState(false)
+  const [playbackRate, setPlaybackRate] = useState<number>(1)
+  const [zoom, setZoom] = useState<number>(1)
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(true)
+  const [lockedTrackIds, setLockedTrackIds] = useState<Set<string>>(() => new Set())
+  const [soloTrackId, setSoloTrackId] = useState<string | null>(null)
+  const [historyPast, setHistoryPast] = useState<TimelineTrack[][]>([])
+  const [historyFuture, setHistoryFuture] = useState<TimelineTrack[][]>([])
+
   const [notice, setNotice] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
@@ -68,7 +102,7 @@ export function EditorStudioPage() {
   const [mediaDecodeError, setMediaDecodeError] = useState('')
   const [connectorOpen, setConnectorOpen] = useState(false)
 
-  // Selected clip & inspector fields (BUG-05)
+  // Selected clip & inspector fields
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null)
   const [clipLabel, setClipLabel] = useState('')
   const [clipStartMs, setClipStartMs] = useState('0')
@@ -77,17 +111,30 @@ export function EditorStudioPage() {
   const [clipTrimOutMs, setClipTrimOutMs] = useState('3000')
   const [clipVolume, setClipVolume] = useState('1')
   const [clipText, setClipText] = useState('')
+  const [clipTransitionKind, setClipTransitionKind] = useState<TransitionSpec['kind']>('none')
+  const [clipTransitionMs, setClipTransitionMs] = useState('400')
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null)
   const audioEngineRef = useRef<TimelinePreviewAudioEngine | null>(null)
+  const rulerRef = useRef<HTMLDivElement | null>(null)
+  const dragStateRef = useRef<ActiveDragState | null>(null)
+  const rulerScrubbingRef = useRef(false)
   const workspaceSeqRef = useRef(0)
+
+  const resetHistory = useCallback(() => {
+    setHistoryPast([])
+    setHistoryFuture([])
+    setLockedTrackIds(new Set())
+    setSoloTrackId(null)
+  }, [])
 
   const selectProject = useCallback(
     async (id: string, seq = workspaceSeqRef.current) => {
       if (!id) {
         setActiveProject(null)
         setSelectedClipRef(null)
+        resetHistory()
         return
       }
       setError(null)
@@ -99,16 +146,16 @@ export function EditorStudioPage() {
         setPlayheadMs(0)
         setPlaying(false)
         setMediaDecodeError('')
+        resetHistory()
       } catch (err) {
         if (workspaceSeqRef.current === seq) setError(err)
       }
     },
-    [setPlayheadMs],
+    [resetHistory, setPlayheadMs],
   )
 
   useEffect(() => {
     const seq = ++workspaceSeqRef.current
-    // Immediately clear stale previous-workspace project & playback state (BUG-03)
     setProjects([])
     setActiveProject(null)
     setSelectedClipRef(null)
@@ -117,6 +164,7 @@ export function EditorStudioPage() {
     setNotice('')
     setError(null)
     setMediaDecodeError('')
+    resetHistory()
     audioEngineRef.current?.stop()
 
     listEditorProjects(workspaceId)
@@ -129,7 +177,23 @@ export function EditorStudioPage() {
       .catch((err) => {
         if (workspaceSeqRef.current === seq) setError(err)
       })
-  }, [requestedProject, selectProject, setPlayheadMs, workspaceId])
+  }, [requestedProject, resetHistory, selectProject, setPlayheadMs, workspaceId])
+
+  useEffect(() => {
+    return () => {
+      setEditorContext(null)
+    }
+  }, [setEditorContext])
+
+  const effectiveTracks = useMemo(() => {
+    if (!activeProject) return []
+    if (!soloTrackId) return activeProject.tracks_json
+    const hasSolo = activeProject.tracks_json.some((tr) => tr.id === soloTrackId)
+    if (!hasSolo) return activeProject.tracks_json
+    return activeProject.tracks_json.map((tr) =>
+      tr.id === soloTrackId ? { ...tr, muted: false } : { ...tr, muted: true },
+    )
+  }, [activeProject, soloTrackId])
 
   const totalMS = useMemo(
     () => (activeProject ? computeTotalDurationMS(activeProject.tracks_json) : 0),
@@ -141,7 +205,7 @@ export function EditorStudioPage() {
     let lastTs = performance.now()
     let rafId = 0
     const tick = (now: number) => {
-      const delta = Math.max(0, now - lastTs)
+      const delta = Math.max(0, now - lastTs) * playbackRate
       lastTs = now
       const next = Math.min(totalMS, playheadRef.current + delta)
       setPlayheadMs(next)
@@ -153,13 +217,65 @@ export function EditorStudioPage() {
     }
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }, [playing, setPlayheadMs, totalMS])
+  }, [playbackRate, playing, setPlayheadMs, totalMS])
 
   const preview = useMemo(() => {
     if (!activeProject) return null
     const sampleTime = Math.min(playheadMs, Math.max(0, totalMS - 1))
-    return findActivePreviewAtTime(sampleTime, activeProject.tracks_json, activeProject.ducking_json)
-  }, [activeProject, playheadMs, totalMS])
+    return findActivePreviewAtTime(sampleTime, effectiveTracks, activeProject.ducking_json)
+  }, [activeProject, effectiveTracks, playheadMs, totalMS])
+
+  // Sync live project state to the right-side CapabilityInspector
+  useEffect(() => {
+    if (!activeProject) {
+      setEditorContext(null)
+      return
+    }
+    let clipCount = 0
+    let renderableVideoClips = 0
+    let legacyMediaClips = 0
+    let selectedSummary: NonNullable<Parameters<typeof setEditorContext>[0]>['selectedClip'] = null
+    for (const tr of activeProject.tracks_json) {
+      clipCount += tr.clips.length
+      for (const c of tr.clips) {
+        if (tr.kind === 'video' && isRenderableMediaUrl(c.media_url)) {
+          renderableVideoClips += 1
+        }
+        if (isLegacyS3Url(c.media_url)) {
+          legacyMediaClips += 1
+        }
+        if (selectedClipRef && selectedClipRef.trackId === tr.id && selectedClipRef.clipId === c.id) {
+          selectedSummary = {
+            trackName: tr.name,
+            trackKind: tr.kind,
+            label: c.label,
+            startMs: c.start_ms,
+            durationMs: c.duration_ms,
+            volume: c.volume ?? 1,
+            transitionKind: c.transition?.kind,
+            hasMedia: Boolean(c.media_url),
+          }
+        }
+      }
+    }
+    setEditorContext({
+      projectId: activeProject.id,
+      title: activeProject.title,
+      width: activeProject.width,
+      height: activeProject.height,
+      fps: activeProject.fps,
+      totalMs: totalMS,
+      playheadMs,
+      trackCount: activeProject.tracks_json.length,
+      clipCount,
+      renderableVideoClips,
+      legacyMediaClips,
+      duckingEnabled: activeProject.ducking_json.enabled,
+      ducked: Boolean(preview?.ducked),
+      bgmGain: preview?.bgmGain ?? 1,
+      selectedClip: selectedSummary,
+    })
+  }, [activeProject, playheadMs, preview?.bgmGain, preview?.ducked, selectedClipRef, setEditorContext, totalMS])
 
   useEffect(() => {
     if (!audioEngineRef.current) {
@@ -183,6 +299,7 @@ export function EditorStudioPage() {
     const clipTime = Math.max(0, (playheadMs - vClip.start_ms + (vClip.trim_in_ms ?? 0)) / 1000)
     const targetSec = Number.isFinite(v.duration) ? Math.min(clipTime, Math.max(0, v.duration - 0.01)) : clipTime
     v.volume = Math.max(0, Math.min(1, vClip.volume ?? 1))
+    v.playbackRate = playbackRate
     const seekTolerance = playing ? 0.35 : 0.025
     if (v.readyState >= 1 && Math.abs(v.currentTime - targetSec) > seekTolerance) {
       try {
@@ -198,7 +315,7 @@ export function EditorStudioPage() {
     } else if (!playing && !v.paused) {
       v.pause()
     }
-  }, [playheadMs, playing, preview?.videoClip])
+  }, [playbackRate, playheadMs, playing, preview?.videoClip])
 
   useEffect(() => {
     return () => {
@@ -242,7 +359,7 @@ export function EditorStudioPage() {
     ctx.fillRect(20, canvas.height - 46, gainWidth, 20)
   }, [activeProject, playheadMs, preview, totalMS])
 
-  const syncInspectorFromClip = (trackId: string, clip: TimelineClip) => {
+  const syncInspectorFromClip = useCallback((trackId: string, clip: TimelineClip) => {
     setMediaDecodeError('')
     setPlayheadMs(clip.start_ms)
     setSelectedClipRef({ trackId, clipId: clip.id })
@@ -253,9 +370,11 @@ export function EditorStudioPage() {
     setClipTrimOutMs(String(clip.trim_out_ms ?? clip.duration_ms))
     setClipVolume(String(clip.volume ?? 1))
     setClipText(clip.text ?? '')
-  }
+    setClipTransitionKind(clip.transition?.kind ?? 'none')
+    setClipTransitionMs(String(clip.transition?.duration_ms ?? 400))
+  }, [setPlayheadMs])
 
-  const persistTracks = async (nextTracks: TimelineTrack[], successNotice?: string) => {
+  const persistTracks = useCallback(async (nextTracks: TimelineTrack[], successNotice?: string) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
     setBusy(true)
     setError(null)
@@ -268,7 +387,36 @@ export function EditorStudioPage() {
     } finally {
       setBusy(false)
     }
-  }
+  }, [activeProject, workspaceId])
+
+  const commitTracks = useCallback(
+    async (nextTracks: TimelineTrack[], successNotice?: string, baseline?: TimelineTrack[]) => {
+      if (!activeProject || activeProject.workspace_id !== workspaceId) return
+      const snapshot = cloneTracks(baseline ?? activeProject.tracks_json)
+      setHistoryPast((prev) => [...prev.slice(-29), snapshot])
+      setHistoryFuture([])
+      await persistTracks(nextTracks, successNotice)
+    },
+    [activeProject, persistTracks, workspaceId],
+  )
+
+  const handleUndo = useCallback(async () => {
+    if (!activeProject || historyPast.length === 0 || busy) return
+    const previous = historyPast[historyPast.length - 1]
+    const currentSnap = cloneTracks(activeProject.tracks_json)
+    setHistoryPast((prev) => prev.slice(0, -1))
+    setHistoryFuture((prev) => [currentSnap, ...prev.slice(0, 29)])
+    await persistTracks(previous, t('已撤销上一步时间轴操作'))
+  }, [activeProject, busy, historyPast, persistTracks, t])
+
+  const handleRedo = useCallback(async () => {
+    if (!activeProject || historyFuture.length === 0 || busy) return
+    const [next, ...rest] = historyFuture
+    const currentSnap = cloneTracks(activeProject.tracks_json)
+    setHistoryFuture(rest)
+    setHistoryPast((prev) => [...prev.slice(-29), currentSnap])
+    await persistTracks(next, t('已重做时间轴操作'))
+  }, [activeProject, busy, historyFuture, persistTracks, t])
 
   const handleCreateProject = async () => {
     if (!newTitle.trim()) return
@@ -283,6 +431,7 @@ export function EditorStudioPage() {
       setActiveProject(created)
       setSelectedClipRef(null)
       setNewTitle('')
+      resetHistory()
     } catch (err) {
       setError(err)
     } finally {
@@ -292,6 +441,10 @@ export function EditorStudioPage() {
 
   const handleAddSampleClip = async (trackId: string, kind: TimelineTrack['kind']) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    if (lockedTrackIds.has(trackId)) {
+      setNotice(t('该轨道已锁定，请先解锁再编辑'))
+      return
+    }
     const nextTracks = activeProject.tracks_json.map((tr) => {
       if (tr.id !== trackId) return tr
       const start = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
@@ -314,7 +467,7 @@ export function EditorStudioPage() {
         ],
       }
     })
-    await persistTracks(nextTracks)
+    await commitTracks(nextTracks)
   }
 
   const handleToggleTrackMute = async (trackId: string) => {
@@ -322,16 +475,35 @@ export function EditorStudioPage() {
     const nextTracks = activeProject.tracks_json.map((tr) =>
       tr.id === trackId ? { ...tr, muted: !tr.muted } : tr,
     )
-    await persistTracks(nextTracks)
+    await commitTracks(nextTracks)
+  }
+
+  const handleToggleTrackLock = (trackId: string) => {
+    setLockedTrackIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(trackId)) next.delete(trackId)
+      else next.add(trackId)
+      return next
+    })
   }
 
   const handleSaveSelectedClip = async () => {
     if (!activeProject || !selectedClipRef) return
+    if (lockedTrackIds.has(selectedClipRef.trackId)) {
+      setNotice(t('该轨道已锁定，请先解锁再保存修改'))
+      return
+    }
     const nextStart = Math.max(0, Number(clipStartMs) || 0)
-    const nextDur = Math.max(100, Number(clipDurationMs) || 1000)
+    const nextDur = Math.max(MIN_CLIP_DURATION_MS, Number(clipDurationMs) || 1000)
     const nextTrimIn = Math.max(0, Number(clipTrimInMs) || 0)
-    const nextTrimOut = Math.max(nextTrimIn + 100, Number(clipTrimOutMs) || nextTrimIn + nextDur)
+    const nextTrimOut = Math.max(nextTrimIn + MIN_CLIP_DURATION_MS, Number(clipTrimOutMs) || nextTrimIn + nextDur)
     const nextVol = Math.max(0, Math.min(2, Number(clipVolume) || 0))
+    const transDur = Math.max(100, Math.min(3000, Number(clipTransitionMs) || 400))
+    const transition: TransitionSpec | undefined =
+      clipTransitionKind === 'none'
+        ? undefined
+        : { kind: clipTransitionKind, duration_ms: transDur }
+
     const nextTracks = activeProject.tracks_json.map((tr) => {
       if (tr.id !== selectedClipRef.trackId) return tr
       return {
@@ -346,24 +518,264 @@ export function EditorStudioPage() {
                 trim_in_ms: nextTrimIn,
                 trim_out_ms: nextTrimOut,
                 volume: nextVol,
+                transition,
                 text: tr.kind === 'subtitle' || c.text !== undefined ? clipText : c.text,
               }
             : c,
         ),
       }
     })
-    await persistTracks(nextTracks)
+    await commitTracks(nextTracks, t('片段属性已保存'))
   }
 
-  const handleDeleteSelectedClip = async () => {
+  const handleDeleteSelectedClip = useCallback(async () => {
     if (!activeProject || !selectedClipRef) return
+    if (lockedTrackIds.has(selectedClipRef.trackId)) {
+      setNotice(t('该轨道已锁定，请先解锁再删除片段'))
+      return
+    }
     const nextTracks = activeProject.tracks_json.map((tr) =>
       tr.id === selectedClipRef.trackId
         ? { ...tr, clips: tr.clips.filter((c) => c.id !== selectedClipRef.clipId) }
         : tr,
     )
     setSelectedClipRef(null)
-    await persistTracks(nextTracks)
+    await commitTracks(nextTracks, t('已删除选中片段'))
+  }, [activeProject, commitTracks, lockedTrackIds, selectedClipRef, t])
+
+  const handleSplitAtPlayhead = useCallback(async () => {
+    if (!activeProject) return
+    const target = findSplitTarget(activeProject.tracks_json, selectedClipRef, playheadRef.current, lockedTrackIds)
+    if (!target) {
+      setNotice(t('请将播放指针移至未锁定片段内部（距两端至少 100ms）后再分割'))
+      return
+    }
+    const res = splitClipAtTime(activeProject.tracks_json, target.trackId, target.clipId, playheadRef.current)
+    if (!res) return
+    await commitTracks(res.tracks, t('已在播放指针处分割片段'))
+    const tr = res.tracks.find((item) => item.id === target.trackId)
+    const right = tr?.clips.find((c) => c.id === res.rightClipId)
+    if (right) syncInspectorFromClip(target.trackId, right)
+  }, [activeProject, commitTracks, lockedTrackIds, selectedClipRef, syncInspectorFromClip, t])
+
+  const handleDuplicateSelected = useCallback(async () => {
+    if (!activeProject || !selectedClipRef) return
+    if (lockedTrackIds.has(selectedClipRef.trackId)) {
+      setNotice(t('该轨道已锁定，请先解锁再复制片段'))
+      return
+    }
+    const res = duplicateClipInTrack(activeProject.tracks_json, selectedClipRef.trackId, selectedClipRef.clipId)
+    if (!res) return
+    await commitTracks(res.tracks, t('已复制选中片段'))
+    const tr = res.tracks.find((item) => item.id === selectedClipRef.trackId)
+    const copy = tr?.clips.find((c) => c.id === res.copyId)
+    if (copy) syncInspectorFromClip(selectedClipRef.trackId, copy)
+  }, [activeProject, commitTracks, lockedTrackIds, selectedClipRef, syncInspectorFromClip, t])
+
+  const handleCloseGaps = async () => {
+    if (!activeProject) return
+    const targetTrack =
+      (selectedClipRef && activeProject.tracks_json.find((tr) => tr.id === selectedClipRef.trackId)) ??
+      activeProject.tracks_json.find((tr) => tr.kind === 'video' && tr.clips.length > 0) ??
+      activeProject.tracks_json[0]
+    if (!targetTrack) return
+    if (lockedTrackIds.has(targetTrack.id)) {
+      setNotice(t('该轨道已锁定，请先解锁再整理空隙'))
+      return
+    }
+    const nextTracks = closeGapsInTrack(activeProject.tracks_json, targetTrack.id)
+    await commitTracks(nextTracks, `${t('已顺延对齐轨道片段')}: ${targetTrack.name}`)
+  }
+
+  // NLE pointer drag & edge trim on clips + ruler scrubbing
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onPointerMove = (ev: globalThis.PointerEvent) => {
+      if (rulerScrubbingRef.current && rulerRef.current && totalMS > 0) {
+        const rect = rulerRef.current.getBoundingClientRect()
+        if (rect.width > 0) {
+          const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
+          setMediaDecodeError('')
+          setPlayheadMs(ratio * totalMS)
+        }
+        return
+      }
+      const drag = dragStateRef.current
+      if (!drag || drag.laneWidth <= 0 || totalMS <= 0) return
+      const deltaPx = ev.clientX - drag.startX
+      const deltaMs = Math.round((deltaPx / drag.laneWidth) * totalMS)
+
+      const updatedTracks = drag.baselineTracks.map((tr) => {
+        if (tr.id !== drag.trackId) return tr
+        return {
+          ...tr,
+          clips: tr.clips.map((c) => {
+            if (c.id !== drag.clipId) return c
+            if (drag.mode === 'move') {
+              const rawStart = Math.max(0, drag.origStartMs + deltaMs)
+              const finalStart = snapEnabled
+                ? snapTimeMs(rawStart, playheadRef.current, drag.baselineTracks, drag.clipId)
+                : rawStart
+              return { ...c, start_ms: finalStart }
+            }
+            if (drag.mode === 'trim-left') {
+              const origEnd = drag.origStartMs + drag.origDurationMs
+              let newStart = Math.max(0, Math.min(origEnd - MIN_CLIP_DURATION_MS, drag.origStartMs + deltaMs))
+              if (snapEnabled) {
+                newStart = Math.min(
+                  origEnd - MIN_CLIP_DURATION_MS,
+                  snapTimeMs(newStart, playheadRef.current, drag.baselineTracks, drag.clipId),
+                )
+              }
+              const newDur = origEnd - newStart
+              const trimDelta = newStart - drag.origStartMs
+              return {
+                ...c,
+                start_ms: newStart,
+                duration_ms: newDur,
+                trim_in_ms: Math.max(0, drag.origTrimInMs + trimDelta),
+              }
+            }
+            // trim-right
+            const rawEnd = Math.max(drag.origStartMs + MIN_CLIP_DURATION_MS, drag.origStartMs + drag.origDurationMs + deltaMs)
+            const finalEnd = snapEnabled
+              ? Math.max(
+                  drag.origStartMs + MIN_CLIP_DURATION_MS,
+                  snapTimeMs(rawEnd, playheadRef.current, drag.baselineTracks, drag.clipId),
+                )
+              : rawEnd
+            const newDur = finalEnd - drag.origStartMs
+            return {
+              ...c,
+              duration_ms: newDur,
+              trim_out_ms: drag.origTrimInMs + newDur,
+            }
+          }),
+        }
+      })
+      drag.latestTracks = updatedTracks
+      setActiveProject((prev) => (prev ? { ...prev, tracks_json: updatedTracks } : prev))
+    }
+
+    const onPointerUp = () => {
+      rulerScrubbingRef.current = false
+      const drag = dragStateRef.current
+      if (!drag) return
+      dragStateRef.current = null
+      const moved = JSON.stringify(drag.latestTracks) !== JSON.stringify(drag.baselineTracks)
+      if (moved) {
+        void commitTracks(drag.latestTracks, undefined, drag.baselineTracks)
+      }
+    }
+
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [commitTracks, setPlayheadMs, snapEnabled, totalMS])
+
+  // Keyboard shortcuts (Space, S, Ctrl+Z, Ctrl+Shift+Z, Ctrl+D, ArrowLeft/Right, Home/End, Delete)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeProject) return
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      const mod = ev.metaKey || ev.ctrlKey
+      if (mod && ev.key.toLowerCase() === 'z') {
+        ev.preventDefault()
+        if (ev.shiftKey) void handleRedo()
+        else void handleUndo()
+        return
+      }
+      if (mod && ev.key.toLowerCase() === 'd') {
+        ev.preventDefault()
+        void handleDuplicateSelected()
+        return
+      }
+      if (ev.code === 'Space') {
+        ev.preventDefault()
+        if (totalMS > 0) {
+          if (!playing && playheadRef.current >= totalMS) setPlayheadMs(0)
+          setPlaying((p) => !p)
+        }
+        return
+      }
+      if (!mod && ev.key.toLowerCase() === 's') {
+        ev.preventDefault()
+        void handleSplitAtPlayhead()
+        return
+      }
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        ev.preventDefault()
+        const step = ev.shiftKey ? 1000 : Math.round(1000 / Math.max(1, activeProject.fps || 25))
+        const dir = ev.key === 'ArrowRight' ? 1 : -1
+        setPlayheadMs(Math.max(0, Math.min(totalMS, playheadRef.current + dir * step)))
+        return
+      }
+      if (ev.key === 'Home') {
+        ev.preventDefault()
+        setPlayheadMs(0)
+        return
+      }
+      if (ev.key === 'End') {
+        ev.preventDefault()
+        setPlayheadMs(totalMS)
+        return
+      }
+      if ((ev.key === 'Delete' || ev.key === 'Backspace') && selectedClipRef) {
+        ev.preventDefault()
+        void handleDeleteSelectedClip()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    activeProject,
+    handleDeleteSelectedClip,
+    handleDuplicateSelected,
+    handleRedo,
+    handleSplitAtPlayhead,
+    handleUndo,
+    playing,
+    selectedClipRef,
+    setPlayheadMs,
+    totalMS,
+  ])
+
+  const startClipDrag = (
+    ev: ReactPointerEvent<HTMLElement>,
+    mode: ActiveDragState['mode'],
+    trackId: string,
+    clip: TimelineClip,
+  ) => {
+    if (ev.button !== 0 || lockedTrackIds.has(trackId) || !activeProject) return
+    ev.stopPropagation()
+    const lane = (ev.currentTarget.closest('.studio-track-clips-canvas') as HTMLElement | null)
+    const laneWidth = lane?.getBoundingClientRect().width || 600
+    const baseline = cloneTracks(activeProject.tracks_json)
+    dragStateRef.current = {
+      mode,
+      trackId,
+      clipId: clip.id,
+      startX: ev.clientX,
+      laneWidth,
+      origStartMs: clip.start_ms,
+      origDurationMs: clip.duration_ms,
+      origTrimInMs: clip.trim_in_ms ?? 0,
+      origTrimOutMs: clip.trim_out_ms ?? clip.duration_ms,
+      baselineTracks: baseline,
+      latestTracks: baseline,
+    }
   }
 
   const handleToggleDucking = async () => {
@@ -419,6 +831,10 @@ export function EditorStudioPage() {
 
   const appendDroppedAssetToTrack = async (dropped: StudioAssetItem, targetTrackId: string) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    if (lockedTrackIds.has(targetTrackId)) {
+      setNotice(t('该轨道已锁定，请先解锁再拖入资产'))
+      return
+    }
     const nextTracks = activeProject.tracks_json.map((tr) => {
       if (tr.id !== targetTrackId) return tr
       const start = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
@@ -439,7 +855,7 @@ export function EditorStudioPage() {
         ],
       }
     })
-    await persistTracks(nextTracks, `${t('已从资产抽屉拖入时间轴')}: ${dropped.name}`)
+    await commitTracks(nextTracks, `${t('已从资产抽屉拖入时间轴')}: ${dropped.name}`)
   }
 
   const handleDropOnTrack = async (event: DragEvent<HTMLDivElement>, trackId: string) => {
@@ -483,9 +899,10 @@ export function EditorStudioPage() {
   const activeVideoRenderable = isRenderableMediaUrl(activeVideoUrl)
   const activeVideoIsLegacy = isLegacyS3Url(activeVideoUrl)
   const fade = activeVideoClip?.transition
-  const mediaOpacity = fade?.kind === 'fade_black' && activeVideoClip
-    ? Math.min(1, (playheadMs - activeVideoClip.start_ms) / Math.max(1, fade.duration_ms))
-    : 1
+  const mediaOpacity =
+    (fade?.kind === 'fade_black' || fade?.kind === 'cross_dissolve') && activeVideoClip
+      ? Math.min(1, (playheadMs - activeVideoClip.start_ms) / Math.max(1, fade.duration_ms))
+      : 1
   const canRoughCut = activeProject?.tracks_json.some((track) =>
     track.kind === 'video' && !track.muted && track.clips.some((clip) => isRenderableMediaUrl(clip.media_url)),
   )
@@ -524,6 +941,7 @@ export function EditorStudioPage() {
       setPlaying(false)
       setPlayheadMs(0)
       setMediaDecodeError('')
+      resetHistory()
       setNotice(t('AI 粗剪已保存，可播放预览'))
     } catch (err) {
       if (workspaceSeqRef.current === seq) setError(err)
@@ -531,6 +949,22 @@ export function EditorStudioPage() {
       setRoughCutRunning(false)
     }
   }
+
+  const rulerTicks = useMemo(() => {
+    if (totalMS <= 0) return [0]
+    const segments = Math.max(4, Math.min(16, Math.round(6 * zoom)))
+    const ticks: number[] = []
+    for (let i = 0; i <= segments; i++) {
+      ticks.push(Math.round((totalMS * i) / segments))
+    }
+    return ticks
+  }, [totalMS, zoom])
+
+  const fps = activeProject?.fps || 25
+  const frameStepMs = Math.max(1, Math.round(1000 / fps))
+  const splitAvailable = Boolean(
+    activeProject && findSplitTarget(activeProject.tracks_json, selectedClipRef, playheadMs, lockedTrackIds),
+  )
 
   return (
     <div
@@ -624,9 +1058,14 @@ export function EditorStudioPage() {
         <>
           <div className="studio-editor-monitor">
             <div className="studio-editor-viewport">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <StudioTag>{`${activeProject.width}x${activeProject.height} @ ${activeProject.fps}fps`}</StudioTag>
-                <span className="studio-mono">{`${playheadMs} / ${totalMS} ms`}</span>
+                <span className="studio-mono" style={{ fontSize: 12 }}>
+                  {`${formatTimecode(playheadMs, fps)} / ${formatTimecode(totalMS, fps)}`}
+                </span>
+                <span className="studio-mono" style={{ color: 'var(--studio-muted)' }}>
+                  {`${playheadMs} / ${totalMS} ms`}
+                </span>
               </div>
               {activeVideoRenderable && (
                 <div className="studio-editor-picture" style={{ aspectRatio: `${activeProject.width} / ${activeProject.height}` }}>
@@ -682,7 +1121,7 @@ export function EditorStudioPage() {
                 <div style={{ fontSize: 16, fontWeight: 600 }}>
                   {preview?.videoClip ? preview.videoClip.label : t('等待视频轨画面输入')}
                 </div>
-                {preview?.videoClip?.transition && (
+                {preview?.videoClip?.transition && preview.videoClip.transition.kind !== 'none' && (
                   <StudioTag tone="warning">{preview.videoClip.transition.kind}</StudioTag>
                 )}
               </div>
@@ -692,7 +1131,13 @@ export function EditorStudioPage() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <StudioButton size="small" disabled={!totalMS} onClick={() => { setPlaying(false); setPlayheadMs(0) }}>
+                  {t('跳至开头')}
+                </StudioButton>
+                <StudioButton size="small" disabled={!totalMS} onClick={() => setPlayheadMs(Math.max(0, playheadMs - frameStepMs))}>
+                  {t('上一帧')}
+                </StudioButton>
                 <StudioButton variant="primary" disabled={!totalMS} onClick={() => {
                   if (!playing && playheadMs >= totalMS) setPlayheadMs(0)
                   if (!playing && videoPreviewRef.current) {
@@ -704,6 +1149,23 @@ export function EditorStudioPage() {
                 }}>
                   {playing ? t('暂停预监') : t('播放时间轴')}
                 </StudioButton>
+                <StudioButton size="small" disabled={!totalMS} onClick={() => setPlayheadMs(Math.min(totalMS, playheadMs + frameStepMs))}>
+                  {t('下一帧')}
+                </StudioButton>
+                <div style={{ width: 78 }}>
+                  <StudioSelect
+                    size="small"
+                    aria-label={t('倍速预监')}
+                    value={String(playbackRate)}
+                    onChange={(v) => setPlaybackRate(Number(v) || 1)}
+                    options={[
+                      { label: '0.5x', value: '0.5' },
+                      { label: '1x', value: '1' },
+                      { label: '1.5x', value: '1.5' },
+                      { label: '2x', value: '2' },
+                    ]}
+                  />
+                </div>
                 {preview?.ducked ? (
                   <StudioTag tone="warning">
                     {`${t('人声触发 BGM 闪避压低')} (${Math.round(preview.bgmGain * 100)}%)`}
@@ -735,7 +1197,7 @@ export function EditorStudioPage() {
                 <strong style={{ fontSize: 13 }}>{t('片段属性检查器')}</strong>
                 {!selectedClipRef ? (
                   <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-                    {t('点击轨道中片段以编辑属性')}
+                    {t('点击轨道中片段以编辑属性，或拖拽片段边缘微调入出点')}
                   </span>
                 ) : (
                   <>
@@ -758,11 +1220,36 @@ export function EditorStudioPage() {
                       <StudioField label={t('音量 (0-2)')}>
                         {(props) => <StudioInput {...props} type="number" value={clipVolume} onChange={setClipVolume} />}
                       </StudioField>
+                      <StudioField label={t('转场效果')}>
+                        {(props) => (
+                          <StudioSelect
+                            {...props}
+                            value={clipTransitionKind}
+                            onChange={(v) => setClipTransitionKind(v as TransitionSpec['kind'])}
+                            options={[
+                              { label: t('无转场'), value: 'none' },
+                              { label: t('叠化 (Cross Dissolve)'), value: 'cross_dissolve' },
+                              { label: t('淡入黑场 (Fade Black)'), value: 'fade_black' },
+                            ]}
+                          />
+                        )}
+                      </StudioField>
+                      <StudioField label={t('转场时长 (ms)')}>
+                        {(props) => (
+                          <StudioInput
+                            {...props}
+                            type="number"
+                            disabled={clipTransitionKind === 'none'}
+                            value={clipTransitionMs}
+                            onChange={setClipTransitionMs}
+                          />
+                        )}
+                      </StudioField>
                     </div>
                     <StudioField label={t('字幕文本')}>
                       {(props) => <StudioInput {...props} value={clipText} onChange={setClipText} />}
                     </StudioField>
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleSaveSelectedClip()}>
                         {t('保存片段修改')}
                       </StudioButton>
@@ -776,60 +1263,182 @@ export function EditorStudioPage() {
             </div>
           </div>
 
-          <div className="studio-editor-tracks">
-            {activeProject.tracks_json.map((track) => (
-              <div
-                key={track.id}
-                className="studio-track-row"
-                data-testid={`editor-track-${track.id}`}
-                onDragOver={(e) => {
-                  if (e.dataTransfer?.types?.includes(STUDIO_ASSET_DRAG_MIME)) {
-                    e.preventDefault()
-                  }
-                }}
-                onDrop={(e) => void handleDropOnTrack(e, track.id)}
+          <div className="studio-editor-nle-toolbar" data-testid="editor-nle-toolbar">
+            <div className="studio-editor-nle-group">
+              <StudioButton size="small" disabled={busy || historyPast.length === 0} onClick={() => void handleUndo()}>
+                {t('撤销')}
+              </StudioButton>
+              <StudioButton size="small" disabled={busy || historyFuture.length === 0} onClick={() => void handleRedo()}>
+                {t('重做')}
+              </StudioButton>
+              <StudioButton size="small" disabled={busy || !splitAvailable} onClick={() => void handleSplitAtPlayhead()}>
+                {t('分割片段')}
+              </StudioButton>
+              <StudioButton size="small" disabled={busy || !selectedClipRef} onClick={() => void handleDuplicateSelected()}>
+                {t('复制片段')}
+              </StudioButton>
+              <StudioButton size="small" disabled={busy || activeProject.tracks_json.length === 0} onClick={() => void handleCloseGaps()}>
+                {t('消除空隙')}
+              </StudioButton>
+              <StudioButton
+                size="small"
+                variant={snapEnabled ? 'primary' : 'default'}
+                active={snapEnabled}
+                onClick={() => setSnapEnabled((s) => !s)}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <strong>{track.name}</strong>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <StudioTag>{track.kind}</StudioTag>
-                    <StudioButton size="small" onClick={() => void handleToggleTrackMute(track.id)}>
-                      {track.muted ? t('取消静音') : t('静音')}
-                    </StudioButton>
-                    <StudioButton size="small" onClick={() => void handleAddSampleClip(track.id, track.kind)}>
-                      {t('添加片段')}
-                    </StudioButton>
-                  </div>
-                </div>
-                <div className="studio-track-clips">
-                  {track.clips.map((clip) => {
-                    const isSelected =
-                      selectedClipRef?.trackId === track.id && selectedClipRef.clipId === clip.id
-                    return (
-                      <button
-                        key={clip.id}
-                        type="button"
-                        aria-pressed={isSelected}
-                        title={clip.label}
-                        data-testid={`editor-clip-${clip.id}`}
-                        className="studio-track-clip"
-                        style={{
-                          insetInlineStart: `${clip.start_ms / Math.max(1, totalMS) * 100}%`,
-                          width: `${clip.duration_ms / Math.max(1, totalMS) * 100}%`,
-                        }}
-                        onClick={() => syncInspectorFromClip(track.id, clip)}
-                      >
-                        <strong>{clip.label}</strong>
-                        <span className="studio-mono">{`${clip.start_ms}-${clip.start_ms + clip.duration_ms}ms`}</span>
-                        {clip.text && <span>{clip.text}</span>}
-                      </button>
-                    )
-                  })}
-                  <span aria-hidden="true" className="studio-editor-playhead"
-                    style={{ insetInlineStart: `${playheadMs / Math.max(1, totalMS) * 100}%` }} />
+                {snapEnabled ? t('磁吸对齐: 开') : t('磁吸对齐: 关')}
+              </StudioButton>
+            </div>
+            <div className="studio-editor-nle-group">
+              <StudioButton size="small" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}>
+                -
+              </StudioButton>
+              <span className="studio-mono" style={{ fontSize: 12, minWidth: 46, textAlign: 'center' }}>
+                {`${Math.round(zoom * 100)}%`}
+              </span>
+              <StudioButton size="small" onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}>
+                +
+              </StudioButton>
+              <StudioButton size="small" onClick={() => setZoom(1)}>
+                {t('适应窗口')}
+              </StudioButton>
+            </div>
+          </div>
+
+          <div className="studio-editor-tracks">
+            <div className="studio-editor-ruler-row">
+              <span className="studio-mono" style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
+                {t('时间标尺 (点击/拖拽定位)')}
+              </span>
+              <div className="studio-editor-ruler-scroll">
+                <div
+                  ref={rulerRef}
+                  className="studio-editor-ruler-track"
+                  style={{ width: `${Math.max(100, zoom * 100)}%` }}
+                  data-testid="editor-time-ruler"
+                  onPointerDown={(ev) => {
+                    if (totalMS <= 0 || !rulerRef.current) return
+                    rulerScrubbingRef.current = true
+                    const rect = rulerRef.current.getBoundingClientRect()
+                    if (rect.width > 0) {
+                      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width))
+                      setMediaDecodeError('')
+                      setPlayheadMs(ratio * totalMS)
+                    }
+                  }}
+                >
+                  {rulerTicks.map((tickMs, idx) => (
+                    <span
+                      key={`${tickMs}-${idx}`}
+                      className="studio-editor-ruler-tick"
+                      style={{ left: `${totalMS > 0 ? (tickMs / totalMS) * 100 : 0}%` }}
+                    >
+                      {formatTimecode(tickMs, fps)}
+                    </span>
+                  ))}
+                  <span
+                    aria-hidden="true"
+                    className="studio-editor-ruler-cap"
+                    style={{ left: `${playheadMs / Math.max(1, totalMS) * 100}%` }}
+                  />
                 </div>
               </div>
-            ))}
+            </div>
+
+            {activeProject.tracks_json.map((track) => {
+              const isLocked = lockedTrackIds.has(track.id)
+              const isSolo = soloTrackId === track.id
+              return (
+                <div
+                  key={track.id}
+                  className="studio-track-row"
+                  data-kind={track.kind}
+                  data-testid={`editor-track-${track.id}`}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer?.types?.includes(STUDIO_ASSET_DRAG_MIME)) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onDrop={(e) => void handleDropOnTrack(e, track.id)}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <strong>{track.name}</strong>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <StudioTag>{track.kind}</StudioTag>
+                      <StudioButton size="small" onClick={() => void handleToggleTrackMute(track.id)}>
+                        {track.muted ? t('取消静音') : t('静音')}
+                      </StudioButton>
+                      <StudioButton
+                        size="small"
+                        variant={isSolo ? 'primary' : 'default'}
+                        active={isSolo}
+                        onClick={() => setSoloTrackId((prev) => (prev === track.id ? null : track.id))}
+                      >
+                        {isSolo ? t('独奏中') : t('独奏')}
+                      </StudioButton>
+                      <StudioButton
+                        size="small"
+                        variant={isLocked ? 'primary' : 'default'}
+                        active={isLocked}
+                        onClick={() => handleToggleTrackLock(track.id)}
+                      >
+                        {isLocked ? t('解锁') : t('锁定')}
+                      </StudioButton>
+                      <StudioButton size="small" onClick={() => void handleAddSampleClip(track.id, track.kind)}>
+                        {t('添加片段')}
+                      </StudioButton>
+                    </div>
+                  </div>
+                  <div className="studio-track-clips-scroll">
+                    <div
+                      className="studio-track-clips studio-track-clips-canvas"
+                      style={{ width: `${Math.max(100, zoom * 100)}%` }}
+                    >
+                      {track.clips.map((clip) => {
+                        const isSelected =
+                          selectedClipRef?.trackId === track.id && selectedClipRef.clipId === clip.id
+                        return (
+                          <button
+                            key={clip.id}
+                            type="button"
+                            aria-pressed={isSelected}
+                            title={clip.label}
+                            data-kind={track.kind}
+                            data-testid={`editor-clip-${clip.id}`}
+                            className={`studio-track-clip${isLocked ? ' is-locked' : ''}`}
+                            style={{
+                              insetInlineStart: `${clip.start_ms / Math.max(1, totalMS) * 100}%`,
+                              width: `${clip.duration_ms / Math.max(1, totalMS) * 100}%`,
+                            }}
+                            onPointerDown={(ev) => startClipDrag(ev, 'move', track.id, clip)}
+                            onClick={() => syncInspectorFromClip(track.id, clip)}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="studio-clip-handle-left"
+                              onPointerDown={(ev) => startClipDrag(ev, 'trim-left', track.id, clip)}
+                            />
+                            <strong>{clip.label}</strong>
+                            <span className="studio-mono">{`${clip.start_ms}-${clip.start_ms + clip.duration_ms}ms`}</span>
+                            {clip.text && <span>{clip.text}</span>}
+                            <span
+                              aria-hidden="true"
+                              className="studio-clip-handle-right"
+                              onPointerDown={(ev) => startClipDrag(ev, 'trim-right', track.id, clip)}
+                            />
+                          </button>
+                        )
+                      })}
+                      <span
+                        aria-hidden="true"
+                        className="studio-editor-playhead"
+                        style={{ insetInlineStart: `${playheadMs / Math.max(1, totalMS) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </>
       )}

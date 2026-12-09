@@ -355,6 +355,16 @@ const messages: Record<string, string> = {
   '一键安装 CLI': 'One-Click Install CLI',
   '管理企业多级组织架构、成员部门归属与权限角色分配。':
     'Manage enterprise multi-level org tree, member assignments, and roles.',
+  '平台扫码 OAuth 凭据已保存': 'Platform QR OAuth credentials saved',
+  '个人用户扫码登录 · 平台级飞书应用配置': 'Personal User QR Login · Platform Feishu App Config',
+  '已配置扫码登录': 'QR OAuth Configured',
+  '未配置平台应用': 'Platform App Unconfigured',
+  '平台飞书 App ID': 'Platform Feishu App ID',
+  '平台飞书 App Secret': 'Platform Feishu App Secret',
+  '留空则保持已保存密钥': 'Leave blank to keep existing secret',
+  '填写 App Secret': 'Enter App Secret',
+  'OAuth 回调地址（可选，默认匹配当前域名）': 'OAuth Redirect URI (optional, defaults to current origin)',
+  '保存 OAuth': 'Save OAuth',
 }
 
 export default messages

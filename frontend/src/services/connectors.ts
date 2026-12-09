@@ -30,6 +30,9 @@ export interface ConnectorStatusReport {
   skill_path?: string
   auth_isolation_mode: string
   write_publish_ready: boolean
+  oauth_configured?: boolean
+  oauth_app_id?: string
+  oauth_redirect_uri?: string
   prereq_hint?: string
   message?: string
 }
@@ -38,6 +41,9 @@ export interface ConnectorUpdateConfigInput {
   enabled?: boolean
   binary_override?: string
   notes?: string
+  oauth_app_id?: string
+  oauth_app_secret?: string
+  oauth_redirect_uri?: string
 }
 
 export interface ConnectorAuthBeginInput {

@@ -26,6 +26,9 @@ export function ConnectorsAdminPage() {
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [overrides, setOverrides] = useState<Record<string, string>>({})
+  const [oauthAppIds, setOauthAppIds] = useState<Record<string, string>>({})
+  const [oauthSecrets, setOauthSecrets] = useState<Record<string, string>>({})
+  const [oauthRedirects, setOauthRedirects] = useState<Record<string, string>>({})
   const [debugModal, setDebugModal] = useState<{ open: boolean; connector?: string }>({
     open: false,
   })
@@ -37,6 +40,24 @@ export function ConnectorsAdminPage() {
       for (const c of data) {
         if (next[c.code] === undefined) {
           next[c.code] = c.binary_override ?? ''
+        }
+      }
+      return next
+    })
+    setOauthAppIds((prev) => {
+      const next = { ...prev }
+      for (const c of data) {
+        if (next[c.code] === undefined) {
+          next[c.code] = c.oauth_app_id ?? ''
+        }
+      }
+      return next
+    })
+    setOauthRedirects((prev) => {
+      const next = { ...prev }
+      for (const c of data) {
+        if (next[c.code] === undefined) {
+          next[c.code] = c.oauth_redirect_uri ?? ''
         }
       }
       return next
@@ -90,6 +111,28 @@ export function ConnectorsAdminPage() {
       })
       setOverrides((prev) => ({ ...prev, [code]: updated.binary_override ?? '' }))
       setNotice(`${t(updated.name)} · ${t('二进制路径覆盖已保存')}`)
+      await reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setBusyCode(null)
+    }
+  }
+
+  async function handleSaveOAuth(code: string) {
+    setBusyCode(code)
+    setNotice('')
+    setActionError(undefined)
+    try {
+      const updated = await updateAdminConnectorConfig(code, {
+        oauth_app_id: (oauthAppIds[code] ?? '').trim(),
+        oauth_app_secret: (oauthSecrets[code] ?? '').trim() || undefined,
+        oauth_redirect_uri: (oauthRedirects[code] ?? '').trim(),
+      })
+      setOauthAppIds((prev) => ({ ...prev, [code]: updated.oauth_app_id ?? '' }))
+      setOauthSecrets((prev) => ({ ...prev, [code]: '' }))
+      setOauthRedirects((prev) => ({ ...prev, [code]: updated.oauth_redirect_uri ?? '' }))
+      setNotice(`${t(updated.name)} · ${t('平台扫码 OAuth 凭据已保存')}`)
       await reload()
     } catch (err) {
       setActionError(err)
@@ -257,6 +300,74 @@ export function ConnectorsAdminPage() {
                     {t('保存配置')}
                   </StudioButton>
                 </div>
+
+                {c.code === 'feishu' && (
+                  <div className="connector-admin-oauth-box">
+                    <div className="connector-admin-oauth-head">
+                      <span>{t('个人用户扫码登录 · 平台级飞书应用配置')}</span>
+                      <StudioTag tone={c.oauth_configured ? 'success' : 'warning'}>
+                        {c.oauth_configured ? t('已配置扫码登录') : t('未配置平台应用')}
+                      </StudioTag>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                      <StudioField label={t('平台飞书 App ID')}>
+                        {(p) => (
+                          <StudioInput
+                            {...p}
+                            name="admin_feishu_oauth_app_id"
+                            autoComplete="off"
+                            value={oauthAppIds[c.code] ?? ''}
+                            onChange={(val) =>
+                              setOauthAppIds((prev) => ({ ...prev, [c.code]: val }))
+                            }
+                            placeholder="cli_xxxxxxxxxx"
+                          />
+                        )}
+                      </StudioField>
+                      <StudioField label={t('平台飞书 App Secret')}>
+                        {(p) => (
+                          <StudioInput
+                            {...p}
+                            name="admin_feishu_oauth_app_secret"
+                            type="password"
+                            autoComplete="new-password"
+                            value={oauthSecrets[c.code] ?? ''}
+                            onChange={(val) =>
+                              setOauthSecrets((prev) => ({ ...prev, [c.code]: val }))
+                            }
+                            placeholder={c.oauth_configured ? t('留空则保持已保存密钥') : t('填写 App Secret')}
+                          />
+                        )}
+                      </StudioField>
+                    </div>
+                    <div className="connector-admin-override-row">
+                      <div className="connector-admin-override-input">
+                        <StudioField label={t('OAuth 回调地址（可选，默认匹配当前域名）')}>
+                          {(p) => (
+                            <StudioInput
+                              {...p}
+                              name="admin_feishu_oauth_redirect"
+                              autoComplete="off"
+                              value={oauthRedirects[c.code] ?? ''}
+                              onChange={(val) =>
+                                setOauthRedirects((prev) => ({ ...prev, [c.code]: val }))
+                              }
+                              placeholder="https://studio.example.com/api/v1/connectors/feishu/oauth/callback"
+                            />
+                          )}
+                        </StudioField>
+                      </div>
+                      <StudioButton
+                        size="small"
+                        disabled={isBusy}
+                        data-testid="admin-connector-save-oauth-feishu"
+                        onClick={() => void handleSaveOAuth(c.code)}
+                      >
+                        {t('保存 OAuth')}
+                      </StudioButton>
+                    </div>
+                  </div>
+                )}
 
                 <div className="connector-card-foot">
                   <StudioButton

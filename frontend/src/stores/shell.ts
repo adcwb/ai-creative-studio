@@ -34,6 +34,39 @@ export function resolveWorkspace(
 
 export type InspectorTab = 'copilot' | 'inspector'
 
+export interface EditorInspectorContext {
+  projectId: string
+  title: string
+  width: number
+  height: number
+  fps: number
+  totalMs: number
+  playheadMs: number
+  trackCount: number
+  clipCount: number
+  renderableVideoClips: number
+  legacyMediaClips: number
+  duckingEnabled: boolean
+  ducked: boolean
+  bgmGain: number
+  selectedClip?: {
+    trackName: string
+    trackKind: string
+    label: string
+    startMs: number
+    durationMs: number
+    volume: number
+    transitionKind?: string
+    hasMedia: boolean
+  } | null
+}
+
+export interface SpecPresetSelection {
+  aspectRatio?: string
+  resolution?: string
+  durationSec?: number
+}
+
 export const COMPACT_INSPECTOR_BREAKPOINT = 1024
 
 export function isCompactViewport(): boolean {
@@ -51,6 +84,8 @@ interface ShellState {
   inspectorTab: InspectorTab
   workspaceId: string | null
   selectedSkillSlug: string | null
+  editorContext: EditorInspectorContext | null
+  selectedSpecPreset: SpecPresetSelection
   setPaletteOpen: (open: boolean) => void
   togglePalette: () => void
   setAssetDrawerOpen: (open: boolean) => void
@@ -61,6 +96,8 @@ interface ShellState {
   setSelectedSkillSlug: (slug: string | null) => void
   openCopilotWithSkill: (slug: string | null) => void
   selectWorkspace: (userID: string, workspaceID: string) => void
+  setEditorContext: (ctx: EditorInspectorContext | null) => void
+  setSelectedSpecPreset: (preset: Partial<SpecPresetSelection>) => void
 }
 
 export const useShellStore = create<ShellState>()((set) => ({
@@ -71,6 +108,8 @@ export const useShellStore = create<ShellState>()((set) => ({
   inspectorTab: 'copilot',
   workspaceId: null,
   selectedSkillSlug: null,
+  editorContext: null,
+  selectedSpecPreset: {},
   setPaletteOpen: (open) => set({ paletteOpen: open }),
   togglePalette: () => set((state) => ({ paletteOpen: !state.paletteOpen })),
   setAssetDrawerOpen: (open) => set({ assetDrawerOpen: open }),
@@ -95,4 +134,9 @@ export const useShellStore = create<ShellState>()((set) => ({
     rememberWorkspace(userID, workspaceID)
     set({ workspaceId: workspaceID })
   },
+  setEditorContext: (ctx) => set({ editorContext: ctx }),
+  setSelectedSpecPreset: (preset) =>
+    set((state) => ({
+      selectedSpecPreset: { ...state.selectedSpecPreset, ...preset },
+    })),
 }))

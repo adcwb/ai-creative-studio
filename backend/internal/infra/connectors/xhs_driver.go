@@ -200,6 +200,57 @@ func (x *XHSDriver) InstallOrUpgrade(ctx context.Context, cfg connector.ConfigSt
 	return st, nil
 }
 
+func (x *XHSDriver) syncCookieArtifacts(ctx context.Context, bin, userSegment, userDir, cookie string) {
+	// Persist xhs-cli cookies.json format under user sandbox home (~/.xhs-cli/cookies.json)
+	// so CLI commands can read per-user isolated cookies without manual re-entry.
+	xhsDir := filepath.Join(userDir, ".xhs-cli")
+	if nativefs.EnsurePrivateDirectory(xhsDir) == nil {
+		cookieMap := map[string]string{}
+		for _, part := range strings.Split(cookie, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				continue
+			}
+			key := strings.TrimSpace(k)
+			val := strings.TrimSpace(v)
+			if key != "" && val != "" {
+				cookieMap[key] = val
+			}
+		}
+		if len(cookieMap) > 0 {
+			if rawJSON, err := json.MarshalIndent(cookieMap, "", "  "); err == nil {
+				_ = os.WriteFile(filepath.Join(xhsDir, "cookies.json"), rawJSON, 0o600)
+			}
+		}
+	}
+	if bin != "" {
+		_, _, _ = runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, 8*time.Second, map[string]string{"XHS_COOKIE": cookie}, "login", "--cookie", cookie)
+	}
+}
+
+func (x *XHSDriver) userCookieEnv(userSegment string) map[string]string {
+	if userSegment == "" {
+		return nil
+	}
+	_, _, _, _, userDir, err := connectorSandboxDirs(x.dataDir, "xiaohongshu", userSegment)
+	if err != nil || userDir == "" {
+		return nil
+	}
+	rawCookie, err := os.ReadFile(filepath.Join(userDir, "config", "cookie.txt"))
+	if err != nil {
+		return nil
+	}
+	cookie := strings.TrimSpace(string(rawCookie))
+	if cookie == "" {
+		return nil
+	}
+	return map[string]string{"XHS_COOKIE": cookie}
+}
+
 func (x *XHSDriver) BeginAuth(ctx context.Context, userSegment string, cfg connector.ConfigState, in connector.AuthBeginInput) (connector.AuthBeginResult, error) {
 	if cookie := strings.TrimSpace(in.Cookie); cookie != "" {
 		_, _, _, _, userDir, err := connectorSandboxDirs(x.dataDir, "xiaohongshu", userSegment)
@@ -209,23 +260,32 @@ func (x *XHSDriver) BeginAuth(ctx context.Context, userSegment string, cfg conne
 		if wErr := os.WriteFile(filepath.Join(userDir, "config", "cookie.txt"), []byte(cookie), 0o600); wErr != nil {
 			return connector.AuthBeginResult{}, connector.NewError(500, "storage_error", "保存小红书 Cookie 失败")
 		}
+		x.syncCookieArtifacts(ctx, x.resolveBin(cfg), userSegment, userDir, cookie)
 		return connector.AuthBeginResult{
 			Status:       "success",
 			AccountLabel: "cookie-configured",
-			Instructions: "已将当前用户的小红书 Cookie 安全隔离保存至个人沙箱目录。",
+			Instructions: "已将当前用户的小红书 Cookie 安全隔离保存至个人沙箱目录，可直接检索与提取笔记。",
 		}, nil
 	}
 	bin := x.resolveBin(cfg)
 	if bin == "" {
 		return connector.AuthBeginResult{}, connector.NewError(503, "connector_cli_not_installed", "小红书 xhs CLI 尚未安装，请先在后台安装或配置路径")
 	}
-	out, errOut, _ := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, 6*time.Second, nil, "login", "--qrcode")
-	authURL := httpURLRe.FindString(out + "\n" + errOut)
+	out, errOut, _ := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, 8*time.Second, nil, "login", "--qrcode")
+	combined := out + "\n" + errOut
+	authURL := extractAllowedAuthURL(combined, "xiaohongshu.com", "xhslink.com")
+	if authURL != "" {
+		return connector.AuthBeginResult{
+			Status:       "pending",
+			AuthURL:      authURL,
+			Instructions: "请使用小红书手机 App 扫描下方二维码确认授权，完成后点击「核对授权状态」。",
+			GuideURL:     x.meta.DocsURL,
+		}, nil
+	}
 	return connector.AuthBeginResult{
-		Status:       "pending",
-		AuthURL:      authURL,
-		Instructions: "支持直接粘贴浏览器小红书 Cookie 完成隔离授权，或参考官方指南使用终端二维码登录。",
-		GuideURL:     "https://github.com/jackwener/xiaohongshu-cli",
+		Status:       "manual_required",
+		Instructions: "当前服务端运行在无头容器环境中，xhs CLI 扫码流程依赖桌面浏览器（Camoufox）且未返回有效的小红书二维码链接。请直接使用上方 Cookie 方式完成隔离授权：在浏览器登录 xiaohongshu.com → F12 开发者工具复制 Cookie（含 a1 与 web_session）→ 粘贴后点击「保存隔离 Cookie」。",
+		GuideURL:     x.meta.DocsURL,
 	}, nil
 }
 
@@ -254,6 +314,7 @@ func (x *XHSDriver) Logout(ctx context.Context, userSegment string, cfg connecto
 	_, _, _, _, userDir, err := connectorSandboxDirs(x.dataDir, "xiaohongshu", userSegment)
 	if err == nil && userDir != "" {
 		_ = os.Remove(filepath.Join(userDir, "config", "cookie.txt"))
+		_ = os.Remove(filepath.Join(userDir, ".xhs-cli", "cookies.json"))
 	}
 	bin := x.resolveBin(cfg)
 	if bin != "" {
@@ -275,7 +336,7 @@ func (x *XHSDriver) ListResources(ctx context.Context, userSegment string, cfg c
 	if strings.EqualFold(strings.TrimSpace(q.Kind), "topics") {
 		args = []string{"topics", query, "--json"}
 	}
-	out, errOut, err := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, defaultCLITimeout, nil, args...)
+	out, errOut, err := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, defaultCLITimeout, x.userCookieEnv(userSegment), args...)
 	if err != nil && out == "" {
 		return connector.ResourceListResult{}, connector.NewError(502, "connector_cli_error", fmt.Sprintf("检索小红书笔记失败: %s", errOut))
 	}
@@ -305,7 +366,7 @@ func (x *XHSDriver) ReadResource(ctx context.Context, userSegment string, cfg co
 	if bin == "" {
 		return connector.ResourceContent{}, connector.NewError(503, "connector_cli_not_installed", "小红书 xhs CLI 尚未安装")
 	}
-	out, errOut, err := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, defaultCLITimeout, nil, "read", id, "--json")
+	out, errOut, err := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", bin, userSegment, defaultCLITimeout, x.userCookieEnv(userSegment), "read", id, "--json")
 	if err != nil && out == "" {
 		return connector.ResourceContent{}, connector.NewError(502, "connector_cli_error", fmt.Sprintf("读取小红书笔记详情失败: %s", errOut))
 	}

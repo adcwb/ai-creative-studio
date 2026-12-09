@@ -179,6 +179,31 @@ func (s *Service) UpdateConnectorConfig(ctx context.Context, actor iam.SubjectCo
 	if in.Notes != nil {
 		cfg.Notes = strings.TrimSpace(*in.Notes)
 	}
+	if in.OAuthAppID != nil {
+		appID := strings.TrimSpace(*in.OAuthAppID)
+		if strings.ContainsAny(appID, "\r\n;|&$`") {
+			return connector.StatusReport{}, connector.NewFieldError(400, "invalid_input", "OAuth App ID 不允许包含控制字符", "oauth_app_id")
+		}
+		cfg.OAuthAppID = appID
+	}
+	if in.OAuthAppSecret != nil {
+		sec := strings.TrimSpace(*in.OAuthAppSecret)
+		if sec == "__CLEAR__" {
+			cfg.OAuthAppSecret = ""
+		} else if sec != "" {
+			if strings.ContainsAny(sec, "\r\n") {
+				return connector.StatusReport{}, connector.NewFieldError(400, "invalid_input", "OAuth App Secret 不允许包含换行符", "oauth_app_secret")
+			}
+			cfg.OAuthAppSecret = sec
+		}
+	}
+	if in.OAuthRedirectURI != nil {
+		redir := strings.TrimSpace(*in.OAuthRedirectURI)
+		if strings.ContainsAny(redir, "\r\n;|&$`") {
+			return connector.StatusReport{}, connector.NewFieldError(400, "invalid_input", "OAuth 回调地址不允许包含特殊控制字符", "oauth_redirect_uri")
+		}
+		cfg.OAuthRedirectURI = redir
+	}
 	cfg.UpdatedAt = s.now()
 	if s.store != nil {
 		if err := s.store.Upsert(cfg); err != nil {
@@ -186,8 +211,9 @@ func (s *Service) UpdateConnectorConfig(ctx context.Context, actor iam.SubjectCo
 		}
 	}
 	s.recordAudit(ctx, actor, "agent.connector.update", cfg.Code, map[string]any{
-		"enabled":         cfg.Enabled,
-		"binary_override": cfg.BinaryOverride,
+		"enabled":          cfg.Enabled,
+		"binary_override":  cfg.BinaryOverride,
+		"oauth_configured": cfg.OAuthAppID != "" && cfg.OAuthAppSecret != "",
 	})
 	return drv.Status(ctx, connector.SanitizeUserSegment(actor.UserID), cfg)
 }
@@ -222,6 +248,8 @@ func (s *Service) ListUserConnectors(ctx context.Context, actor iam.SubjectConte
 				Message: err.Error(),
 			}
 		}
+		st.OAuthAppID = ""
+		st.OAuthRedirectURI = ""
 		out = append(out, st)
 	}
 	return out, nil
@@ -296,4 +324,16 @@ func (s *Service) PreparePublish(ctx context.Context, actor iam.SubjectContext, 
 		return connector.PublishPrepPlan{}, err
 	}
 	return drv.PreparePublish(ctx, cfg, in)
+}
+
+func (s *Service) HandleOAuthCallback(ctx context.Context, code, authCode, state string) (connector.OAuthCallbackResult, error) {
+	drv, cfg, err := s.resolveEnabledDriver(code)
+	if err != nil {
+		return connector.OAuthCallbackResult{}, err
+	}
+	cbDrv, ok := drv.(OAuthCallbackDriver)
+	if !ok {
+		return connector.OAuthCallbackResult{}, connector.NewError(400, "connector_unsupported_action", "该连接器不支持 OAuth 回调授权")
+	}
+	return cbDrv.HandleOAuthCallback(ctx, cfg, strings.TrimSpace(authCode), strings.TrimSpace(state))
 }

@@ -321,4 +321,80 @@ describe('EditorStudioPage', () => {
     )
     await waitFor(() => expect(screen.getByText('暂无剪辑工程')).toBeTruthy())
   })
+
+  it('supports NLE split at playhead, duplicate clip, undo/redo, close gaps, and zoom', async () => {
+    let currentProj = {
+      id: 'ed_nle',
+      workspace_id: 'ws_demo',
+      owner_user_id: 'u1',
+      dept_id: 'd1',
+      title: 'NLE 实测工程',
+      fps: 25,
+      width: 1920,
+      height: 1080,
+      ducking_json: { enabled: true, target_db: -14, attack_ms: 100, release_ms: 200 },
+      tracks_json: [
+        {
+          id: 'tr_v',
+          kind: 'video',
+          name: '主视频轨',
+          muted: false,
+          clips: [
+            { id: 'c1', label: '主镜头', media_url: '/api/v1/media/outputs/ws_demo/v1.mp4', start_ms: 0, duration_ms: 4000, trim_in_ms: 0, trim_out_ms: 4000, volume: 1 },
+          ],
+        },
+      ],
+      created_at: '',
+      updated_at: '',
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/editor/projects?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({ items: [currentProj] })
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_nle') && method === 'GET') {
+        return Response.json(currentProj)
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_nle') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { tracks_json?: typeof currentProj.tracks_json }
+        currentProj = { ...currentProj, tracks_json: body.tracks_json ?? currentProj.tracks_json }
+        return Response.json(currentProj)
+      }
+      return Response.json({})
+    }) as typeof fetch
+
+    renderEditorPage()
+    await waitFor(() => expect(screen.getByTestId('editor-clip-c1')).toBeTruthy())
+    expect(screen.getByTestId('editor-nle-toolbar')).toBeTruthy()
+    expect(screen.getByTestId('editor-time-ruler')).toBeTruthy()
+
+    // Select c1, scrub playhead to 1500ms, and split
+    fireEvent.click(screen.getByTestId('editor-clip-c1'))
+    fireEvent.change(screen.getByLabelText('时间轴播放指针'), { target: { value: '1500' } })
+    fireEvent.click(screen.getByRole('button', { name: '分割片段' }))
+    await waitFor(() => expect(currentProj.tracks_json[0].clips.length).toBe(2))
+    expect(currentProj.tracks_json[0].clips[0].duration_ms).toBe(1500)
+    expect(currentProj.tracks_json[0].clips[1].start_ms).toBe(1500)
+    expect(currentProj.tracks_json[0].clips[1].duration_ms).toBe(2500)
+
+    // Duplicate currently selected right half
+    fireEvent.click(screen.getByRole('button', { name: '复制片段' }))
+    await waitFor(() => expect(currentProj.tracks_json[0].clips.length).toBe(3))
+
+    // Undo duplicate
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    await waitFor(() => expect(currentProj.tracks_json[0].clips.length).toBe(2))
+
+    // Redo duplicate
+    fireEvent.click(screen.getByRole('button', { name: '重做' }))
+    await waitFor(() => expect(currentProj.tracks_json[0].clips.length).toBe(3))
+
+    // Zoom controls
+    fireEvent.click(screen.getByRole('button', { name: '+' }))
+    expect(screen.getByText('125%')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '适应窗口' }))
+    expect(screen.getByText('100%')).toBeTruthy()
+  })
 })

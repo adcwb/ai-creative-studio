@@ -148,6 +148,9 @@ describe('Unified Connector Hub (Admin & Studio)', () => {
     expect(screen.getByTestId('admin-connector-card-feishu')).toBeTruthy()
     expect(screen.getByTestId('admin-connector-card-xiaohongshu')).toBeTruthy()
 
+    const feishuCard = within(screen.getByTestId('admin-connector-card-feishu'))
+    expect(feishuCard.getByText('个人用户扫码登录 · 平台级飞书应用配置')).toBeTruthy()
+
     fireEvent.click(screen.getByTestId('admin-connector-install-xiaohongshu'))
     await waitFor(() => expect(screen.getByText(/小红书 · xhs CLI · CLI 部署就绪/)).toBeTruthy())
 
@@ -229,11 +232,19 @@ describe('Unified Connector Hub (Admin & Studio)', () => {
     )
 
     await waitFor(() => expect(screen.getByTestId('connector-auth-begin-btn')).toBeTruthy())
+    const appIdInput = document.querySelector('input[name="connector_feishu_app_id"]') as HTMLInputElement | null
+    const appSecretInput = document.querySelector('input[name="connector_feishu_app_secret"]') as HTMLInputElement | null
+    expect(appIdInput?.getAttribute('autocomplete')).toBe('off')
+    expect(appSecretInput?.getAttribute('autocomplete')).toBe('new-password')
+
     fireEvent.click(screen.getByTestId('connector-auth-begin-btn'))
     await waitFor(() => expect(screen.getByText('https://open.feishu.cn/device?code=abc')).toBeTruthy())
+    expect(screen.getByTestId('connector-auth-url-qr-box')).toBeTruthy()
+    expect(screen.getByText('飞书扫码授权已就绪')).toBeTruthy()
 
     const modal = within(screen.getByTestId('connector-picker-modal'))
     fireEvent.click(modal.getByText('小红书 · xhs CLI'))
+    expect(screen.queryByText('飞书 OAuth 授权链接已生成')).toBeNull()
     fireEvent.click(modal.getByText('素材检索与提取'))
     fireEvent.click(modal.getByTestId('connector-search-btn'))
     await waitFor(() => expect(modal.getByText('暗房光影构图笔记')).toBeTruthy())
