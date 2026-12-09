@@ -353,3 +353,59 @@ func TestChunkedUploadResumeVerifyAndDelete(t *testing.T) {
 		t.Fatalf("expected asset and blob deleted, items=%d blobs=%d", len(store.items), len(blob.objects))
 	}
 }
+
+type fakeAssetMirror struct {
+	called bool
+	fail   bool
+}
+
+func (m *fakeAssetMirror) MirrorExternalMedia(_ context.Context, wsID, assetID, _ string) (MirroredMedia, error) {
+	m.called = true
+	if m.fail {
+		return MirroredMedia{}, errors.New("expired link")
+	}
+	return MirroredMedia{
+		MediaURL:    "/api/v1/media/assets/" + wsID + "/" + assetID + ".png",
+		StorageKey:  "assets/" + wsID + "/" + assetID + ".png",
+		SHA256:      strings.Repeat("a", 64),
+		ContentType: "image/png",
+		SizeBytes:   256,
+	}, nil
+}
+
+func TestCreateAssetMirrorsExternalMediaURL(t *testing.T) {
+	store := newMemAssetStore()
+	svc := NewService(store, nil)
+	mirror := &fakeAssetMirror{}
+	svc.SetMediaMirror(mirror)
+
+	actor := iam.SubjectContext{
+		UserID:        "u_creator",
+		PrimaryDeptID: "dept_brand",
+		Access:        iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionAssetWrite: true}},
+	}
+	created, err := svc.CreateAsset(context.Background(), actor, CreateAssetInput{
+		WorkspaceID: "ws_1",
+		ScopeCode:   "self",
+		Kind:        asset.KindImage,
+		Name:        "外链归档图像",
+		MediaURL:    "https://oss.example.com/signed-temp.png",
+	})
+	if err != nil {
+		t.Fatalf("CreateAsset with external mirror failed: %v", err)
+	}
+	if !mirror.called || !strings.HasPrefix(created.MediaURL, "/api/v1/media/assets/ws_1/") || created.StorageKey == "" {
+		t.Fatalf("expected mirrored /api/v1/media asset, got %+v", created)
+	}
+
+	mirror.fail = true
+	if _, err := svc.CreateAsset(context.Background(), actor, CreateAssetInput{
+		WorkspaceID: "ws_1",
+		ScopeCode:   "self",
+		Kind:        asset.KindImage,
+		Name:        "失效外链",
+		MediaURL:    "https://oss.example.com/expired.png",
+	}); err == nil {
+		t.Fatal("expected CreateAsset to reject unmirrorable external URL")
+	}
+}

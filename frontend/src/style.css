@@ -284,6 +284,17 @@ code {
   white-space: nowrap;
 }
 
+.studio-brand-logo {
+  display: block;
+  flex-shrink: 0;
+}
+
+.studio-scroll-panel,
+.cmdk-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--studio-border-strong) transparent;
+}
+
 @media (forced-colors: active) {
   :focus-visible {
     outline: 3px solid Highlight;

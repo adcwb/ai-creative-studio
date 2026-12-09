@@ -75,6 +75,8 @@ const codeCategoryOverride: Record<string, ErrorCategory> = {
   avatar_admin_required: 'access',
   deployment_admin_required: 'access',
   user_disabled: 'access',
+  connector_install_failed: 'configuration',
+  douyin_install_failed: 'configuration',
 }
 
 export function errorGuidance(category?: string, code?: string): ErrorGuidance {

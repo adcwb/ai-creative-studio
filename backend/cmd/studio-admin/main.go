@@ -41,11 +41,13 @@ func main() {
 func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stderr)
-		return errors.New("subcommand required: migrate | bootstrap-admin | rotate-kek")
+		return errors.New("subcommand required: migrate | migrate-media | bootstrap-admin | rotate-kek")
 	}
 	switch args[0] {
 	case "migrate":
 		return runMigrate(ctx, args[1:], stdout, stderr)
+	case "migrate-media":
+		return runMigrateMedia(ctx, args[1:], stdout, stderr)
 	case "bootstrap-admin":
 		return runBootstrapAdmin(ctx, args[1:], stdin, stdout, stderr, nil)
 	case "rotate-kek":
@@ -60,7 +62,7 @@ func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: studio-admin <migrate|bootstrap-admin|rotate-kek> [flags]")
+	fmt.Fprintln(w, "Usage: studio-admin <migrate|migrate-media|bootstrap-admin|rotate-kek> [flags]")
 }
 
 func runMigrate(ctx context.Context, args []string, stdout, stderr io.Writer) error {

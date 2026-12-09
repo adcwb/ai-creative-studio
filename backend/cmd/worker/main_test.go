@@ -316,4 +316,94 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 			t.Fatalf("prompt enhance should not produce media_url, got %+v", enhanceOut)
 		}
 	})
+
+	t.Run("retries transient image download failure and fails task when persistence keeps failing", func(t *testing.T) {
+		var attempts int
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/images/generations":
+				_, _ = w.Write([]byte(`{"data":[{"url":"` + srv.URL + `/upstream/flaky.png"}]}`))
+			case "/upstream/flaky.png":
+				attempts++
+				if attempts == 1 {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nretried-bytes"))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		localStore, err := blob.NewLocalStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalStore failed: %v", err)
+		}
+		store := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_img_retry",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "canvas.image_fast",
+					Payload:     map[string]any{"prompt": "retry check"},
+				},
+			},
+		}
+		resolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "canvas.image_fast",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: srv.URL + "/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-image-3.0-pro"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityImageGeneration},
+			},
+		}
+		executor := buildLiveTaskExecutorWithStore(resolver, srv.Client(), localStore, "local")
+		worked, err := processNextTaskWithExecutor(context.Background(), store, executor, time.Now().UTC())
+		if err != nil || !worked || len(store.completed) != 1 || !store.completed[0].Succeeded {
+			t.Fatalf("expected retry recovery to succeed, got worked=%v err=%v completed=%+v", worked, err, store.completed)
+		}
+		if store.completed[0].Result["media_url"] != "/api/v1/media/outputs/ws_demo/tsk_img_retry.png" || attempts != 2 {
+			t.Fatalf("expected 2 attempts and /api/v1/media url, attempts=%d res=%+v", attempts, store.completed[0].Result)
+		}
+
+		// When all retries fail with blobStore configured, task must fail instead of falling back to expiring upstream URL.
+		failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/images/generations" {
+				_, _ = w.Write([]byte(`{"data":[{"url":"https://127.0.0.1:1/never.png"}]}`))
+				return
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer failSrv.Close()
+		failStore := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_img_persist_fail",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "canvas.image_fast",
+					Payload:     map[string]any{"prompt": "fail persist"},
+				},
+			},
+		}
+		failResolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "canvas.image_fast",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: failSrv.URL + "/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-image-3.0-pro"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityImageGeneration},
+			},
+		}
+		failExec := buildLiveTaskExecutorWithStore(failResolver, failSrv.Client(), localStore, "local")
+		if _, err := processNextTaskWithExecutor(context.Background(), failStore, failExec, time.Now().UTC()); err != nil {
+			t.Fatalf("processNextTaskWithExecutor failed: %v", err)
+		}
+		if len(failStore.completed) != 1 || failStore.completed[0].Succeeded {
+			t.Fatalf("expected task to fail instead of saving upstream_fallback, got %+v", failStore.completed)
+		}
+	})
 }

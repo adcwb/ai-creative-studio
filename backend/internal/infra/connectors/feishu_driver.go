@@ -137,16 +137,39 @@ func parseFeishuAuthStatus(raw string) (bool, string) {
 func (f *FeishuDriver) InstallOrUpgrade(ctx context.Context, cfg connector.ConfigState) (connector.StatusReport, error) {
 	npmPath, err := exec.LookPath("npm")
 	if err != nil {
-		return connector.StatusReport{}, connector.NewError(503, "connector_install_failed", "服务端容器未检测到 npm/Node.js 环境，无法在线安装 @larksuite/cli；请在宿主机或镜像中安装 Node 后设置 FEISHU_CLI_BIN")
+		return connector.StatusReport{}, connector.NewError(503, "connector_install_failed", "服务端容器未检测到 npm/Node.js 环境，无法在线安装 @larksuite/cli；请重新构建部署包含 Node.js 的 Docker 镜像或设置 FEISHU_CLI_BIN")
 	}
 	prefix := filepath.Join(f.dataDir, "connectors", "feishu", "npm")
 	if err := nativefs.EnsurePrivateDirectory(prefix); err != nil {
 		return connector.StatusReport{}, connector.NewError(500, "storage_error", "创建飞书 CLI 安装目录失败")
 	}
+	npmCache := filepath.Join(f.dataDir, "connectors", "feishu", "cache", "npm")
+	_ = nativefs.EnsurePrivateDirectory(npmCache)
+	npmEnv := map[string]string{
+		"NPM_CONFIG_CACHE":           npmCache,
+		"NPM_CONFIG_UPDATE_NOTIFIER": "false",
+	}
 	out, errOut, runErr := runSandboxedCLI(
-		ctx, f.dataDir, "feishu", npmPath, "", 120*time.Second, nil,
+		ctx, f.dataDir, "feishu", npmPath, "", 120*time.Second, npmEnv,
 		"install", "--prefix", prefix, "@larksuite/cli@latest", "--registry=https://registry.npmmirror.com", "--no-audit", "--no-fund",
 	)
+	if runErr != nil {
+		outFallback, errOutFallback, fallbackErr := runSandboxedCLI(
+			ctx, f.dataDir, "feishu", npmPath, "", 120*time.Second, npmEnv,
+			"install", "--prefix", prefix, "@larksuite/cli@latest", "--registry=https://registry.npmjs.org", "--no-audit", "--no-fund",
+		)
+		if fallbackErr == nil {
+			runErr = nil
+			out, errOut = outFallback, errOutFallback
+		} else {
+			if errOutFallback != "" {
+				errOut = errOutFallback
+			} else if outFallback != "" {
+				out = outFallback
+			}
+			runErr = fallbackErr
+		}
+	}
 	if runErr != nil {
 		detail := errOut
 		if detail == "" {

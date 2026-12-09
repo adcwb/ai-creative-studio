@@ -711,6 +711,28 @@ const messages: Record<string, string> = {
   'OAuth 授权链接': 'OAuth Device Link',
   '二维码 / Cookie': 'QR / Cookie',
   'CLI 鉴权': 'CLI Auth',
+  '文生图 · 资产入库': 'Text-to-Image · Asset Sync',
+  '节点画布 · 海报合成': 'Node Canvas · Poster Layers',
+  '剧本分镜 · 连续性校验': 'Script Storyboard · Continuity',
+  '多轨混音 · 剪映导出': 'Multi-Track Mix · Draft Export',
+  '声库克隆 · 字幕转录': 'Voice Clone · Subtitles',
+  '唇形口播 · 实时导播': 'Lipsync · Live Broadcast',
+  '零样本克隆': 'Zero-Shot Clone',
+  '语音转字幕': 'Speech to Subtitles',
+  '上传本地文件或粘贴媒体链接': 'Upload a local file or paste media URL',
+  '仅管理员可见 · 支持企业形象建档、科普口播成片、实时对话与防风控直播导播。':
+    'Admin-only suite for digital human profiles, narrated videos, live RTC chat, and clean OBS broadcast.',
+  '管理员专控 · AI 水印': 'Admin Only · AI Watermark',
+  '形象与声纹': 'Portrait & Voice',
+  '预览图片已过期或无法加载': 'Preview image expired or unavailable',
+  '历史底图不可预览，请点击下方重新选择底图': 'Legacy base image unavailable; select a new base image below',
+  '当前模型不支持参考图': 'Reference images not supported',
+  '个人独立隔离': 'Per-User Isolated',
+  '暂无分集': 'No episodes yet',
+  '粘贴图片链接或从左侧资产抽屉拖入': 'Paste image URL or drag from Asset Drawer',
+  '预览链接已过期': 'Preview URL Expired',
+  '临时外部图片链接已失效，建议重新生成并入库保存。':
+    'Temporary external image URL has expired. Regenerate and save to your library.',
 }
 
 export default messages

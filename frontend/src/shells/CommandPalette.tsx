@@ -53,7 +53,7 @@ export function CommandPalette({
     const items: PaletteCommand[] = visibleStudioDomains(session).map((domain) => ({
       id: `nav-${domain.id}`,
       label: t(domain.label),
-      category: domain.phase,
+      category: t('创作工作台'),
       keywords: `${domain.id} ${domain.label} ${t(domain.label)}`,
       run: () => {
         void navigate(domain.path)

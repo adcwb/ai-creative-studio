@@ -112,32 +112,32 @@ export function SlotsPage() {
               rowKey={(r) => r.binding.slot_code}
               size="small"
               pagination={false}
-              scroll={{ x: 1220 }}
+              scroll={{ x: 1060 }}
               dataSource={data.slots}
               columns={[
                 {
                   title: t('槽位编码'),
                   key: 'code',
-                  width: 240,
+                  width: 190,
                   fixed: 'left',
                   render: (_, r) => <code className="studio-tabular studio-slot-code">{r.binding.slot_code}</code>,
                 },
                 {
                   title: t('业务用途'),
                   key: 'name',
-                  width: 200,
+                  width: 150,
                   render: (_, r) => r.binding.display_name,
                 },
                 {
                   title: t('模态'),
                   key: 'modality',
-                  width: 140,
+                  width: 110,
                   render: (_, r) => <StudioTag>{r.binding.modality}</StudioTag>,
                 },
                 {
                   title: t('主模型能力绑定'),
                   key: 'primary',
-                  width: 240,
+                  width: 210,
                   render: (_, r) => (
                     <StudioSelect
                       aria-label={r.binding.slot_code}
@@ -152,7 +152,7 @@ export function SlotsPage() {
                 {
                   title: t('候选切换能力（多选）'),
                   key: 'candidates',
-                  width: 240,
+                  width: 210,
                   render: (_, r) => (
                     <Select<string[]>
                       mode="multiple"
@@ -169,7 +169,7 @@ export function SlotsPage() {
                 {
                   title: t('降级备选能力'),
                   key: 'fallback',
-                  width: 220,
+                  width: 190,
                   render: (_, r) => (
                     <StudioSelect
                       aria-label={`${r.binding.slot_code}-fallback`}

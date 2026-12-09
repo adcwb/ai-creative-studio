@@ -434,7 +434,7 @@ export function AudioStudioPage() {
 
       {tab === 'voices' && (
         <div className="studio-audio-grid">
-          <StudioCard title={t('5-15 秒零样本声音克隆')} eyebrow="CosyVoice Apache-2.0">
+          <StudioCard title={t('5-15 秒零样本声音克隆')} eyebrow={t('零样本克隆')}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <StudioField label={t('音色名称')} required>
                 {(props) => (
@@ -453,7 +453,7 @@ export function AudioStudioPage() {
                       {...props}
                       value={refAudioUrl}
                       onChange={setRefAudioUrl}
-                      placeholder="/api/v1/media/assets/..."
+                      placeholder={t('上传本地文件或粘贴媒体链接')}
                     />
                     <MediaUploadButton
                       workspaceId={workspaceId}
@@ -820,7 +820,7 @@ export function AudioStudioPage() {
 
       {tab === 'asr' && (
         <div className="studio-audio-grid">
-          <StudioCard title={t('智能听写提交 · FunASR')} eyebrow="MIT / Apache-2.0">
+          <StudioCard title={t('智能听写提交 · FunASR')} eyebrow={t('语音转字幕')}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <StudioField label={t('转录任务名称')} required>
                 {(props) => (
@@ -839,7 +839,7 @@ export function AudioStudioPage() {
                       {...props}
                       value={asrMediaUrl}
                       onChange={setAsrMediaUrl}
-                      placeholder="/api/v1/media/assets/..."
+                      placeholder={t('上传本地文件或粘贴媒体链接')}
                     />
                     <MediaUploadButton
                       workspaceId={workspaceId}

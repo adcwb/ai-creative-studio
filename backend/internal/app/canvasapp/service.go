@@ -183,7 +183,8 @@ func (s *Service) reconcileBoardTasks(ctx context.Context, actor iam.SubjectCont
 		}
 		curStatus := firstNonEmptyString(node.Data, "status")
 		curImg := firstNonEmptyString(node.Data, "asset_url", "image_url", "original_asset_url")
-		if curStatus == "failed" || curStatus == "cancelled" || (curStatus == "succeeded" && curImg != "") {
+		needsUpgrade := strings.HasPrefix(curImg, "http://") || strings.HasPrefix(curImg, "https://") || strings.HasPrefix(curImg, "s3://")
+		if curStatus == "failed" || curStatus == "cancelled" || (curStatus == "succeeded" && curImg != "" && !needsUpgrade) {
 			continue
 		}
 		st, err := s.taskReader.GetTaskStatus(ctx, actor, snap.Board.WorkspaceID, taskID)

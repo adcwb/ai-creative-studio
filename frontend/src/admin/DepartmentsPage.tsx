@@ -214,9 +214,9 @@ export function DepartmentsPage() {
       <header className="studio-page-header">
         <div>
           <h1>{t('部门与成员管理')}</h1>
-          <p>{t('员工仅通过注册页自主注册，后台不提供批量导入或代建账号')}</p>
+          <p>{t('管理企业多级组织架构、成员部门归属与权限角色分配。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <StudioButton variant="primary" onClick={openCreateDept}>
             {t('新建部门')}
@@ -263,11 +263,13 @@ export function DepartmentsPage() {
               rowKey="id"
               size="small"
               pagination={false}
+              scroll={{ x: 760 }}
               dataSource={departments}
               columns={[
                 {
                   title: t('部门名称'),
                   dataIndex: 'name',
+                  width: 180,
                   render: (name: string, record) => {
                     const depth = Math.max(
                       0,
@@ -330,7 +332,7 @@ export function DepartmentsPage() {
             title={t('待归属自主注册员工')}
             eyebrow={`${pendingCount}`}
             extra={
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <div className="studio-header-actions">
                 <div style={{ width: 220 }}>
                   <StudioInput
                     value={search}
@@ -359,6 +361,7 @@ export function DepartmentsPage() {
             <Table<UserSummary>
               rowKey="id"
               size="small"
+              scroll={{ x: 840 }}
               dataSource={filteredUsers}
               columns={[
                 { title: t('姓名 / 昵称'), dataIndex: 'display_name' },

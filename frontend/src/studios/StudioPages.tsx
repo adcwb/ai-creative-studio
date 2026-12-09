@@ -10,7 +10,7 @@ import { AvatarStudioPage } from './avatar/AvatarStudioPage'
 
 interface WorkbenchMeta {
   cover: string
-  slotCode: string
+  capabilityLabel: string
   desc: string
 }
 
@@ -20,32 +20,32 @@ const WORKBENCH_META: Record<
 > = {
   image: {
     cover: '/brand/generated/image-stage.jpg',
-    slotCode: 'image.hero_render',
+    capabilityLabel: '文生图 · 资产入库',
     desc: '契约级画幅与参考图上限校验，支持 AI 提示词增强与企业五级资产一键入库。',
   },
   canvas: {
-    cover: '/brand/generated/hero-stage.jpg',
-    slotCode: 'canvas.image_hq',
+    cover: '/brand/scenes/vision.webp',
+    capabilityLabel: '节点画布 · 海报合成',
     desc: '无限节点画布编排、多模型并行出图对比、局部蒙版重绘与分层海报打包导出。',
   },
   drama: {
     cover: '/brand/generated/drama-stage.jpg',
-    slotCode: 'drama.storyboard_llm',
+    capabilityLabel: '剧本分镜 · 连续性校验',
     desc: '剧本十要素分镜拆解、Story Bible 连续性校验，以及一键推送至多轨时间轴。',
   },
   editor: {
-    cover: '/brand/generated/login-backdrop.jpg',
-    slotCode: 'editor.rough_cut',
+    cover: '/brand/scenes/sequence.webp',
+    capabilityLabel: '多轨混音 · 剪映导出',
     desc: '多轨视频/配音/BGM 自动闪避混音、AI 粗剪编排，以及实时 MP4 与剪映草稿导出。',
   },
   audio: {
     cover: '/brand/generated/audio-stage.jpg',
-    slotCode: 'audio.voice_tts',
+    capabilityLabel: '声库克隆 · 字幕转录',
     desc: '零样本企业声库克隆、多角色台词批量合成与高精度带时间戳 SRT/VTT 字幕导出。',
   },
   avatar: {
     cover: '/brand/generated/avatar-stage.jpg',
-    slotCode: 'avatar.lipsync_hd',
+    capabilityLabel: '唇形口播 · 实时导播',
     desc: '管理员专控唇形口播、WebRTC 全双工低延迟人工接管与 OBS 洁净直播舞台。',
   },
 }
@@ -70,7 +70,7 @@ export function StudioHomePage() {
           <h1>{t('欢迎来到映创 Studio v2')}</h1>
           <p>{t('从左侧 56px 图标轨或 ⌘K 快速进入专业创作域，右侧可随时呼出 AI 导演与参数检查器。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="studio-header-actions">
           <StudioButton size="small" onClick={toggleAssetDrawer}>
             {t('企业资产抽屉')}
           </StudioButton>
@@ -127,8 +127,8 @@ export function StudioHomePage() {
                 </div>
                 <p className="studio-launchpad-desc">{t(meta.desc)}</p>
                 <div className="studio-launchpad-foot">
-                  <span className="studio-tabular" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-                    {meta.slotCode}
+                  <span className="studio-launchpad-caption">
+                    {t(meta.capabilityLabel)}
                   </span>
                   <Link to={domain.path}>
                     <StudioButton size="small" variant="primary">

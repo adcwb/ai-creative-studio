@@ -148,7 +148,7 @@ export function RolesPage() {
           <h1>{t('角色权限与数据范围')}</h1>
           <p>{t('配置菜单权限、操作权限、模型/Skill 资源白名单与五级资产数据范围。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <StudioButton variant="primary" onClick={openCreate}>
             {t('新建角色')}
@@ -171,11 +171,13 @@ export function RolesPage() {
             rowKey="id"
             size="small"
             pagination={false}
+            scroll={{ x: 760 }}
             dataSource={roles}
             columns={[
               {
                 title: t('角色名称'),
                 dataIndex: 'name',
+                width: 170,
                 render: (val: string, r) => (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <strong>{val}</strong>
@@ -186,7 +188,8 @@ export function RolesPage() {
               {
                 title: t('编码'),
                 dataIndex: 'code',
-                render: (val: string) => <code className="studio-tabular">{val}</code>,
+                width: 160,
+                render: (val: string) => <code className="studio-tabular studio-slot-code">{val}</code>,
               },
               {
                 title: t('数据范围'),

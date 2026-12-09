@@ -280,7 +280,7 @@ export function ModelsPage() {
           <h1>{t('模型能力目录')}</h1>
           <p>{t('为底层模型声明严格的 capability_spec 物理边界契约，入队前严格校验比例、参考图数量与字数上限。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <StudioButton
             onClick={() => {
@@ -313,13 +313,20 @@ export function ModelsPage() {
             rowKey="id"
             size="small"
             pagination={false}
+            scroll={{ x: 900 }}
             dataSource={data.models}
             columns={[
-              { title: t('模型标识'), dataIndex: 'model_code' },
-              { title: t('展示名称'), dataIndex: 'display_name' },
+              {
+                title: t('模型标识'),
+                dataIndex: 'model_code',
+                width: 200,
+                render: (val: string) => <code className="studio-tabular studio-slot-code">{val}</code>,
+              },
+              { title: t('展示名称'), dataIndex: 'display_name', width: 170 },
               {
                 title: t('已声明能力契约'),
                 key: 'caps',
+                width: 240,
                 render: (_, r) => (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {r.capabilities.map((c) => (
@@ -333,11 +340,13 @@ export function ModelsPage() {
               {
                 title: t('状态'),
                 dataIndex: 'status',
+                width: 90,
                 render: (val: string) => <StudioTag tone={val === 'active' ? 'success' : 'default'}>{val}</StudioTag>,
               },
               {
                 title: t('操作'),
                 key: 'actions',
+                width: 200,
                 render: (_, r) => (
                   <div style={{ display: 'flex', gap: 8 }}>
                     <StudioButton

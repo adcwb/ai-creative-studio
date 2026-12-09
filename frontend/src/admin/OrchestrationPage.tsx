@@ -36,7 +36,7 @@ export function OrchestrationPage() {
           <h1>{t('专职 Agent 编排配置')}</h1>
           <p>{t('统筹 CloudWeGo Eino ADK 智能体推理槽位、SKILL.md 动态装载列表与受控 MCP 工具网关。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <Link to="/admin/agent/connectors">
             <StudioButton>{t('连接器与 CLI 运维')}</StudioButton>
@@ -72,24 +72,28 @@ export function OrchestrationPage() {
               rowKey={(r) => r.binding.slot_code}
               size="small"
               pagination={false}
+              scroll={{ x: 680 }}
               dataSource={data.agentSlots}
               columns={[
                 {
                   title: t('槽位编码'),
                   key: 'slot',
-                  render: (_, r) => <code className="studio-tabular">{r.binding.slot_code}</code>,
+                  width: 220,
+                  render: (_, r) => <code className="studio-tabular studio-slot-code">{r.binding.slot_code}</code>,
                 },
                 {
                   title: t('业务用途'),
                   key: 'desc',
+                  width: 220,
                   render: (_, r) => r.binding.display_name,
                 },
                 {
                   title: t('当前主模型'),
                   key: 'model',
+                  width: 240,
                   render: (_, r) =>
                     r.model_code ? (
-                      <StudioTag tone="success">
+                      <StudioTag tone="success" className="studio-slot-code">
                         {r.provider_code}/{r.model_code}
                       </StudioTag>
                     ) : (

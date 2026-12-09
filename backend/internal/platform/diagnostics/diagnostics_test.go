@@ -86,6 +86,8 @@ func TestV2CodesAndPrunedLegacyCodes(t *testing.T) {
 		{"capability_constraint_violation", 400, "input"},
 		{"envelope_error", 500, "configuration"},
 		{"database_unavailable", 503, "storage"},
+		{"connector_install_failed", 503, "configuration"},
+		{"douyin_install_failed", 502, "configuration"},
 	}
 	for _, tc := range v2Cases {
 		if got := SafeCode(tc.code); got != tc.code {

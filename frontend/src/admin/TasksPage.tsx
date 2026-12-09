@@ -66,7 +66,7 @@ export function TasksPage() {
           <h1>{t('异步任务与异常补偿')}</h1>
           <p>{t('监控 PostgreSQL 单事务租约任务队列表状态、超期租约自动/手动回收及部门级算力用量台账。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <StudioButton variant="primary" disabled={busy} onClick={() => void onReclaim()}>
             {t('回收超时租约')}
@@ -111,7 +111,7 @@ export function TasksPage() {
               rowKey="id"
               size="small"
               pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'] }}
-              scroll={{ x: 960, y: 440 }}
+              scroll={{ x: 960 }}
               dataSource={data.tasks}
               columns={[
                 { title: t('任务编号'), dataIndex: 'id', width: 170, ellipsis: true },
@@ -174,7 +174,7 @@ export function TasksPage() {
               rowKey={(r) => `${r.dept_id}-${r.slot_code}-${r.model_id}`}
               size="small"
               pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'] }}
-              scroll={{ x: 860, y: 400 }}
+              scroll={{ x: 780 }}
               dataSource={data.usage}
               columns={[
                 { title: t('部门编号'), dataIndex: 'dept_id' },

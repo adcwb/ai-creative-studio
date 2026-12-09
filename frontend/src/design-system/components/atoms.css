@@ -2,11 +2,16 @@
    Scoped under .studio-root so specificity, not source order, decides.
    Zero mobile <760px rules, zero importance overrides. */
 
+.studio-card {
+  min-width: 0;
+}
+
 .studio-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3) var(--space-4);
   margin-bottom: var(--space-5);
 }
 
@@ -15,6 +20,7 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px 10px;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -33,6 +39,7 @@
 
 .studio-card-extra {
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .studio-root .studio-tag {

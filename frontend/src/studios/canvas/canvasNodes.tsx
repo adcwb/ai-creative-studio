@@ -93,7 +93,9 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const imageUrl = String(raw.asset_url ?? raw.image_url ?? '')
   const seedValue =
     raw.seed !== undefined && raw.seed !== null && String(raw.seed) !== '' ? String(raw.seed) : ''
+  const [failedUrl, setFailedUrl] = useState('')
   const isRenderable = isRenderableMediaUrl(imageUrl)
+  const imgFailed = Boolean(imageUrl && failedUrl === imageUrl)
   const statusTone =
     taskStatus === 'succeeded' ? 'success' : taskStatus === 'failed' || taskStatus === 'cancelled' ? 'error' : 'warning'
 
@@ -104,13 +106,18 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
         <span>{data.title}</span>
         {taskStatus ? <StudioTag tone={statusTone}>{taskStatus}</StudioTag> : <StudioTag>{t('图像画板')}</StudioTag>}
       </div>
-      {isRenderable ? (
+      {isRenderable && !imgFailed ? (
         <img
           src={resolveMediaUrl(imageUrl)}
           alt={data.title}
           className={fromCutout ? 'studio-cutout-preview' : undefined}
+          onError={() => setFailedUrl(imageUrl)}
           style={{ width: '100%', height: 110, objectFit: fromCutout ? 'contain' : 'cover', borderRadius: 6, marginBottom: 6 }}
         />
+      ) : imgFailed ? (
+        <div className="studio-canvas-node-warn">
+          {t('预览图片已过期或无法加载')}
+        </div>
       ) : (
         imageUrl && (
           <div
@@ -194,11 +201,13 @@ export function PosterComposerNode({ id, data }: NodeProps<CanvasFlowNode>) {
             style={{ width: '100%', height: 84, objectFit: 'cover', borderRadius: 6, marginBottom: 4 }}
           />
         ) : (
-          <div style={{ fontSize: 11, color: isLegacyS3Url(originalUrl) || imgError ? 'var(--studio-danger, #ef4444)' : 'var(--studio-muted)' }}>
+          <div className={isLegacyS3Url(originalUrl) || imgError ? 'studio-canvas-node-warn' : 'studio-canvas-node-hint'}>
             {originalUrl
-              ? isLegacyS3Url(originalUrl) || imgError
-                ? `${t('底图不可读取')}: ${originalUrl}`
-                : `${t('原图底图')}: ${originalUrl}`
+              ? isLegacyS3Url(originalUrl)
+                ? t('历史底图不可预览，请点击下方重新选择底图')
+                : imgError
+                  ? `${t('底图不可读取')}: ${originalUrl}`
+                  : `${t('原图底图')}: ${originalUrl}`
               : t('尚未绑定底图，请在编辑弹窗选择画板或素材库图片')}
           </div>
         )}

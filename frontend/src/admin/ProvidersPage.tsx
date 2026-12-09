@@ -255,7 +255,7 @@ export function ProvidersPage() {
           <h1>{t('供应商与 GPU 算力节点')}</h1>
           <p>{t('管理云端/内网兼容模型网关凭据（KEK 信封加密）与自建 GPU 算力节点池并发槽位。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <StudioButton onClick={openCreateNode}>{t('注册 GPU 节点')}</StudioButton>
           <StudioButton variant="primary" onClick={openCreateProvider}>
@@ -299,21 +299,24 @@ export function ProvidersPage() {
               rowKey="id"
               size="small"
               pagination={false}
+              scroll={{ x: 1020 }}
               dataSource={data.providers}
               columns={[
-                { title: t('编码'), dataIndex: 'provider_code' },
-                { title: t('名称'), dataIndex: 'display_name' },
+                { title: t('编码'), dataIndex: 'provider_code', width: 110 },
+                { title: t('名称'), dataIndex: 'display_name', width: 130 },
                 {
                   title: t('协议'),
                   dataIndex: 'protocol',
+                  width: 120,
                   render: (val: string) => <StudioTag>{val}</StudioTag>,
                 },
-                { title: t('基地址'), dataIndex: 'base_url' },
+                { title: t('基地址'), dataIndex: 'base_url', width: 200, ellipsis: true },
                 {
                   title: t('加密凭据'),
                   key: 'cred',
+                  width: 110,
                   render: (_, r) => (
-                    <StudioTag tone={r.has_credential ? 'success' : 'warning'}>
+                    <StudioTag tone={r.has_credential ? 'success' : 'warning'} className="studio-slot-code">
                       {r.has_credential ? t('KEK 已加密') : t('未配置')}
                     </StudioTag>
                   ),
@@ -321,6 +324,7 @@ export function ProvidersPage() {
                 {
                   title: t('连通状态'),
                   dataIndex: 'last_probe_status',
+                  width: 100,
                   render: (val: string) => (
                     <StudioTag tone={val === 'healthy' ? 'success' : val === 'unreachable' ? 'error' : 'default'}>
                       {val}
@@ -330,6 +334,7 @@ export function ProvidersPage() {
                 {
                   title: t('操作'),
                   key: 'actions',
+                  width: 250,
                   render: (_, r) => (
                     <div style={{ display: 'flex', gap: 8 }}>
                       <StudioButton size="small" disabled={busy} onClick={() => openEditProvider(r)}>
@@ -362,19 +367,22 @@ export function ProvidersPage() {
               rowKey="id"
               size="small"
               pagination={false}
+              scroll={{ x: 860 }}
               dataSource={data.nodes}
               columns={[
-                { title: t('编码'), dataIndex: 'node_code' },
-                { title: t('名称'), dataIndex: 'display_name' },
+                { title: t('编码'), dataIndex: 'node_code', width: 110 },
+                { title: t('名称'), dataIndex: 'display_name', width: 130 },
                 {
                   title: t('节点类型'),
                   dataIndex: 'node_type',
+                  width: 110,
                   render: (val: string) => <StudioTag>{val}</StudioTag>,
                 },
-                { title: t('端点地址'), dataIndex: 'endpoint_url' },
+                { title: t('端点地址'), dataIndex: 'endpoint_url', width: 200, ellipsis: true },
                 {
                   title: t('并发租约'),
                   key: 'leases',
+                  width: 100,
                   render: (_, r) => (
                     <span className="studio-tabular">
                       {r.active_leases} / {r.max_slots}
@@ -384,6 +392,7 @@ export function ProvidersPage() {
                 {
                   title: t('支持引擎'),
                   key: 'engines',
+                  width: 130,
                   render: (_, r) => (
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                       {r.supported_engines.map((eng) => (
@@ -395,6 +404,7 @@ export function ProvidersPage() {
                 {
                   title: t('状态'),
                   dataIndex: 'status',
+                  width: 90,
                   render: (val: string) => (
                     <StudioTag tone={val === 'online' ? 'success' : val === 'draining' ? 'warning' : 'default'}>
                       {val}
@@ -404,6 +414,7 @@ export function ProvidersPage() {
                 {
                   title: t('操作'),
                   key: 'actions',
+                  width: 130,
                   render: (_, r) => (
                     <div style={{ display: 'flex', gap: 8 }}>
                       <StudioButton size="small" disabled={busy} onClick={() => openEditNode(r)}>

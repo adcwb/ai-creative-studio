@@ -18,8 +18,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3);
   padding: 0 var(--space-4);
+  overflow: hidden;
   background: var(--studio-surface-1);
   border-bottom: 1px solid var(--studio-hairline);
 }
@@ -28,8 +29,23 @@
 .studio-topbar-right {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   min-width: 0;
+}
+
+.studio-topbar-left {
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  overflow: hidden;
+}
+
+.studio-topbar-right {
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.studio-topbar .studio-tag {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .studio-brand {
@@ -61,10 +77,9 @@
 }
 
 .studio-workspace-select {
-  min-width: 240px;
-  width: clamp(240px, 22vw, 340px);
-  max-width: 340px;
-  flex-shrink: 0;
+  flex: 0 1 260px;
+  min-width: 130px;
+  max-width: 300px;
 }
 
 .studio-workspace-select .studio-select {
@@ -94,8 +109,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-width: 240px;
+  gap: 10px;
+  flex: 0 1 240px;
+  min-width: 110px;
+  max-width: 260px;
   min-block-size: 30px;
   padding: 3px 10px;
   border-radius: var(--radius-sm);
@@ -104,8 +121,28 @@
   color: var(--studio-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
   cursor: pointer;
+}
+
+.studio-cmdk-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .studio-topbar {
+    padding: 0 var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .studio-route-indicator,
+  .studio-divider-slash,
+  .studio-cmdk-trigger .studio-kbd {
+    display: none;
+  }
 }
 
 .studio-cmdk-trigger .icon {
@@ -918,16 +955,41 @@
 
 .studio-admin-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-5);
 }
 
 .studio-page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3) var(--space-4);
   padding-bottom: var(--space-4);
   border-bottom: 1px solid var(--studio-hairline);
+}
+
+.studio-page-header > div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.studio-page-header > :last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.studio-header-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.studio-launchpad-caption {
+  font-size: var(--text-xs);
+  color: var(--studio-muted);
 }
 
 .studio-page-header h1 {
@@ -1008,9 +1070,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-xs);
   color: var(--studio-muted);
   white-space: nowrap;
+}
+
+.admin-topbar-breadcrumb > span,
+.admin-topbar-breadcrumb > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-topbar-breadcrumb > span[aria-hidden='true'] {
+  flex-shrink: 0;
+  overflow: visible;
 }
 
 .admin-topbar-breadcrumb strong {
@@ -1020,12 +1096,16 @@
 
 .studio-stat-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 1px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
   border: 1px solid var(--studio-hairline);
   border-radius: var(--radius-lg);
-  background: var(--studio-hairline);
+  background: var(--studio-surface-1);
   overflow: hidden;
+}
+
+.studio-stat-strip:has(> :nth-child(3):last-child) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .studio-stat-cell {
@@ -1035,6 +1115,13 @@
   flex-direction: column;
   gap: 4px;
   min-inline-size: 0;
+  box-shadow: inset -1px 0 0 var(--studio-hairline), inset 0 -1px 0 var(--studio-hairline);
+}
+
+@media (max-width: 980px) {
+  .studio-stat-strip:not(:has(> :nth-child(3):last-child)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .studio-stat-label {
@@ -1084,9 +1171,12 @@
 }
 
 .admin-content .ant-table-wrapper {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
   border: 1px solid var(--studio-hairline);
   border-radius: var(--radius-md);
-  overflow: hidden;
 }
 
 .admin-content .ant-table-thead > tr > th {

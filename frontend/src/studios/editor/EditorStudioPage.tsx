@@ -218,21 +218,19 @@ export function EditorStudioPage() {
     ctx.fillStyle = '#1e293b'
     ctx.fillRect(20, 20, canvas.width - 40, canvas.height - 84)
 
-    ctx.fillStyle = '#94a3b8'
-    ctx.font = '12px monospace'
-    ctx.fillText(`${activeProject.width}x${activeProject.height} @ ${activeProject.fps}fps`, 32, 42)
-    ctx.fillText(`${playheadMs} / ${totalMS} ms`, canvas.width - 150, 42)
-
-    ctx.fillStyle = '#f8fafc'
-    ctx.font = 'bold 22px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText(preview?.videoClip ? preview.videoClip.label : 'Waiting for video clip', canvas.width / 2, 160)
+    if (!preview?.videoClip) {
+      ctx.fillStyle = '#94a3b8'
+      ctx.font = '14px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText('—', canvas.width / 2, 160)
+    }
 
     if (preview?.subtitleClip?.text) {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)'
       ctx.fillRect(60, canvas.height - 108, canvas.width - 120, 34)
       ctx.fillStyle = '#fde68a'
       ctx.font = '15px sans-serif'
+      ctx.textAlign = 'center'
       ctx.fillText(preview.subtitleClip.text, canvas.width / 2, canvas.height - 86)
     }
 
@@ -663,7 +661,7 @@ export function EditorStudioPage() {
                 </div>
               )}
               {(activeVideoIsLegacy || mediaDecodeError) && (
-                <div style={{ fontSize: 12, color: 'var(--studio-tally-text)', marginTop: 6 }}>
+                <div className="studio-editor-legacy-hint">
                   {mediaDecodeError || t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频')}
                 </div>
               )}
@@ -716,6 +714,7 @@ export function EditorStudioPage() {
               </div>
               <input
                 type="range"
+                className="studio-editor-scrubber"
                 aria-label={t('时间轴播放指针')}
                 min={0}
                 max={Math.max(1, totalMS)}
@@ -731,15 +730,7 @@ export function EditorStudioPage() {
 
               <div
                 data-testid="editor-clip-inspector"
-                style={{
-                  padding: 10,
-                  borderRadius: 8,
-                  border: '1px solid var(--studio-hairline)',
-                  background: 'var(--studio-surface-1)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
+                className="studio-editor-inspector"
               >
                 <strong style={{ fontSize: 13 }}>{t('片段属性检查器')}</strong>
                 {!selectedClipRef ? (

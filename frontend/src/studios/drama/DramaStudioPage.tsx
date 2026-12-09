@@ -837,6 +837,7 @@ export function DramaStudioPage() {
             <StudioSelect
               disabled={productionBusy}
               value={activeSeriesId}
+              placeholder={t('选择漫剧系列')}
               aria-label={t('选择漫剧系列')}
               options={seriesList.map((s) => ({ label: s.title, value: s.id }))}
               onChange={(id) => {
@@ -857,6 +858,7 @@ export function DramaStudioPage() {
             <StudioSelect
               disabled={productionBusy}
               value={activeEpisodeId}
+              placeholder={t('暂无分集')}
               aria-label={t('选择当前分集')}
               options={episodes.map((e) => ({ label: e.title, value: e.id }))}
               onChange={(id) => {
@@ -1042,7 +1044,7 @@ export function DramaStudioPage() {
           </ol>
 
           <section className="studio-drama-ai-card" data-testid="drama-llm-scene-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <strong>{t('AI 场景灵感一键生成漫剧（LLM）')}</strong>
               <div className="studio-drama-group">
                 <StudioSelect

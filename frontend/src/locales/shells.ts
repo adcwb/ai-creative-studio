@@ -257,6 +257,7 @@ const messages: Record<string, string> = {
   '第四层 · 租约队列': 'Tier 4 · Leased Queue',
   '连接器素材导入': 'Import Connector Media',
   '抖音 · 飞书 · 小红书': 'Douyin · Feishu · Xiaohongshu',
+  'AI 导演就绪': 'AI Director Ready',
 }
 
 export default messages

@@ -164,7 +164,7 @@ func (s *Service) CreateScienceVideoJob(ctx context.Context, actor iam.SubjectCo
 		FPS:                in.FPS,
 		AIWatermarkApplied: true,
 		TaskID:             taskID,
-		OutputURL:          fmt.Sprintf("s3://studio/avatars/renders/%s.mp4", id),
+		OutputURL:          "",
 		Status:             "queued",
 		CreatedAt:          now,
 		UpdatedAt:          now,

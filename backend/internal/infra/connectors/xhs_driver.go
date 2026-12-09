@@ -178,7 +178,13 @@ func (x *XHSDriver) InstallOrUpgrade(ctx context.Context, cfg connector.ConfigSt
 	if runtime.GOOS == "windows" {
 		pipBin = filepath.Join(venv, "Scripts", "pip.exe")
 	}
-	out, errOut, pErr := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", pipBin, "", 120*time.Second, nil, "install", "-U", "xiaohongshu-cli")
+	pipCache := filepath.Join(x.dataDir, "connectors", "xiaohongshu", "cache", "pip")
+	_ = nativefs.EnsurePrivateDirectory(pipCache)
+	pipEnv := map[string]string{
+		"PIP_CACHE_DIR":                 pipCache,
+		"PIP_DISABLE_PIP_VERSION_CHECK": "1",
+	}
+	out, errOut, pErr := runSandboxedCLI(ctx, x.dataDir, "xiaohongshu", pipBin, "", 120*time.Second, pipEnv, "install", "-U", "xiaohongshu-cli")
 	if pErr != nil {
 		detail := errOut
 		if detail == "" {

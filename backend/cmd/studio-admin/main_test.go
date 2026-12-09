@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/crypto"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/postgres"
 )
@@ -53,6 +56,9 @@ func TestStudioAdminCLIDispatch(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 	if err := runCLI(context.Background(), []string{"migrate"}, nil, &out, &errOut); !errors.Is(err, postgres.ErrMissingDatabaseURL) {
 		t.Fatalf("migrate without DATABASE_URL expected ErrMissingDatabaseURL, got %v", err)
+	}
+	if err := runCLI(context.Background(), []string{"migrate-media"}, nil, &out, &errOut); !errors.Is(err, postgres.ErrMissingDatabaseURL) {
+		t.Fatalf("migrate-media without DATABASE_URL expected ErrMissingDatabaseURL, got %v", err)
 	}
 
 	// rotate-kek requires --new-key-id, KEK, and DATABASE_URL
@@ -122,5 +128,59 @@ func TestStudioAdminBootstrapAdminExecutionAndRefusal(t *testing.T) {
 	}, nil, &out, &errOut, store)
 	if !errors.Is(err, postgres.ErrAlreadyInitialized) {
 		t.Fatalf("expected ErrAlreadyInitialized on non-empty DB, got %v", err)
+	}
+}
+
+func TestBuildMediaURLRewriter(t *testing.T) {
+	ctx := context.Background()
+	store, err := blob.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PutStream(ctx, "outputs/ws_1/existing.png", strings.NewReader("\x89PNG\r\n\x1a\nok"), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live.png" {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nlive-image"))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	rewriter := buildMediaURLRewriter(store, "local", srv.Client(), postgres.MediaMigrationOptions{
+		DryRun:         false,
+		PruneDeadS3:    true,
+		MirrorExternal: true,
+	})
+
+	// 1. Existing blob behind legacy s3:// URI is upgraded
+	u1, k1, b1, st1 := rewriter(ctx, "ws_1", "s3://studio/outputs/ws_1/existing.png")
+	if st1 != "s3_migrated" || u1 != "/api/v1/media/outputs/ws_1/existing.png" || k1 != "outputs/ws_1/existing.png" || b1 != "local" {
+		t.Fatalf("unexpected existing s3 rewrite: u=%q k=%q b=%q st=%q", u1, k1, b1, st1)
+	}
+
+	// 2. Dead s3:// URI with no object is pruned
+	u2, _, _, st2 := rewriter(ctx, "ws_1", "s3://studio/assets/poster-base-default.png")
+	if st2 != "s3_pruned" || u2 != "" {
+		t.Fatalf("expected dead s3 pruned, got u=%q st=%q", u2, st2)
+	}
+
+	// 3. Live HTTP URL is mirrored and content-addressed
+	u3, k3, _, st3 := rewriter(ctx, "ws_1", srv.URL+"/live.png")
+	if st3 != "external_mirrored" || !strings.HasPrefix(u3, "/api/v1/media/outputs/migrated/") || !strings.HasSuffix(u3, ".png") {
+		t.Fatalf("expected external mirrored, got u=%q k=%q st=%q", u3, k3, st3)
+	}
+	if _, statErr := store.Stat(ctx, k3); statErr != nil {
+		t.Fatalf("expected mirrored blob persisted in store: %v", statErr)
+	}
+
+	// 4. Expired 403 HTTP URL is flagged external_expired and left untouched
+	u4, _, _, st4 := rewriter(ctx, "ws_1", srv.URL+"/expired.png")
+	if st4 != "external_expired" || u4 != srv.URL+"/expired.png" {
+		t.Fatalf("expected external_expired, got u=%q st=%q", u4, st4)
 	}
 }

@@ -47,6 +47,7 @@ type Service struct {
 	store     Store
 	uploads   UploadStore
 	blob      BlobTransfer
+	mirror    MediaMirror
 	ids       IDGenerator
 	wsChecker WorkspaceAccessChecker
 }
@@ -65,6 +66,10 @@ func (s *Service) SetWorkspaceChecker(checker WorkspaceAccessChecker) {
 
 func (s *Service) SetBlobTransfer(blob BlobTransfer) {
 	s.blob = blob
+}
+
+func (s *Service) SetMediaMirror(mirror MediaMirror) {
+	s.mirror = mirror
 }
 
 func (s *Service) SetUploadStore(uploads UploadStore) {
@@ -276,10 +281,30 @@ func (s *Service) CreateAsset(ctx context.Context, actor iam.SubjectContext, in 
 	}
 	mediaURL := strings.TrimSpace(in.MediaURL)
 	storageKey := strings.TrimSpace(in.StorageKey)
+	shaRaw := in.SHA256
+	sizeBytes := in.SizeBytes
+	contentType := strings.TrimSpace(in.ContentType)
+	if s.mirror != nil && (strings.HasPrefix(mediaURL, "http://") || strings.HasPrefix(mediaURL, "https://")) {
+		mirrored, mirrorErr := s.mirror.MirrorExternalMedia(ctx, wsID, id, mediaURL)
+		if mirrorErr != nil {
+			return nil, asset.ErrValidation("media_url", "无法转存外部媒体地址，请确认链接未过期或重新上传本地文件")
+		}
+		mediaURL = strings.TrimSpace(mirrored.MediaURL)
+		storageKey = strings.TrimSpace(mirrored.StorageKey)
+		if mirrored.SHA256 != "" {
+			shaRaw = mirrored.SHA256
+		}
+		if mirrored.SizeBytes > 0 {
+			sizeBytes = mirrored.SizeBytes
+		}
+		if mirrored.ContentType != "" {
+			contentType = strings.TrimSpace(mirrored.ContentType)
+		}
+	}
 	if storageKey == "" {
 		storageKey = deriveStorageKeyFromMediaURL(mediaURL)
 	}
-	sha, err := asset.NormalizeSHA256(in.SHA256)
+	sha, err := asset.NormalizeSHA256(shaRaw)
 	if err != nil {
 		return nil, err
 	}
@@ -298,8 +323,8 @@ func (s *Service) CreateAsset(ctx context.Context, actor iam.SubjectContext, in 
 		MediaURL:          mediaURL,
 		StorageKey:        storageKey,
 		SHA256:            sha,
-		SizeBytes:         in.SizeBytes,
-		ContentType:       strings.TrimSpace(in.ContentType),
+		SizeBytes:         sizeBytes,
+		ContentType:       contentType,
 		Meta:              strings.TrimSpace(in.Meta),
 		LockedVersion:     1,
 		CreatedAt:         now,

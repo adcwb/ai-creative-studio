@@ -1168,7 +1168,11 @@ export function CanvasStudioPage() {
                   onChange={setResolution}
                 />
                 {activeCompareSlots.length > 0 && (
-                  <StudioTag>{`${t('参考图上限')}: ${connectedRefUrls.length}/${commonMaxRefImages}`}</StudioTag>
+                  <StudioTag>
+                    {commonMaxRefImages > 0
+                      ? `${t('参考图上限')}: ${connectedRefUrls.length}/${commonMaxRefImages}`
+                      : t('当前模型不支持参考图')}
+                  </StudioTag>
                 )}
               </div>
               <StudioButton
@@ -1249,7 +1253,7 @@ export function CanvasStudioPage() {
                     </StudioButton>
                   )}
                 </Panel>
-                <Background color={appearance === 'dark' ? '#2a2b2d' : '#d4d6db'} />
+                <Background color={appearance === 'dark' ? '#323438' : '#b8bec9'} gap={20} size={1.5} />
                 <Controls />
                 <MiniMap
                   bgColor={appearance === 'dark' ? '#151516' : '#f4f4f6'}
@@ -1308,7 +1312,7 @@ export function CanvasStudioPage() {
                 <StudioInput
                   {...props}
                   value={draftPosterBaseUrl}
-                  placeholder="/api/v1/media/outputs/..."
+                  placeholder={t('上传本地文件或粘贴媒体链接')}
                   onChange={setDraftPosterBaseUrl}
                 />
               )}
@@ -1327,7 +1331,7 @@ export function CanvasStudioPage() {
                 {layer.kind === 'logo' ? (
                   <StudioInput
                     value={layer.asset_url ?? ''}
-                    placeholder="/api/v1/media/assets/..."
+                    placeholder={t('上传本地文件或粘贴媒体链接')}
                     aria-label={`${t('Logo 地址')} ${index + 1}`}
                     onChange={(val) =>
                       setDraftLayers((prev) =>

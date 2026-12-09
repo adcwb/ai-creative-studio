@@ -62,19 +62,27 @@ export function ConnectorsStudioPage() {
       <section className="studio-stat-strip" aria-label={t('连接器概览')}>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('可用连接器')}</span>
-          <strong className="studio-stat-value studio-tabular">{connectors.length}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : connectors.length}
+          </strong>
         </div>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('已安装 CLI')}</span>
-          <strong className="studio-stat-value studio-tabular">{installedCount}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : installedCount}
+          </strong>
         </div>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('已授权账号')}</span>
-          <strong className="studio-stat-value studio-tabular">{authorizedCount}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : authorizedCount}
+          </strong>
         </div>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('已挂载 Agent 技能')}</span>
-          <strong className="studio-stat-value studio-tabular">{skillCount}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : skillCount}
+          </strong>
         </div>
       </section>
 
@@ -120,7 +128,11 @@ export function ConnectorsStudioPage() {
                 </div>
                 <div className="connector-meta-cell">
                   <span className="connector-meta-label">{t('凭据隔离')}</span>
-                  <span className="connector-meta-val studio-tabular">{c.auth_isolation_mode}</span>
+                  <span className="connector-meta-val studio-tabular">
+                    {c.auth_isolation_mode === 'per_user_auth_dir'
+                      ? t('个人独立隔离')
+                      : c.auth_isolation_mode}
+                  </span>
                 </div>
                 <div className="connector-meta-cell">
                   <span className="connector-meta-label">{t('Agent 技能')}</span>

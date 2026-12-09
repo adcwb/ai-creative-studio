@@ -48,4 +48,8 @@ test('BUG-12 differentiates credential errors, session expiry, and permission de
   const rateLimit = errorGuidance('rate_limit', 'auth_rate_limit')
   expect(rateLimit.title).toBe('登录尝试过于频繁')
   expect(rateLimit.action).toBe('retry')
+
+  const installErr = errorGuidance('upstream', 'connector_install_failed')
+  expect(installErr.title).toBe('配置未就绪')
+  expect(installErr.action).toBe('settings')
 })

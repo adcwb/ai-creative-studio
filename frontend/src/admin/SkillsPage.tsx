@@ -119,7 +119,7 @@ export function SkillsPage() {
           <h1>{t('Skills 技能仓库')}</h1>
           <p>{t('管理标准 YAML Frontmatter + Markdown 的企业 SKILL.md 技能包，支持不可变版本发布与在线试跑。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="studio-header-actions">
           <StudioButton onClick={reload}>{t('刷新')}</StudioButton>
           <StudioButton
             variant="primary"
@@ -143,22 +143,26 @@ export function SkillsPage() {
             rowKey="id"
             size="small"
             pagination={false}
+            scroll={{ x: 890 }}
             dataSource={data}
             columns={[
               {
                 title: 'Slug',
                 dataIndex: 'slug',
-                render: (val: string) => <code className="studio-tabular">@{val}</code>,
+                width: 200,
+                render: (val: string) => <code className="studio-tabular studio-slot-code">@{val}</code>,
               },
-              { title: t('名称'), dataIndex: 'name' },
+              { title: t('名称'), dataIndex: 'name', width: 140 },
               {
                 title: t('工作台'),
                 dataIndex: 'studio_domain',
+                width: 110,
                 render: (val: string) => <StudioTag>{val}</StudioTag>,
               },
               {
                 title: t('当前版本'),
                 key: 'semver',
+                width: 100,
                 render: (_, r) => (
                   <StudioTag tone="success">{r.active_version?.semver ?? '—'}</StudioTag>
                 ),
@@ -166,6 +170,7 @@ export function SkillsPage() {
               {
                 title: t('绑定工具'),
                 key: 'tools',
+                width: 170,
                 render: (_, r) => (
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                     {(r.active_version?.bound_tool_names ?? []).map((toolName) => (
@@ -177,6 +182,7 @@ export function SkillsPage() {
               {
                 title: t('操作'),
                 key: 'actions',
+                width: 170,
                 render: (_, r) => (
                   <div style={{ display: 'flex', gap: 8 }}>
                     <StudioButton

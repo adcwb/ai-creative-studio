@@ -105,6 +105,8 @@ func For(code string, status int) Detail {
 		d.Category, d.Suggestion = "access", "当前账号尚未完成该连接器授权或凭据已过期，请先前往「连接器中心」完成扫码/授权。"
 	case code == "connector_not_found":
 		d.Category, d.Suggestion = "input", "未找到对应的连接器驱动，请核对连接器编码或联系管理员。"
+	case code == "connector_install_failed" || code == "douyin_install_failed":
+		d.Category, d.Suggestion = "configuration", "连接器 CLI 安装失败，请检查服务端运行环境（Node.js / Python）、网络连通性，或配置 CLI 二进制路径覆盖。"
 	case strings.HasPrefix(code, "douyin_") || strings.HasPrefix(code, "connector_"):
 		d.Category, d.Suggestion = "upstream", "外部平台连接器 CLI 返回异常，请检查服务器外网连通性、运行目录权限或重新发起授权。"
 	case strings.HasPrefix(code, "provider_") || code == "gateway_catalog_unavailable":

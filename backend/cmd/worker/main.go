@@ -144,14 +144,13 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 		}
 	}
 
-	fallbackURL := fmt.Sprintf("s3://studio/outputs/%s/%s.bin", task.WorkspaceID, task.ID)
 	completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
 		TaskID:     task.ID,
 		LeaseToken: leaseToken,
 		Succeeded:  true,
 		Result: map[string]any{
-			"media_url":  fallbackURL,
-			"output_url": fallbackURL,
+			"media_url":  "",
+			"output_url": "",
 			"slot_code":  task.SlotCode,
 			"mode":       "worker_loop",
 		},
@@ -564,19 +563,17 @@ func buildLiveTaskExecutorWithStore(
 			persisted, persistErr := persistGeneratedImage(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, res.MediaURL)
 			if persistErr != nil {
 				slog.Warn("failed to persist generated image to blob store", "task_id", task.ID, "backend", blobBackend, "error", persistErr)
-				result["storage_backend"] = "upstream_fallback"
-				result["storage_error"] = persistErr.Error()
-			} else {
-				storedURL := "/api/v1/media/" + persisted.Key
-				result["media_url"] = storedURL
-				result["output_url"] = storedURL
-				result["storage_backend"] = blobBackend
-				result["storage_key"] = persisted.Key
-				result["content_type"] = persisted.ContentType
-				result["size_bytes"] = persisted.SizeBytes
-				if !strings.HasPrefix(res.MediaURL, "data:") {
-					result["upstream_url"] = res.MediaURL
-				}
+				return nil, latencyMS, fmt.Errorf("持久化生成图像到对象存储失败: %w", persistErr)
+			}
+			storedURL := "/api/v1/media/" + persisted.Key
+			result["media_url"] = storedURL
+			result["output_url"] = storedURL
+			result["storage_backend"] = blobBackend
+			result["storage_key"] = persisted.Key
+			result["content_type"] = persisted.ContentType
+			result["size_bytes"] = persisted.SizeBytes
+			if !strings.HasPrefix(res.MediaURL, "data:") {
+				result["upstream_url"] = res.MediaURL
 			}
 		}
 		return result, latencyMS, nil
@@ -621,6 +618,36 @@ func persistGeneratedImage(
 	if store == nil {
 		return blob.ObjectInfo{}, errors.New("blob store is nil")
 	}
+	if strings.HasPrefix(mediaURL, "data:") {
+		return persistGeneratedImageOnce(ctx, httpClient, store, workspaceID, taskID, mediaURL)
+	}
+	var lastErr error
+	backoffs := []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return blob.ObjectInfo{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		info, err := persistGeneratedImageOnce(ctx, httpClient, store, workspaceID, taskID, mediaURL)
+		if err == nil {
+			return info, nil
+		}
+		lastErr = err
+	}
+	return blob.ObjectInfo{}, lastErr
+}
+
+func persistGeneratedImageOnce(
+	ctx context.Context,
+	httpClient *http.Client,
+	store blob.Store,
+	workspaceID, taskID, mediaURL string,
+) (blob.ObjectInfo, error) {
 	var imgBytes []byte
 	var contentType string
 

@@ -52,6 +52,18 @@ type BlobObjectInfo struct {
 	SizeBytes   int64
 }
 
+type MirroredMedia struct {
+	MediaURL    string
+	StorageKey  string
+	SHA256      string
+	ContentType string
+	SizeBytes   int64
+}
+
+type MediaMirror interface {
+	MirrorExternalMedia(ctx context.Context, workspaceID, assetID, rawURL string) (MirroredMedia, error)
+}
+
 type BlobTransfer interface {
 	PutStream(ctx context.Context, key string, r io.Reader, contentType string) (BlobObjectInfo, error)
 	GetStream(ctx context.Context, key string) (io.ReadCloser, error)

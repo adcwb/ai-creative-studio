@@ -182,7 +182,7 @@ export function CopilotPanel({
   return (
     <div className="studio-form-stack" data-testid="ai-copilot-panel">
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-        <StudioTag tone="success">Eino ADK</StudioTag>
+        <StudioTag tone="success">{t('AI 导演就绪')}</StudioTag>
         {mcps.map((m) => (
           <StudioTag key={m.id}>MCP: {m.server_code}</StudioTag>
         ))}

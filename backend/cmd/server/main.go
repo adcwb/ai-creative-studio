@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,6 +46,7 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/deployconfig"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/diagnostics"
+	"github.com/adcwb/ai-creative-studio/backend/internal/platform/netguard"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/servicehost"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/tracing"
 	"github.com/adcwb/ai-creative-studio/backend/internal/transport/httpapi"
@@ -223,6 +228,16 @@ func run(parent context.Context) (resultErr error) {
 		catalogService.SetAssetMediaAuthorizer(assetService.AuthorizeMediaKey)
 		if blobStore != nil {
 			assetService.SetBlobTransfer(assetBlobAdapter{store: blobStore})
+			mirrorClient := &http.Client{
+				Timeout: 90 * time.Second,
+				CheckRedirect: func(req *http.Request, via []*http.Request) error {
+					if len(via) >= 10 {
+						return errors.New("too many redirects")
+					}
+					return netguard.ValidateOutboundEndpoint(req.URL.String())
+				},
+			}
+			assetService.SetMediaMirror(assetMediaMirror{store: blobStore, client: mirrorClient})
 		}
 	}
 
@@ -417,6 +432,123 @@ func (a assetBlobAdapter) Stat(ctx context.Context, key string) (assetapp.BlobOb
 
 func (a assetBlobAdapter) Delete(ctx context.Context, key string) error {
 	return a.store.Delete(ctx, key)
+}
+
+type assetMediaMirror struct {
+	store  blob.Store
+	client *http.Client
+}
+
+func safeAssetSegment(raw, fallback string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return fallback
+	}
+	return b.String()
+}
+
+func extForMirroredContentType(ct string) string {
+	lower := strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0]))
+	switch lower {
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/png":
+		return ".png"
+	case "video/mp4":
+		return ".mp4"
+	case "audio/mpeg":
+		return ".mp3"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return ".wav"
+	case "audio/ogg":
+		return ".ogg"
+	default:
+		return ".bin"
+	}
+}
+
+func (m assetMediaMirror) MirrorExternalMedia(ctx context.Context, workspaceID, assetID, rawURL string) (assetapp.MirroredMedia, error) {
+	if m.store == nil {
+		return assetapp.MirroredMedia{}, errors.New("blob store unavailable")
+	}
+	if err := netguard.ValidateOutboundEndpoint(rawURL); err != nil {
+		return assetapp.MirroredMedia{}, err
+	}
+	client := m.client
+	if client == nil {
+		client = &http.Client{Timeout: 90 * time.Second}
+	}
+	const maxMirrorBytes = 64 << 20
+	var lastErr error
+	backoffs := []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return assetapp.MirroredMedia{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return assetapp.MirroredMedia{}, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxMirrorBytes+1))
+		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			lastErr = fmt.Errorf("download status %d", resp.StatusCode)
+			continue
+		}
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if len(data) == 0 || int64(len(data)) > maxMirrorBytes {
+			return assetapp.MirroredMedia{}, errors.New("mirrored media empty or exceeds 64 MiB")
+		}
+		ct := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+		if ct == "" || ct == "application/octet-stream" {
+			ct = http.DetectContentType(data)
+		}
+		if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "video/") && !strings.HasPrefix(ct, "audio/") {
+			return assetapp.MirroredMedia{}, fmt.Errorf("unsupported media type %s", ct)
+		}
+		ext := extForMirroredContentType(ct)
+		key := fmt.Sprintf("assets/%s/%s%s", safeAssetSegment(workspaceID, "ws_default"), safeAssetSegment(assetID, "ast"), ext)
+		info, putErr := m.store.PutStream(ctx, key, bytes.NewReader(data), ct)
+		if putErr != nil {
+			lastErr = putErr
+			continue
+		}
+		sum := sha256.Sum256(data)
+		return assetapp.MirroredMedia{
+			MediaURL:    "/api/v1/media/" + info.Key,
+			StorageKey:  info.Key,
+			SHA256:      hex.EncodeToString(sum[:]),
+			ContentType: info.ContentType,
+			SizeBytes:   info.SizeBytes,
+		}, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("mirror failed")
+	}
+	return assetapp.MirroredMedia{}, lastErr
 }
 
 type catalogTaskBridge struct {

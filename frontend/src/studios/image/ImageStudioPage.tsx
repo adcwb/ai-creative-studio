@@ -226,6 +226,7 @@ export function ImageStudioPage() {
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
   const [previewTask, setPreviewTask] = useState<TaskItem | null>(null)
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({})
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyStatus, setHistoryStatus] = useState<'all' | 'succeeded' | 'active' | 'failed'>('all')
@@ -839,7 +840,6 @@ export function ImageStudioPage() {
         <div className="studio-image-left-col">
         <StudioCard
           title={t('图像生成控制台')}
-          eyebrow={activeSlot?.model_code || slotCode || t('未绑定')}
           extra={
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               {previousPromptBeforeEnhance !== null && (
@@ -1067,7 +1067,7 @@ export function ImageStudioPage() {
                 <StudioInput
                   value={refInputUrl}
                   aria-label={t('参考图地址')}
-                  placeholder="s3://studio/assets/ref.png"
+                  placeholder={t('粘贴图片链接或从左侧资产抽屉拖入')}
                   onChange={setRefInputUrl}
                 />
                 <StudioButton
@@ -1183,6 +1183,7 @@ export function ImageStudioPage() {
                       const { prompt: taskPrompt, ratio, resolution: res } = extractTaskMeta(task)
                       const resultUrl = extractTaskMediaUrl(task)
                       const isRenderable = isRenderableMediaUrl(resultUrl)
+                      const isBroken = Boolean(resultUrl && brokenUrls[resultUrl])
                       const isSelected = previewTask?.id === task.id
                       const storageLabel = extractStorageLabel(task, resultUrl)
                       const isPending =
@@ -1193,7 +1194,7 @@ export function ImageStudioPage() {
                           className={`studio-image-task-card${isSelected ? ' is-selected' : ''}`}
                           data-testid={`image-history-card-${task.id}`}
                         >
-                          {isRenderable ? (
+                          {isRenderable && !isBroken ? (
                             <button
                               type="button"
                               className="studio-image-thumb-btn"
@@ -1205,6 +1206,11 @@ export function ImageStudioPage() {
                                 src={resolveMediaUrl(resultUrl)}
                                 alt={taskPrompt}
                                 className="studio-image-thumb-img"
+                                onError={() =>
+                                  setBrokenUrls((prev) =>
+                                    prev[resultUrl] ? prev : { ...prev, [resultUrl]: true },
+                                  )
+                                }
                               />
                               <span className="studio-image-thumb-badge">{t('查看详情')}</span>
                             </button>
@@ -1220,16 +1226,18 @@ export function ImageStudioPage() {
                                 tone={
                                   task.status === 'failed' || task.status === 'cancelled'
                                     ? 'error'
-                                    : isPending
+                                    : isPending || isBroken
                                       ? 'warning'
                                       : 'default'
                                 }
                               >
                                 {isPending
                                   ? t('生成中…')
-                                  : task.status === 'failed' || task.status === 'cancelled'
-                                    ? t('已失败')
-                                    : t('不可直接预览')}
+                                  : isBroken
+                                    ? t('预览链接已过期')
+                                    : task.status === 'failed' || task.status === 'cancelled'
+                                      ? t('已失败')
+                                      : t('不可直接预览')}
                               </StudioTag>
                               {task.status === 'failed' && task.error_message && (
                                 <span
@@ -1381,12 +1389,23 @@ export function ImageStudioPage() {
                   <div className="studio-image-detail-layout">
                     <div className="studio-image-detail-stage">
                       <div className="studio-image-detail-media-box">
-                        {isRenderableMediaUrl(previewUrl) ? (
+                        {isRenderableMediaUrl(previewUrl) && !(previewUrl && brokenUrls[previewUrl]) ? (
                           <img
                             src={resolveMediaUrl(previewUrl)}
                             alt={fullPrompt}
                             className="studio-image-lightbox-img"
+                            onError={() =>
+                              previewUrl &&
+                              setBrokenUrls((prev) =>
+                                prev[previewUrl] ? prev : { ...prev, [previewUrl]: true },
+                              )
+                            }
                           />
+                        ) : previewUrl && brokenUrls[previewUrl] ? (
+                          <div className="studio-image-unrenderable">
+                            <StudioTag tone="warning">{t('预览链接已过期')}</StudioTag>
+                            <div>{t('临时外部图片链接已失效，建议重新生成并入库保存。')}</div>
+                          </div>
                         ) : isPending ? (
                           <div style={{ textAlign: 'center', color: 'var(--studio-muted)', padding: 20 }}>
                             <StudioTag tone="warning">{previewTask.status}</StudioTag>

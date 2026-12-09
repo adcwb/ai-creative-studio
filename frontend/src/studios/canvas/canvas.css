@@ -311,6 +311,24 @@
   box-shadow: var(--studio-shadow-card);
 }
 
+.studio-canvas-node-warn {
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-tally-border);
+  background: var(--studio-tally-bg);
+  color: var(--studio-tally-text);
+  font-size: var(--text-2xs);
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.studio-canvas-node-hint {
+  font-size: var(--text-2xs);
+  color: var(--studio-muted);
+  margin-bottom: 6px;
+}
+
 .studio-audio-page {
   display: flex;
   flex-direction: column;

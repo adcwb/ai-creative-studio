@@ -128,19 +128,27 @@ export function ConnectorsAdminPage() {
       <section className="studio-stat-strip" aria-label={t('连接器运维概览')}>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('已注册连接器')}</span>
-          <strong className="studio-stat-value studio-tabular">{connectors.length}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : connectors.length}
+          </strong>
         </div>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('已安装 CLI')}</span>
-          <strong className="studio-stat-value studio-tabular">{installedCount}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : installedCount}
+          </strong>
         </div>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('已启用平台')}</span>
-          <strong className="studio-stat-value studio-tabular">{enabledCount}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : enabledCount}
+          </strong>
         </div>
         <div className="studio-stat-cell">
           <span className="studio-stat-label">{t('可升级版本')}</span>
-          <strong className="studio-stat-value studio-tabular">{updateCount}</strong>
+          <strong className="studio-stat-value studio-tabular">
+            {loading && !data ? '—' : updateCount}
+          </strong>
         </div>
       </section>
 

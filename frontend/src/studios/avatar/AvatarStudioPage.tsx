@@ -314,10 +314,10 @@ export function AvatarStudioPage() {
       <header className="studio-page-header">
         <div>
           <h1>{t('自研数字人演播厅')}</h1>
-          <p>{t('仅管理员可见 · Apache-2.0 / MIT 商业合规全栈（MediaPipe + MuseTalk 1.5 + EchoMimicV2 + SoulX-FlashHead + Silero VAD）')}</p>
+          <p>{t('仅管理员可见 · 支持企业形象建档、科普口播成片、实时对话与防风控直播导播。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <StudioTag tone="warning">ADM ONLY · AI WATERMARK ENFORCED</StudioTag>
+        <div className="studio-header-actions">
+          <StudioTag tone="warning">{t('管理员专控 · AI 水印')}</StudioTag>
           <StudioSegmented<AvatarTab>
             value={tab}
             onChange={setTab}
@@ -334,7 +334,7 @@ export function AvatarStudioPage() {
 
       {tab === 'science' && (
         <div className="studio-audio-grid">
-          <StudioCard title={t('数字人形象与声纹建档')} eyebrow="MediaPipe + CosyVoice">
+          <StudioCard title={t('数字人形象与声纹建档')} eyebrow={t('形象与声纹')}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <StudioField label={t('形象名称')} required>
                 {(props) => (
@@ -348,7 +348,7 @@ export function AvatarStudioPage() {
                       {...props}
                       value={portraitUrl}
                       onChange={setPortraitUrl}
-                      placeholder="/api/v1/media/assets/..."
+                      placeholder={t('上传本地文件或粘贴媒体链接')}
                     />
                     <MediaUploadButton
                       workspaceId={workspaceId}
@@ -386,7 +386,7 @@ export function AvatarStudioPage() {
                       {...props}
                       value={baseVideoUrl}
                       onChange={setBaseVideoUrl}
-                      placeholder="/api/v1/media/assets/..."
+                      placeholder={t('上传本地文件或粘贴媒体链接')}
                     />
                     <MediaUploadButton
                       workspaceId={workspaceId}

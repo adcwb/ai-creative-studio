@@ -353,6 +353,8 @@ const messages: Record<string, string> = {
   '测试与授权调试': 'Test & Auth Debug',
   '检查并升级 CLI': 'Check & Upgrade CLI',
   '一键安装 CLI': 'One-Click Install CLI',
+  '管理企业多级组织架构、成员部门归属与权限角色分配。':
+    'Manage enterprise multi-level org tree, member assignments, and roles.',
 }
 
 export default messages

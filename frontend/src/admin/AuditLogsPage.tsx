@@ -27,7 +27,7 @@ export function AuditLogsPage() {
           <h1>{t('用量台账与安全审计')}</h1>
           <p>{t('追踪 IAM 自主注册、部门调整、项目组变更与角色权限修改的安全审计流水。')}</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div className="studio-header-actions">
           <div style={{ width: 240 }}>
             <StudioInput
               value={actionFilter}
@@ -49,23 +49,26 @@ export function AuditLogsPage() {
             rowKey="id"
             size="small"
             pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'] }}
-            scroll={{ x: 900, y: 480 }}
+            scroll={{ x: 880 }}
             dataSource={data.items}
             columns={[
               {
                 title: t('时间'),
                 dataIndex: 'created_at',
-                width: 180,
+                width: 170,
                 render: (val: string) => <span className="studio-tabular">{formatDate(val)}</span>,
               },
               {
                 title: t('动作'),
                 dataIndex: 'action',
-                render: (val: string) => <StudioTag>{val}</StudioTag>,
+                width: 170,
+                render: (val: string) => <StudioTag className="studio-slot-code">{val}</StudioTag>,
               },
               {
                 title: t('操作人'),
                 key: 'actor',
+                width: 190,
+                ellipsis: true,
                 render: (_, r) => r.actor_email || r.actor_user_id,
               },
               {

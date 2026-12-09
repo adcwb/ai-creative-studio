@@ -56,12 +56,37 @@ func modelImageInput(ctx context.Context, store blob.Store, ref string) (string,
 }
 
 func persistGeneratedMedia(ctx context.Context, client *http.Client, store blob.Store, ws, id, rawURL, kind string) (blob.ObjectInfo, error) {
+	if store == nil {
+		return blob.ObjectInfo{}, errors.New("blob store is nil")
+	}
 	if err := netguard.ValidateOutboundEndpoint(rawURL); err != nil {
 		return blob.ObjectInfo{}, err
 	}
 	if client == nil {
 		client = http.DefaultClient
 	}
+	var lastErr error
+	backoffs := []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return blob.ObjectInfo{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		info, err := persistGeneratedMediaOnce(ctx, client, store, ws, id, rawURL, kind)
+		if err == nil {
+			return info, nil
+		}
+		lastErr = err
+	}
+	return blob.ObjectInfo{}, lastErr
+}
+
+func persistGeneratedMediaOnce(ctx context.Context, client *http.Client, store blob.Store, ws, id, rawURL, kind string) (blob.ObjectInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return blob.ObjectInfo{}, err
