@@ -24,7 +24,7 @@ const WORKBENCH_META: Record<
     desc: '契约级画幅与参考图上限校验，支持 AI 提示词增强与企业五级资产一键入库。',
   },
   canvas: {
-    cover: '/brand/scenes/vision.webp',
+    cover: '/brand/generated/canvas-stage.jpg',
     capabilityLabel: '节点画布 · 海报合成',
     desc: '无限节点画布编排、多模型并行出图对比、局部蒙版重绘与分层海报打包导出。',
   },
@@ -34,7 +34,7 @@ const WORKBENCH_META: Record<
     desc: '剧本十要素分镜拆解、Story Bible 连续性校验，以及一键推送至多轨时间轴。',
   },
   editor: {
-    cover: '/brand/scenes/sequence.webp',
+    cover: '/brand/generated/editor-stage.jpg',
     capabilityLabel: '多轨混音 · 剪映导出',
     desc: '多轨视频/配音/BGM 自动闪避混音、AI 粗剪编排，以及实时 MP4 与剪映草稿导出。',
   },

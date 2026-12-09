@@ -279,6 +279,23 @@ const messages: Record<string, string> = {
   '复制规格 JSON': 'Copy Spec JSON',
   '调整槽位绑定 →': 'Configure Slot Binding →',
   '查看原始 Capability Schema JSON': 'Inspect Raw Capability Schema JSON',
+  '映创 Studio · 企业级 AI 影像与内容创作中台':
+    'Yingchuang Studio · Enterprise AI Visual & Content Production Hub',
+  '让灵感直达电影级成片': 'From Spark of Idea to Cinema-Grade Delivery',
+  '汇聚图像创作、无限画布、漫剧分镜、多轨剪辑与企业声库，为品牌设计与影视制作团队打造统一、高效、私密可控的一站式 AI 创作工作室。':
+    'Uniting image creation, infinite canvas, drama storyboards, multi-track editing, and enterprise voice banks into one cohesive, private AI creative studio.',
+  '全链路多模态创作': 'End-to-End Multimodal Workflow',
+  '从文生图、无限画布精修到剧本分镜与多轨成片，创意流转无需跨工具割裂。':
+    'Move seamlessly from text-to-image and canvas compositing to storyboards and final multi-track cut without switching tools.',
+  '品牌视觉高度一致': 'Consistent Brand Aesthetics',
+  '沉淀企业级角色、场景与品牌资产库，让团队每一次出品都稳守统一调性。':
+    'Lock enterprise characters, scenes, and brand visual assets so every team deliverable stays on-brand.',
+  'AI 导演实时协同': 'Real-Time AI Director Copilot',
+  '内建领域创作技能与多平台素材桥接，随时呼出智能导演加速提案与交付。':
+    'Built-in creative skills and external platform bridges accelerate pitching and delivery on demand.',
+  '企业级私有与安全': 'Enterprise Privacy & Control',
+  '多空间精细权限守护核心商业资产，全链路创作成果始终掌握在企业手中。':
+    'Granular workspace permissions safeguard commercial IP so every creative asset remains under enterprise ownership.',
 }
 
 export default messages

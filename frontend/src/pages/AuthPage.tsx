@@ -136,21 +136,34 @@ function AuthPageInner({
         <div className="auth-backdrop-scrim" aria-hidden="true" />
 
         <div className="auth-container">
-          <div>
-            <h1 className="auth-hero-title">{t('暗房沉静聚焦，日光通透明朗')}</h1>
+          <div className="auth-hero-panel">
+            <span className="auth-brand-eyebrow">
+              <span className="auth-brand-dot" aria-hidden="true" />
+              <span>{t('映创 Studio · 企业级 AI 影像与内容创作中台')}</span>
+            </span>
+
+            <h1 className="auth-hero-title">{t('让灵感直达电影级成片')}</h1>
 
             <p className="auth-hero-copy">
-              {t('员工仅通过注册页自主注册，后台不提供批量导入或代建账号')}
+              {t('汇聚图像创作、无限画布、漫剧分镜、多轨剪辑与企业声库，为品牌设计与影视制作团队打造统一、高效、私密可控的一站式 AI 创作工作室。')}
             </p>
 
             <div className="auth-points-list">
               <div className="auth-point-item">
-                <strong>{t('四层模型自动同步')}</strong>
-                <span>{t('供应商一键拉取上游可用模型并推断能力契约')}</span>
+                <strong>{t('全链路多模态创作')}</strong>
+                <span>{t('从文生图、无限画布精修到剧本分镜与多轨成片，创意流转无需跨工具割裂。')}</span>
               </div>
               <div className="auth-point-item">
-                <strong>{t('五级企业资产隔离')}</strong>
-                <span>{t('个人、项目组与部门权限边界严格受控')}</span>
+                <strong>{t('品牌视觉高度一致')}</strong>
+                <span>{t('沉淀企业级角色、场景与品牌资产库，让团队每一次出品都稳守统一调性。')}</span>
+              </div>
+              <div className="auth-point-item">
+                <strong>{t('AI 导演实时协同')}</strong>
+                <span>{t('内建领域创作技能与多平台素材桥接，随时呼出智能导演加速提案与交付。')}</span>
+              </div>
+              <div className="auth-point-item">
+                <strong>{t('企业级私有与安全')}</strong>
+                <span>{t('多空间精细权限守护核心商业资产，全链路创作成果始终掌握在企业手中。')}</span>
               </div>
             </div>
           </div>
