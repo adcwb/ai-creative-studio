@@ -264,12 +264,20 @@ func run(parent context.Context) (resultErr error) {
 		}
 	}
 
-	imageHTTPClient := &http.Client{Timeout: 180 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return errors.New("too many redirects")
-		}
-		return netguard.ValidateOutboundEndpoint(req.URL.String())
-	}}
+	imageTransport := http.DefaultTransport.(*http.Transport).Clone()
+	imageTransport.ResponseHeaderTimeout = 90 * time.Second
+	imageTransport.IdleConnTimeout = 30 * time.Second
+	imageTransport.TLSHandshakeTimeout = 15 * time.Second
+	imageHTTPClient := &http.Client{
+		Timeout:   300 * time.Second,
+		Transport: imageTransport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return netguard.ValidateOutboundEndpoint(req.URL.String())
+		},
+	}
 	executor := buildLiveTaskExecutorWithDeps(
 		catalogService,
 		imageHTTPClient,

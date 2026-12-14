@@ -3,10 +3,12 @@ package providers
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -34,6 +36,45 @@ type dashScopeResponse struct {
 	} `json:"output"`
 }
 
+type dashScopeHTTPError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *dashScopeHTTPError) Error() string {
+	return fmt.Sprintf("DashScope HTTP %d (%s): %s", e.status, e.code, e.message)
+}
+
+func isTransientDashScopeError(err error, statusCode int) bool {
+	if err == nil && statusCode == 0 {
+		return false
+	}
+	var httpErr *dashScopeHTTPError
+	if errors.As(err, &httpErr) && statusCode == 0 {
+		statusCode = httpErr.status
+	}
+	switch statusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "awaiting headers") ||
+		strings.Contains(lower, "connection reset") ||
+		strings.Contains(lower, "broken pipe") ||
+		strings.Contains(lower, "tls handshake timeout")
+}
+
 func dashScopeRequest(ctx context.Context, client *http.Client, provider catalog.Provider, key, endpoint string, payload any, async bool) (*dashScopeResponse, error) {
 	base, err := url.Parse(provider.BaseURL)
 	if err != nil || base.Host == "" {
@@ -44,42 +85,74 @@ func dashScopeRequest(ctx context.Context, client *http.Client, provider catalog
 		return nil, err
 	}
 	method := http.MethodGet
-	var reader io.Reader
+	var bodyBytes []byte
 	if payload != nil {
 		method = http.MethodPost
-		data, err := json.Marshal(payload)
+		bodyBytes, err = json.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
-		reader = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base.String(), reader)
+	if client == nil {
+		client = http.DefaultClient
+	}
+	backoffs := []time.Duration{1 * time.Second, 3 * time.Second}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		out, statusCode, reqErr := dashScopeRequestOnce(ctx, client, provider, key, base.String(), method, bodyBytes, async)
+		if reqErr == nil {
+			return out, nil
+		}
+		lastErr = reqErr
+		if ctx.Err() != nil || !isTransientDashScopeError(reqErr, statusCode) {
+			return nil, reqErr
+		}
+	}
+	return nil, lastErr
+}
+
+func dashScopeRequestOnce(ctx context.Context, client *http.Client, provider catalog.Provider, key, targetURL, method string, bodyBytes []byte, async bool) (*dashScopeResponse, int, error) {
+	var reader io.Reader
+	if bodyBytes != nil {
+		reader = bytes.NewReader(bodyBytes)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, reader)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	applyProviderAuthHeaders(req, provider.Protocol, key)
-	if payload != nil {
+	if bodyBytes != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if async {
 		req.Header.Set("X-DashScope-Async", "enable")
 	}
-	if client == nil {
-		client = http.DefaultClient
-	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer res.Body.Close()
 	var out dashScopeResponse
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("DashScope HTTP %d: %w", res.StatusCode, err)
+		return nil, res.StatusCode, fmt.Errorf("DashScope HTTP %d: %w", res.StatusCode, err)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 || out.Code != "" {
-		return nil, fmt.Errorf("DashScope HTTP %d (%s): %s", res.StatusCode, out.Code, sanitizeImageErrorSnippet([]byte(out.Message)))
+		return nil, res.StatusCode, &dashScopeHTTPError{
+			status:  res.StatusCode,
+			code:    out.Code,
+			message: sanitizeImageErrorSnippet([]byte(out.Message)),
+		}
 	}
-	return &out, nil
+	return &out, res.StatusCode, nil
 }
 
 func dashScopeJob(ctx context.Context, client *http.Client, provider catalog.Provider, key, endpoint string, payload any) (*dashScopeResponse, error) {
@@ -95,6 +168,7 @@ func dashScopeJob(ctx context.Context, client *http.Client, provider catalog.Pro
 	}
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
+	consecutivePollErrs := 0
 	for {
 		switch out.Output.Status {
 		case "SUCCEEDED":
@@ -108,10 +182,16 @@ func dashScopeJob(ctx context.Context, client *http.Client, provider catalog.Pro
 			return nil, ctx.Err()
 		case <-tick.C:
 		}
-		out, err = dashScopeRequest(ctx, client, provider, key, "tasks/"+id, nil, false)
-		if err != nil {
-			return nil, err
+		nextOut, pollErr := dashScopeRequest(ctx, client, provider, key, "tasks/"+id, nil, false)
+		if pollErr != nil {
+			if ctx.Err() == nil && isTransientDashScopeError(pollErr, 0) && consecutivePollErrs < 5 {
+				consecutivePollErrs++
+				continue
+			}
+			return nil, pollErr
 		}
+		consecutivePollErrs = 0
+		out = nextOut
 	}
 }
 
@@ -216,22 +296,142 @@ func normalizeDashScopeVoice(raw string) string {
 	}
 }
 
-func cosyVoiceFallback(voice string) string {
-	switch strings.ToLower(strings.TrimSpace(voice)) {
-	case "ethan", "ryan", "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
-		return "longcheng"
+func qwenAudioTTSVoices(voice string) []string {
+	trimmed := strings.TrimSpace(voice)
+	lower := strings.ToLower(trimmed)
+	var base []string
+	switch lower {
+	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
+		base = []string{"xunanchuan_v3.1", "longanyang", "longcheng", "Ethan"}
+	case "", "voice_brand_warm":
+		base = []string{"longanlingxin_v3.1", "longanhuan_v3.1", "longcanzhuyue", "longanhuan", "longxiaochun", "Cherry"}
+	case "ethan", "ryan":
+		base = []string{trimmed, "xunanchuan_v3.1", "longanyang", "longcheng"}
 	default:
-		return "longxiaochun"
+		if strings.HasPrefix(lower, "voice_") || strings.HasPrefix(lower, "voc_") {
+			base = []string{"longanlingxin_v3.1", "longanhuan_v3.1", "longcanzhuyue", "longanhuan", "longxiaochun", "Cherry"}
+		} else {
+			base = []string{trimmed, "longanlingxin_v3.1", "longanhuan_v3.1", "longcanzhuyue", "longanhuan", "longxiaochun", "Cherry"}
+		}
 	}
+	seen := make(map[string]struct{}, len(base))
+	out := make([]string, 0, len(base))
+	for _, v := range base {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+func isDashScopeAuthError(err error) bool {
+	var httpErr *dashScopeHTTPError
+	return errors.As(err, &httpErr) && (httpErr.status == http.StatusUnauthorized || httpErr.status == http.StatusForbidden)
+}
+
+func dashScopeCompatibleSpeech(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (string, error) {
+	base, err := url.Parse(provider.BaseURL)
+	if err != nil || base.Host == "" {
+		return "", errors.New("DashScope Base URL 无效")
+	}
+	base.Path, base.RawPath, base.RawQuery, base.Fragment = "/compatible-mode/v1/audio/speech", "", "", ""
+	if err := netguard.ValidateOutboundEndpoint(base.String()); err != nil {
+		return "", err
+	}
+	bodyBytes, err := json.Marshal(map[string]any{
+		"model":           model,
+		"input":           text,
+		"voice":           voice,
+		"response_format": "mp3",
+	})
+	if err != nil {
+		return "", err
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(bodyBytes))
+	if err != nil {
+		return "", err
+	}
+	applyProviderAuthHeaders(req, provider.Protocol, key)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	const maxAudioBytes = 32 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxAudioBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", &dashScopeHTTPError{status: res.StatusCode, message: sanitizeImageErrorSnippet(body)}
+	}
+	ct := strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Type")))
+	if len(body) == 0 || len(body) > maxAudioBytes || strings.HasPrefix(ct, "application/json") || body[0] == '{' {
+		return "", fmt.Errorf("DashScope compatible speech 返回无效响应: %s", sanitizeImageErrorSnippet(body))
+	}
+	return "data:audio/mpeg;base64," + base64.StdEncoding.EncodeToString(body), nil
 }
 
 func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (string, error) {
 	resolvedVoice := normalizeDashScopeVoice(voice)
 	endpoint := "services/audio/tts/SpeechSynthesizer"
-	input := map[string]any{"text": text, "voice": resolvedVoice, "format": "mp3"}
 	isQwenAudioTTS := strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-")
+	if isQwenAudioTTS {
+		candidates := qwenAudioTTSVoices(voice)
+		var lastErr error
+		for _, candidate := range candidates {
+			payload := map[string]any{
+				"model":      model,
+				"input":      map[string]any{"text": text, "voice": candidate},
+				"parameters": map[string]any{"format": "mp3", "sample_rate": 24000},
+			}
+			out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, false)
+			if err == nil && out.Output.Audio.URL != "" {
+				return out.Output.Audio.URL, nil
+			}
+			if err != nil {
+				lastErr = err
+				if isDashScopeAuthError(err) || ctx.Err() != nil {
+					return "", err
+				}
+			}
+		}
+		limit := len(candidates)
+		if limit > 2 {
+			limit = 2
+		}
+		for _, candidate := range candidates[:limit] {
+			if dataURI, speechErr := dashScopeCompatibleSpeech(ctx, client, provider, key, model, text, candidate); speechErr == nil && dataURI != "" {
+				return dataURI, nil
+			} else if speechErr != nil {
+				lastErr = speechErr
+				if isDashScopeAuthError(speechErr) || ctx.Err() != nil {
+					return "", speechErr
+				}
+			}
+		}
+		fallbackInput := map[string]any{"text": text, "voice": candidates[0], "language_type": "Auto"}
+		if fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false); fbErr == nil && fbOut.Output.Audio.URL != "" {
+			return fbOut.Output.Audio.URL, nil
+		} else if fbErr != nil && lastErr == nil {
+			lastErr = fbErr
+		}
+		if lastErr != nil {
+			return "", lastErr
+		}
+		return "", errors.New("配音未返回音频")
+	}
+	input := map[string]any{"text": text, "voice": resolvedVoice, "format": "mp3"}
 	switch {
-	case isQwenAudioTTS:
 	case strings.HasPrefix(model, "qwen3-tts-"):
 		endpoint = "services/aigc/multimodal-generation/generation"
 		delete(input, "format")
@@ -239,16 +439,6 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 		return "", fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
 	}
 	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, map[string]any{"model": model, "input": input}, false)
-	if err != nil && isQwenAudioTTS {
-		fallbackInput := map[string]any{"text": text, "voice": resolvedVoice, "language_type": "Auto"}
-		if fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false); fbErr == nil && fbOut.Output.Audio.URL != "" {
-			return fbOut.Output.Audio.URL, nil
-		}
-		cosyInput := map[string]any{"text": text, "voice": cosyVoiceFallback(resolvedVoice), "format": "mp3"}
-		if cosyOut, cosyErr := dashScopeRequest(ctx, client, provider, key, "services/audio/tts/SpeechSynthesizer", map[string]any{"model": model, "input": cosyInput}, false); cosyErr == nil && cosyOut.Output.Audio.URL != "" {
-			return cosyOut.Output.Audio.URL, nil
-		}
-	}
 	if err != nil {
 		return "", err
 	}

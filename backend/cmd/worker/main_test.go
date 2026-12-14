@@ -465,9 +465,14 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		timeoutStore := &fakeWorkerStore{
 			queued: []*catalog.Task{{ID: "tsk_timeout", WorkspaceID: "ws_demo", SlotCode: "editor.render_mp4"}},
 		}
-		worked2, err2 := processNextTaskWithExecutor(expiredCtx, timeoutStore, executor, time.Now().UTC())
-		if err2 != nil || !worked2 || len(timeoutStore.completed) != 1 || timeoutStore.completed[0].Succeeded {
+		if worked2, err2 := processNextTaskWithExecutor(expiredCtx, timeoutStore, executor, time.Now().UTC()); err2 != nil || !worked2 || len(timeoutStore.completed) != 1 || timeoutStore.completed[0].Succeeded {
 			t.Fatalf("expected clean failure completion even on expired claimCtx, worked=%v err=%v completed=%+v", worked2, err2, timeoutStore.completed)
+		}
+
+		// Data URI audio persistence works directly without network fetch
+		dataInfo, dataErr := persistGeneratedMedia(context.Background(), srv.Client(), localStore, "ws_demo", "tsk_data_mp3", "data:audio/mpeg;base64,SUQzBAA=", "audio")
+		if dataErr != nil || dataInfo.Key != "outputs/ws_demo/tsk_data_mp3.mp3" {
+			t.Fatalf("persistGeneratedMedia data URI failed: info=%+v err=%v", dataInfo, dataErr)
 		}
 	})
 }

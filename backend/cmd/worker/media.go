@@ -77,6 +77,9 @@ func persistGeneratedMedia(ctx context.Context, client *http.Client, store blob.
 	if store == nil {
 		return blob.ObjectInfo{}, errors.New("blob store is nil")
 	}
+	if strings.HasPrefix(rawURL, "data:") {
+		return persistGeneratedMediaDataURI(ctx, store, ws, id, rawURL, kind)
+	}
 	if err := netguard.ValidateOutboundEndpoint(rawURL); err != nil {
 		return blob.ObjectInfo{}, err
 	}
@@ -128,11 +131,53 @@ func persistGeneratedMediaOnce(ctx context.Context, client *http.Client, store b
 	if len(data) == 0 || len(data) > maxBytes {
 		return blob.ObjectInfo{}, errors.New("媒体产物为空或超过 128 MiB")
 	}
+	extensions := map[string]string{"video/mp4": ".mp4", "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wave": ".wav", "audio/wav": ".wav", "audio/ogg": ".ogg"}
 	ct := http.DetectContentType(data)
-	extensions := map[string]string{"video/mp4": ".mp4", "audio/mpeg": ".mp3", "audio/wave": ".wav", "audio/ogg": ".ogg"}
+	if kind == "audio" && ct == "application/octet-stream" {
+		hdrCT := strings.ToLower(strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0]))
+		if _, ok := extensions[hdrCT]; ok && strings.HasPrefix(hdrCT, "audio/") {
+			ct = hdrCT
+		} else if len(data) >= 2 && data[0] == 0xFF && (data[1]&0xE0) == 0xE0 {
+			ct = "audio/mpeg"
+		}
+	}
 	extension := extensions[ct]
 	if extension == "" || !strings.HasPrefix(ct, kind+"/") {
 		return blob.ObjectInfo{}, fmt.Errorf("媒体产物格式与预期不符: %s", ct)
+	}
+	if ct == "audio/mp3" {
+		ct = "audio/mpeg"
+	}
+	key := "outputs/" + safePathSegment(ws, "ws_default") + "/" + safePathSegment(id, "task") + extension
+	return store.PutStream(ctx, key, bytes.NewReader(data), ct)
+}
+
+func persistGeneratedMediaDataURI(ctx context.Context, store blob.Store, ws, id, rawURI, kind string) (blob.ObjectInfo, error) {
+	comma := strings.IndexByte(rawURI, ',')
+	if comma <= 5 {
+		return blob.ObjectInfo{}, errors.New("invalid media data URI")
+	}
+	meta := rawURI[5:comma]
+	payload := rawURI[comma+1:]
+	if !strings.Contains(strings.ToLower(meta), ";base64") {
+		return blob.ObjectInfo{}, errors.New("unsupported non-base64 media data URI")
+	}
+	ct := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(meta, ";base64")))
+	data, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return blob.ObjectInfo{}, fmt.Errorf("decode media data URI: %w", err)
+	}
+	const maxBytes = 128 << 20
+	if len(data) == 0 || len(data) > maxBytes {
+		return blob.ObjectInfo{}, errors.New("媒体产物为空或超过 128 MiB")
+	}
+	extensions := map[string]string{"video/mp4": ".mp4", "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wave": ".wav", "audio/wav": ".wav", "audio/ogg": ".ogg"}
+	extension := extensions[ct]
+	if extension == "" || !strings.HasPrefix(ct, kind+"/") {
+		return blob.ObjectInfo{}, fmt.Errorf("媒体产物格式与预期不符: %s", ct)
+	}
+	if ct == "audio/mp3" {
+		ct = "audio/mpeg"
 	}
 	key := "outputs/" + safePathSegment(ws, "ws_default") + "/" + safePathSegment(id, "task") + extension
 	return store.PutStream(ctx, key, bytes.NewReader(data), ct)

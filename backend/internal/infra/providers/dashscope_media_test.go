@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
@@ -42,7 +44,7 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"output":{"task_id":"video","task_status":"SUCCEEDED","video_url":"https://cdn.example.com/shot.mp4"}}`))
 		case "/api/v1/services/audio/tts/SpeechSynthesizer":
-			if payload.Input["voice"] != "Cherry" || payload.Input["text"] != "Hello" {
+			if payload.Input["voice"] != "Cherry" || payload.Input["text"] != "Hello" || payload.Parameters["format"] != "mp3" {
 				t.Errorf("wrong voice payload: %+v", payload)
 			}
 			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/shot.mp3"}}}`))
@@ -72,6 +74,11 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 func TestDashScopeVoiceNormalizationAndQwenInpaintAndHappyVideo(t *testing.T) {
 	const image = "data:image/png;base64,cG5n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/compatible-mode/v1/audio/speech" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unsupported"}}`))
+			return
+		}
 		var payload struct {
 			Model      string         `json:"model"`
 			Input      map[string]any `json:"input"`
@@ -82,15 +89,22 @@ func TestDashScopeVoiceNormalizationAndQwenInpaintAndHappyVideo(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/services/audio/tts/SpeechSynthesizer":
-			if payload.Input["voice"] != "Ethan" {
-				t.Errorf("expected voice_corp_narrator normalized to Ethan, got %v", payload.Input["voice"])
+			if payload.Parameters["format"] != "mp3" {
+				t.Errorf("expected parameters.format=mp3, got %+v", payload.Parameters)
+			}
+			voiceStr, _ := payload.Input["voice"].(string)
+			if voiceStr == "" {
+				t.Errorf("expected non-empty voice")
 			}
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"[cosyvoice:]Engine error [411]"}`))
+		case "/compatible-mode/v1/audio/speech":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unsupported"}}`))
 		case "/api/v1/services/aigc/multimodal-generation/generation":
 			if payload.Model == "qwen-audio-3.0-tts-plus" {
-				if payload.Input["voice"] != "Ethan" {
-					t.Errorf("expected fallback multimodal voice Ethan, got %v", payload.Input["voice"])
+				if payload.Input["voice"] != "xunanchuan_v3.1" {
+					t.Errorf("expected fallback multimodal voice xunanchuan_v3.1, got %v", payload.Input["voice"])
 				}
 				_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/fallback.mp3"}}}`))
 				return
@@ -121,5 +135,70 @@ func TestDashScopeVoiceNormalizationAndQwenInpaintAndHappyVideo(t *testing.T) {
 	vidURL, err := GenerateShotVideo(ctx, server.Client(), provider, "fake-key", "happywan", ImageGenRequest{Prompt: "test"}, 5, false)
 	if err != nil || vidURL != "https://cdn.example.com/happy.mp4" {
 		t.Fatalf("happywan video failed: url=%s err=%v", vidURL, err)
+	}
+}
+
+func TestDashScopeVoiceCompatibleSpeechFallbackAndRetries(t *testing.T) {
+	var speechCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/services/audio/tts/SpeechSynthesizer":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"[cosyvoice:]Engine error [411]"}`))
+		case "/compatible-mode/v1/audio/speech":
+			speechCalls.Add(1)
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write([]byte("ID3\x04\x00mock-mp3-bytes"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+	voiceURL, err := GenerateShotVoice(context.Background(), server.Client(), provider, "fake-key", "qwen-audio-3.0-tts-plus", "你好", "voice_brand_warm")
+	if err != nil {
+		t.Fatalf("compatible speech fallback failed: %v", err)
+	}
+	if !strings.HasPrefix(voiceURL, "data:audio/mpeg;base64,") || speechCalls.Load() != 1 {
+		t.Fatalf("expected data:audio/mpeg;base64,... with 1 speech call, got url=%s calls=%d", voiceURL, speechCalls.Load())
+	}
+}
+
+func TestDashScopeRequestRetriesAndJobResilientPoll(t *testing.T) {
+	var postCalls atomic.Int32
+	var pollCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/services/aigc/video-generation/video-synthesis" {
+			n := postCalls.Add(1)
+			if n == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"code":"BadGateway","message":"transient"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"output":{"task_id":"job_retry","task_status":"PENDING"}}`))
+			return
+		}
+		if r.URL.Path == "/api/v1/tasks/job_retry" {
+			n := pollCalls.Add(1)
+			if n <= 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"code":"ServiceUnavailable","message":"busy"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"output":{"task_id":"job_retry","task_status":"SUCCEEDED","video_url":"https://cdn.example.com/ok.mp4"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+	out, err := dashScopeJob(context.Background(), server.Client(), provider, "fake-key", "services/aigc/video-generation/video-synthesis", map[string]any{"model": "wan3.0-video"})
+	if err != nil {
+		t.Fatalf("expected dashScopeJob retry + poll resilience to succeed, got %v", err)
+	}
+	if out.Output.VideoURL != "https://cdn.example.com/ok.mp4" {
+		t.Fatalf("unexpected video URL: %s", out.Output.VideoURL)
 	}
 }

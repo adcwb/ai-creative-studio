@@ -322,9 +322,6 @@ export function AudioStudioPage() {
             setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
             const errMsg = task.error_message || t('配音合成失败')
             setLineTaskErrors((prev) => ({ ...prev, [line.id]: errMsg }))
-            if (task.error_message) {
-              setError(new Error(task.error_message))
-            }
           }
         } catch {
           // ignore transient poll error
