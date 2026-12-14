@@ -69,7 +69,7 @@ interface ActiveDragState {
 export function EditorStudioPage() {
   const { t } = useI18n()
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const requestedProject = searchParams.get('project')
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
@@ -151,6 +151,9 @@ export function EditorStudioPage() {
         setPlayheadMs(0)
         setPlaying(false)
         setMediaDecodeError('')
+        setNotice('')
+        setStoryboardSource(null)
+        audioEngineRef.current?.stop()
         resetHistory()
       } catch (err) {
         if (workspaceSeqRef.current === seq) setError(err)
@@ -1101,7 +1104,17 @@ export function EditorStudioPage() {
             value={activeProject?.id ?? ''}
             aria-label={t('选择剪辑工程')}
             options={projects.map((p) => ({ label: p.title, value: p.id }))}
-            onChange={(id) => void selectProject(id)}
+            onChange={(id) => {
+              setSearchParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev)
+                  if (id) next.set('project', id)
+                  else next.delete('project')
+                  return next
+                },
+                { replace: true },
+              )
+            }}
           />
           <StudioInput
             value={newTitle}
