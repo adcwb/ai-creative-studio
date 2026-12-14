@@ -235,6 +235,23 @@ func (s *Service) UpdateProject(ctx context.Context, actor iam.SubjectContext, p
 	return s.store.UpdateProject(ctx, *p)
 }
 
+func (s *Service) DeleteProject(ctx context.Context, actor iam.SubjectContext, projectID string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	p, err := s.store.GetProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, p.WorkspaceID); err != nil {
+		return err
+	}
+	if err := checkProjectScope(actor, p); err != nil {
+		return err
+	}
+	return s.store.DeleteProject(ctx, projectID)
+}
+
 func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext, workspaceID, title string, clips []DramaClipImport) (*editor.Project, error) {
 	if err := requireWrite(actor); err != nil {
 		return nil, err

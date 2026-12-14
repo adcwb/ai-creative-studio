@@ -397,4 +397,58 @@ describe('EditorStudioPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '适应窗口' }))
     expect(screen.getByText('100%')).toBeTruthy()
   })
+
+  it('deletes the active editor project via confirmation dialog and updates remaining project list', async () => {
+    const remainingProj = {
+      id: 'ed_keep',
+      workspace_id: 'ws_demo',
+      owner_user_id: 'u1',
+      dept_id: 'd1',
+      title: '保留的剪辑工程',
+      fps: 25,
+      width: 1920,
+      height: 1080,
+      ducking_json: { enabled: true, target_db: -14, attack_ms: 100, release_ms: 200 },
+      tracks_json: [
+        { id: 'tr_v', kind: 'video', name: '主视频轨', muted: false, clips: [] },
+        { id: 'tr_vo', kind: 'voice', name: '配音轨', muted: false, clips: [] },
+        { id: 'tr_bgm', kind: 'bgm', name: 'BGM 轨', muted: false, clips: [] },
+        { id: 'tr_sub', kind: 'subtitle', name: '字幕轨', muted: false, clips: [] },
+      ],
+      created_at: '',
+      updated_at: '',
+    }
+    const delProj = { ...remainingProj, id: 'ed_del', title: '待删除的旧工程' }
+    let deleted = false
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/api/v1/editor/projects?workspace_id=ws_demo') && method === 'GET') {
+        return Response.json({ items: deleted ? [remainingProj] : [delProj, remainingProj] })
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_del') && method === 'GET') {
+        return Response.json(delProj)
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_keep') && method === 'GET') {
+        return Response.json(remainingProj)
+      }
+      if (url.endsWith('/api/v1/editor/projects/ed_del') && method === 'DELETE') {
+        deleted = true
+        return Response.json({ deleted: true, id: 'ed_del' })
+      }
+      return Response.json({})
+    }) as typeof fetch
+
+    renderEditorPage()
+    await waitFor(() => expect(screen.getByTitle('待删除的旧工程')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '删除工程' }))
+    expect(screen.getAllByText('确认删除剪辑工程').length).toBeGreaterThanOrEqual(1)
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+
+    await waitFor(() => expect(deleted).toBe(true))
+    await waitFor(() => expect(screen.queryByTitle('待删除的旧工程')).toBeNull())
+    expect(screen.getByTitle('保留的剪辑工程')).toBeTruthy()
+  })
 })

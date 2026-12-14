@@ -68,4 +68,5 @@ type Store interface {
 	GetProject(ctx context.Context, projectID string) (*editor.Project, error)
 	CreateProject(ctx context.Context, p editor.Project) (*editor.Project, error)
 	UpdateProject(ctx context.Context, p editor.Project) (*editor.Project, error)
+	DeleteProject(ctx context.Context, projectID string) error
 }

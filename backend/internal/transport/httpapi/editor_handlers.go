@@ -160,6 +160,25 @@ func handleUpdateEditorProject(svc *editorapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleDeleteEditorProject(svc *editorapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireEditorService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		id := r.PathValue("id")
+		if err := svc.DeleteProject(r.Context(), subj, id); err != nil {
+			writeEditorError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	}
+}
+
 func handleEditorRoughCut(svc *editorapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireEditorService(w, svc) {

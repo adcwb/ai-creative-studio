@@ -193,6 +193,15 @@ func (m *mockEditorStoreHTTP) UpdateProject(_ context.Context, p editor.Project)
 	m.projects[p.ID] = p
 	return &p, nil
 }
+func (m *mockEditorStoreHTTP) DeleteProject(_ context.Context, projectID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.projects[projectID]; !ok {
+		return editor.ErrNotFound("not found")
+	}
+	delete(m.projects, projectID)
+	return nil
+}
 
 type stubZipExporter struct{}
 
@@ -321,5 +330,14 @@ func TestPhase4DramaPushToEditorAndJianYingZipHTTP(t *testing.T) {
 	zr, err := zip.NewReader(bytes.NewReader(recZip.Body.Bytes()), int64(recZip.Body.Len()))
 	if err != nil || len(zr.File) < 2 {
 		t.Fatalf("expected valid zip archive, err=%v len=%d", err, recZip.Body.Len())
+	}
+
+	recDel := doJSON(http.MethodDelete, "/api/v1/editor/projects/"+pushRes.EditorProjectID, "", cookie, sess.CSRFToken)
+	if recDel.Code != 200 {
+		t.Fatalf("delete editor project failed: %d %s", recDel.Code, recDel.Body.String())
+	}
+	recGetAfter := doJSON(http.MethodGet, "/api/v1/editor/projects/"+pushRes.EditorProjectID, "", cookie, "")
+	if recGetAfter.Code != 404 {
+		t.Fatalf("expected 404 after deleting editor project, got %d %s", recGetAfter.Code, recGetAfter.Body.String())
 	}
 }

@@ -87,6 +87,12 @@ export async function getEditorProject(projectId: string): Promise<EditorProject
   return request<EditorProject>(`/editor/projects/${encodeURIComponent(projectId)}`)
 }
 
+export async function deleteEditorProject(projectId: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/editor/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  })
+}
+
 export interface EditorStoryboardSource {
   series_id: string
   episode_id: string

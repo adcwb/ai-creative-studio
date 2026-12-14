@@ -60,6 +60,14 @@ func (m *memEditorStore) UpdateProject(_ context.Context, p editor.Project) (*ed
 	return &p, nil
 }
 
+func (m *memEditorStore) DeleteProject(_ context.Context, projectID string) error {
+	if _, ok := m.projects[projectID]; !ok {
+		return editor.ErrNotFound("剪辑项目不存在")
+	}
+	delete(m.projects, projectID)
+	return nil
+}
+
 func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	store := newMemEditorStore()
 	blob := fakeEditorBlob{
@@ -186,5 +194,17 @@ func TestApplyDramaMediaFillsOriginalProject(t *testing.T) {
 		first.TrimInMS != 1000 || first.DurationMS != 3000 || second.StartMS != 4000 ||
 		second.MediaURL != "https://example.test/manual.mp4" || got.Tracks[3].Clips[0].Text != "Keep the subtitle" {
 		t.Fatalf("unexpected timeline after update: %+v", got.Tracks)
+	}
+	readOnly := iam.SubjectContext{UserID: "u_ro", Access: iam.EffectiveAccess{
+		PermissionSet: map[string]bool{PermissionWorkspaceRead: true},
+	}}
+	if err := service.DeleteProject(ctx, readOnly, project.ID); err == nil {
+		t.Fatal("read-only actor should not delete editor project")
+	}
+	if err := service.DeleteProject(ctx, actor, project.ID); err != nil {
+		t.Fatalf("DeleteProject failed: %v", err)
+	}
+	if _, err := service.GetProject(ctx, actor, project.ID); err == nil {
+		t.Fatal("expected deleted project to return not found")
 	}
 }

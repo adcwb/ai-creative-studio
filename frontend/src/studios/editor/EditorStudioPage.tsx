@@ -3,6 +3,7 @@ import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
 import { ConnectorPickerModal } from '../../components/ConnectorPickerModal'
+import { ConfirmDialog } from '../../design-system/components/ConfirmDialog'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
 import { StudioError } from '../../design-system/components/StudioError'
@@ -16,6 +17,7 @@ import { getTask } from '../../services/catalog'
 import {
   createEditorProject,
   createEditorRoughCut,
+  deleteEditorProject,
   exportJianYingDraft,
   getEditorProject,
   getEditorStoryboardSource,
@@ -103,6 +105,7 @@ export function EditorStudioPage() {
   const [exporting, setExporting] = useState(false)
   const [mediaDecodeError, setMediaDecodeError] = useState('')
   const [connectorOpen, setConnectorOpen] = useState(false)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   // Selected clip & inspector fields
   const [workspaceAssets, setWorkspaceAssets] = useState<LibraryAssetRecord[]>([])
@@ -126,6 +129,7 @@ export function EditorStudioPage() {
   const dragStateRef = useRef<ActiveDragState | null>(null)
   const rulerScrubbingRef = useRef(false)
   const workspaceSeqRef = useRef(0)
+  const activeRenderTaskIdRef = useRef<string | null>(null)
 
   const resetHistory = useCallback(() => {
     setHistoryPast([])
@@ -448,6 +452,42 @@ export function EditorStudioPage() {
       setSelectedClipRef(null)
       setNewTitle('')
       resetHistory()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteProject = async () => {
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    const deletingId = activeProject.id
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteEditorProject(deletingId)
+      const remaining = projects.filter((item) => item.id !== deletingId)
+      setProjects(remaining)
+      setDeleteConfirmOpen(false)
+      setSelectedClipRef(null)
+      setPlayheadMs(0)
+      setPlaying(false)
+      setMediaDecodeError('')
+      setStoryboardSource(null)
+      audioEngineRef.current?.stop()
+      resetHistory()
+      const nextProject = remaining[0] ?? null
+      setActiveProject(nextProject)
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (nextProject) next.set('project', nextProject.id)
+          else next.delete('project')
+          return next
+        },
+        { replace: true },
+      )
+      setNotice(t('已删除剪辑工程'))
     } catch (err) {
       setError(err)
     } finally {
@@ -822,6 +862,7 @@ export function EditorStudioPage() {
     setError(null)
     try {
       const res = await triggerEditorRender(activeProject.id)
+      activeRenderTaskIdRef.current = res.task_id
       setActiveProject(res.project)
       setNotice(`${t('已提交 FFmpeg 分段 MP4 渲染任务')}: ${res.task_id}`)
     } catch (err) {
@@ -861,7 +902,7 @@ export function EditorStudioPage() {
           }
         } else if (task.status === 'failed' || task.status === 'cancelled') {
           setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
-          if (!cancelled && task.error_message) {
+          if (!cancelled && task.error_message && activeRenderTaskIdRef.current === taskId) {
             setError(new Error(task.error_message))
           }
         }
@@ -1124,6 +1165,13 @@ export function EditorStudioPage() {
           />
           <StudioButton variant="primary" loading={busy} onClick={() => void handleCreateProject()}>
             {t('新建剪辑工程')}
+          </StudioButton>
+          <StudioButton
+            variant="danger"
+            disabled={!activeProject || busy || roughCutRunning}
+            onClick={() => setDeleteConfirmOpen(true)}
+          >
+            {t('删除工程')}
           </StudioButton>
         </div>
 
@@ -1668,6 +1716,18 @@ export function EditorStudioPage() {
         onExportJianYing={activeProject ? () => void handleExportJianYing() : undefined}
         onRenderMP4={activeProject ? () => void handleRenderMP4() : undefined}
       />
+
+      {deleteConfirmOpen && activeProject && (
+        <ConfirmDialog
+          title={t('确认删除剪辑工程')}
+          message={`${t('删除剪辑工程后其时间轴与字幕配置将不可恢复，是否继续？')} (${activeProject.title})`}
+          confirmLabel={t('确认删除')}
+          cancelLabel={t('取消')}
+          busy={busy}
+          onConfirm={() => void handleDeleteProject()}
+          onCancel={() => setDeleteConfirmOpen(false)}
+        />
+      )}
     </div>
   )
 }

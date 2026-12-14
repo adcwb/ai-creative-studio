@@ -99,6 +99,17 @@ WHERE id = $1`,
 	return &p, nil
 }
 
+func (r *EditorRepo) DeleteProject(ctx context.Context, projectID string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM editor_projects WHERE id = $1`, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return editor.ErrNotFound("剪辑项目不存在")
+	}
+	return nil
+}
+
 func (r *EditorRepo) UpdateImportedTracks(ctx context.Context, p editor.Project) error {
 	tracksJSON, err := json.Marshal(p.Tracks)
 	if err != nil {
