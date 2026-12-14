@@ -107,7 +107,7 @@ func invokeChatCompletion(
 	if isAnthropic {
 		rawBody, err = buildAnthropicRequestBody(slot.Model.ModelCode, input, tools, maxTokens)
 	} else {
-		rawBody, err = buildOpenAIRequestBody(slot.Model.ModelCode, input, tools)
+		rawBody, err = buildOpenAIRequestBodyWithOptions(slot.Model.ModelCode, input, tools, maxTokens, false)
 	}
 	if err != nil {
 		return nil, err
@@ -146,7 +146,71 @@ func invokeChatCompletion(
 	return parseOpenAIResponse(rawResp)
 }
 
+func invokeOpenAIJSONFast(
+	ctx context.Context,
+	client *http.Client,
+	slot *catalogapp.ResolvedSlotExecution,
+	input []*schema.Message,
+	defaultTimeout time.Duration,
+	maxTokens int,
+) (string, error) {
+	if slot == nil {
+		return "", fmt.Errorf("resolved model slot is nil")
+	}
+	endpoint := resolveChatEndpoint(slot.Provider.Protocol, slot.Provider.BaseURL)
+	if err := netguard.ValidateOutboundEndpoint(endpoint); err != nil {
+		return "", fmt.Errorf("invalid LLM endpoint: %w", err)
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 0}
+	}
+	timeout := resolveLLMTimeout(slot.Provider, defaultTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	doCall := func(disableThinking bool) (int, []byte, error) {
+		rawBody, err := buildOpenAIRequestBodyWithOptions(slot.Model.ModelCode, input, nil, maxTokens, disableThinking)
+		if err != nil {
+			return 0, nil, err
+		}
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "Bearer "+slot.APIKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxLLMResponseBytes))
+		return resp.StatusCode, rawResp, err
+	}
+
+	status, rawResp, err := doCall(true)
+	if err == nil && status == http.StatusBadRequest && strings.Contains(string(rawResp), "enable_thinking") {
+		status, rawResp, err = doCall(false)
+	}
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("upstream LLM HTTP %d: %s", status, sanitizeErrorSnippet(rawResp))
+	}
+	msg, err := parseOpenAIResponse(rawResp)
+	if err != nil {
+		return "", err
+	}
+	return msg.Content, nil
+}
+
 func buildOpenAIRequestBody(modelCode string, input []*schema.Message, tools []*schema.ToolInfo) ([]byte, error) {
+	return buildOpenAIRequestBodyWithOptions(modelCode, input, tools, 0, false)
+}
+
+func buildOpenAIRequestBodyWithOptions(modelCode string, input []*schema.Message, tools []*schema.ToolInfo, maxTokens int, disableThinking bool) ([]byte, error) {
 	type openAIToolCall struct {
 		ID       string `json:"id"`
 		Type     string `json:"type"`
@@ -185,6 +249,12 @@ func buildOpenAIRequestBody(modelCode string, input []*schema.Message, tools []*
 	bodyMap := map[string]any{
 		"model":    modelCode,
 		"messages": msgs,
+	}
+	if maxTokens > 0 {
+		bodyMap["max_tokens"] = maxTokens
+	}
+	if disableThinking {
+		bodyMap["enable_thinking"] = false
 	}
 	if len(tools) > 0 {
 		toolsPayload := make([]map[string]any, 0, len(tools))

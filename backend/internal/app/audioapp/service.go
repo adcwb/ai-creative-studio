@@ -258,6 +258,7 @@ func (s *Service) SynthesizeDubbingLine(ctx context.Context, actor iam.SubjectCo
 		SlotCode:       "audio.tts_clone",
 		Prompt:         line.Text,
 		Extra: map[string]any{
+			"kind":               "audio",
 			"dubbing_project_id": proj.ID,
 			"line_id":            line.ID,
 			"voice_id":           line.VoiceID,

@@ -196,23 +196,23 @@ func detectExtAndMaterialType(mediaURL string, data []byte, trackKind editor.Tra
 
 func (b *Builder) readMediaBytes(ctx context.Context, mediaURL string) ([]byte, error) {
 	if b.blob == nil {
-		return nil, errors.New("对象存储未挂载，无法将真实媒体打包至剪映草稿")
+		return nil, editor.ErrValidation("media_url", "对象存储未挂载，无法将真实媒体打包至剪映草稿")
 	}
 	key, err := extractStorageKey(mediaURL)
 	if err != nil {
-		return nil, err
+		return nil, editor.ErrValidation("media_url", err.Error())
 	}
 	rc, err := b.blob.GetStream(ctx, key)
 	if err != nil {
-		return nil, fmt.Errorf("读取剪辑媒体 %q (%s) 失败: %w", mediaURL, key, err)
+		return nil, editor.ErrValidation("media_url", fmt.Sprintf("读取剪辑媒体 %q (%s) 失败: %v", mediaURL, key, err))
 	}
 	defer rc.Close()
 	data, err := io.ReadAll(io.LimitReader(rc, 256<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读取剪辑媒体流 %q 失败: %w", key, err)
+		return nil, editor.ErrValidation("media_url", fmt.Sprintf("读取剪辑媒体流 %q 失败: %v", key, err))
 	}
 	if len(data) == 0 {
-		return nil, fmt.Errorf("剪辑媒体 %q 内容为空", key)
+		return nil, editor.ErrValidation("media_url", fmt.Sprintf("剪辑媒体 %q 内容为空", key))
 	}
 	return data, nil
 }
@@ -280,6 +280,9 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 				})
 				embeddedMedia[rel] = data
 			case editor.TrackVoice, editor.TrackBGM:
+				if strings.TrimSpace(clip.MediaURL) == "" {
+					continue
+				}
 				data, err := b.readMediaBytes(ctx, clip.MediaURL)
 				if err != nil {
 					return nil, err

@@ -703,13 +703,20 @@ type editorRenderBridge struct {
 }
 
 func (b editorRenderBridge) DispatchRenderTask(ctx context.Context, actor iam.SubjectContext, req editorapp.RenderDispatchRequest) (string, error) {
+	extra := make(map[string]any, len(req.Extra)+1)
+	for k, v := range req.Extra {
+		extra[k] = v
+	}
+	if strings.TrimSpace(req.ProjectID) != "" {
+		extra["project_id"] = req.ProjectID
+	}
 	t, _, err := b.svc.SubmitLocalTask(ctx, actor, catalogapp.SubmitLocalTaskInput{
 		IdempotencyKey: req.IdempotencyKey,
 		WorkspaceID:    req.WorkspaceID,
 		Kind:           "editor.render_mp4",
 		Params: catalog.TaskRequestParams{
 			Prompt: req.Title,
-			Extra:  req.Extra,
+			Extra:  extra,
 		},
 	})
 	if err != nil {

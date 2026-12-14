@@ -68,3 +68,58 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 		t.Fatalf("voice=%s err=%v", voice, err)
 	}
 }
+
+func TestDashScopeVoiceNormalizationAndQwenInpaintAndHappyVideo(t *testing.T) {
+	const image = "data:image/png;base64,cG5n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Model      string         `json:"model"`
+			Input      map[string]any `json:"input"`
+			Parameters map[string]any `json:"parameters"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		switch r.URL.Path {
+		case "/api/v1/services/audio/tts/SpeechSynthesizer":
+			if payload.Input["voice"] != "Ethan" {
+				t.Errorf("expected voice_corp_narrator normalized to Ethan, got %v", payload.Input["voice"])
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"[cosyvoice:]Engine error [411]"}`))
+		case "/api/v1/services/aigc/multimodal-generation/generation":
+			if payload.Model == "qwen-audio-3.0-tts-plus" {
+				if payload.Input["voice"] != "Ethan" {
+					t.Errorf("expected fallback multimodal voice Ethan, got %v", payload.Input["voice"])
+				}
+				_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/fallback.mp3"}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"output":{"choices":[{"message":{"content":[{"image":"https://cdn.example.com/qwen-inpaint.png"}]}}]}}`))
+		case "/api/v1/services/aigc/video-generation/video-synthesis":
+			_, _ = w.Write([]byte(`{"output":{"task_id":"vid2","task_status":"SUCCEEDED","video_url":"https://cdn.example.com/happy.mp4"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+	voiceURL, err := GenerateShotVoice(ctx, server.Client(), provider, "fake-key", "qwen-audio-3.0-tts-plus", "春分雨夜", "voice_corp_narrator")
+	if err != nil || voiceURL != "https://cdn.example.com/fallback.mp3" {
+		t.Fatalf("voice fallback failed: url=%s err=%v", voiceURL, err)
+	}
+	inpainted, err := GenerateMaskedImage(ctx, server.Client(), provider, "fake-key", "qwen-image-3.0-pro", ImageGenRequest{
+		Prompt:        "替换背景灯光",
+		ReferenceURLs: []string{image},
+		MaskData:      image,
+	})
+	if err != nil || inpainted.MediaURL != "https://cdn.example.com/qwen-inpaint.png" {
+		t.Fatalf("qwen inpaint failed: res=%+v err=%v", inpainted, err)
+	}
+	vidURL, err := GenerateShotVideo(ctx, server.Client(), provider, "fake-key", "happywan", ImageGenRequest{Prompt: "test"}, 5, false)
+	if err != nil || vidURL != "https://cdn.example.com/happy.mp4" {
+		t.Fatalf("happywan video failed: url=%s err=%v", vidURL, err)
+	}
+}

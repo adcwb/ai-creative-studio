@@ -30,16 +30,17 @@ function buildWaveformAmplitudes(seed: string): number[] {
 /**
  * Renders a deterministic 48-bar audio waveform canvas with optional WebAudio or HTML5 Audio playback.
  */
-export function WaveformPreview({ seed, audioUrl, durationMs = 2400 }: WaveformPreviewProps) {
+export function WaveformPreview({ seed, audioUrl }: WaveformPreviewProps) {
   const { t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const ctxRef = useRef<AudioContext | null>(null)
-  const oscRef = useRef<OscillatorNode | null>(null)
   const timerRef = useRef<number | null>(null)
   const [playing, setPlaying] = useState(false)
+  const [playError, setPlayError] = useState('')
 
   const bars = useMemo(() => buildWaveformAmplitudes(seed || 'voice_default'), [seed])
+  const resolvedUrl = resolveMediaUrl(audioUrl)
+  const isDirectPlayableUrl = Boolean(audioUrl && isRenderableMediaUrl(audioUrl) && resolvedUrl)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -69,16 +70,6 @@ export function WaveformPreview({ seed, audioUrl, durationMs = 2400 }: WaveformP
       audioRef.current.pause()
       audioRef.current = null
     }
-    try {
-      oscRef.current?.stop()
-    } catch {
-      // ignore stopped oscillator
-    }
-    oscRef.current = null
-    if (ctxRef.current) {
-      void ctxRef.current.close().catch(() => {})
-      ctxRef.current = null
-    }
     setPlaying(false)
   }
 
@@ -89,55 +80,31 @@ export function WaveformPreview({ seed, audioUrl, durationMs = 2400 }: WaveformP
       stopPlayback()
       return
     }
-    setPlaying(true)
-
-    const resolvedUrl = resolveMediaUrl(audioUrl)
-    const isDirectPlayableUrl = isRenderableMediaUrl(audioUrl) && Boolean(resolvedUrl)
-
-    if (isDirectPlayableUrl && typeof Audio !== 'undefined') {
-      const audio = new Audio(resolvedUrl)
-      audio.crossOrigin = 'use-credentials'
-      audioRef.current = audio
-      audio.onended = () => setPlaying(false)
-      void audio.play().catch(() => {
-        setPlaying(false)
-      })
+    if (!isDirectPlayableUrl || typeof Audio === 'undefined') {
+      setPlayError(t('暂无可播放音频，请先合成配音'))
       return
     }
-
-    const AudioCtx =
-      typeof globalThis !== 'undefined'
-        ? (globalThis as { AudioContext?: typeof AudioContext }).AudioContext
-        : undefined
-    if (AudioCtx) {
-      try {
-        const audioCtx = new AudioCtx()
-        const osc = audioCtx.createOscillator()
-        const gain = audioCtx.createGain()
-        osc.type = 'triangle'
-        osc.frequency.value = 330
-        gain.gain.value = 0.04
-        osc.connect(gain)
-        gain.connect(audioCtx.destination)
-        osc.start()
-        ctxRef.current = audioCtx
-        oscRef.current = osc
-      } catch {
-        // ignore audio hardware errors in constrained headless environments
-      }
+    setPlayError('')
+    setPlaying(true)
+    const audio = new Audio(resolvedUrl)
+    audio.crossOrigin = 'use-credentials'
+    audioRef.current = audio
+    audio.onended = () => setPlaying(false)
+    audio.onerror = () => {
+      setPlaying(false)
+      setPlayError(t('音频加载失败'))
     }
-
-    if (typeof window !== 'undefined') {
-      timerRef.current = window.setTimeout(() => {
-        stopPlayback()
-      }, Math.min(3000, Math.max(600, durationMs)))
-    }
+    void audio.play().catch(() => {
+      setPlaying(false)
+      setPlayError(t('浏览器阻止播放或音频格式不可用'))
+    })
   }
 
   return (
     <div
       style={{
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         gap: 10,
         padding: '6px 8px',
@@ -151,11 +118,21 @@ export function WaveformPreview({ seed, audioUrl, durationMs = 2400 }: WaveformP
         data-testid="audio-waveform-canvas"
         width={320}
         height={44}
-        style={{ width: 240, height: 34, display: 'block' }}
+        style={{ width: 220, height: 34, display: 'block' }}
       />
-      <StudioButton size="small" onClick={togglePlayback}>
+      <StudioButton size="small" disabled={!isDirectPlayableUrl} onClick={togglePlayback}>
         {playing ? t('停止试听') : t('试听波形')}
       </StudioButton>
+      {!isDirectPlayableUrl && (
+        <span style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
+          {t('待合成真实音频后可试听')}
+        </span>
+      )}
+      {playError && (
+        <span style={{ fontSize: 11, color: 'var(--studio-danger)' }}>
+          {playError}
+        </span>
+      )}
     </div>
   )
 }

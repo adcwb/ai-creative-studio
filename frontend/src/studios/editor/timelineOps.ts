@@ -117,6 +117,7 @@ export function duplicateClipInTrack(
     if (tr.id !== trackId) return tr
     const target = tr.clips.find((c) => c.id === clipId)
     if (!target) return tr
+    const trackMaxEnd = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
     copyId = `${target.id}_dup${idSuffix}`
     changed = true
     return {
@@ -127,7 +128,7 @@ export function duplicateClipInTrack(
           ...target,
           id: copyId,
           label: `${target.label} 副本`,
-          start_ms: target.start_ms + target.duration_ms,
+          start_ms: Math.max(target.start_ms + target.duration_ms, trackMaxEnd),
           transition: target.transition ? { ...target.transition } : undefined,
         },
       ],

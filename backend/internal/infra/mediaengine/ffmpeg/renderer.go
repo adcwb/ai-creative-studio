@@ -2,10 +2,21 @@ package ffmpeg
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 )
+
+func isStillImageURL(raw string) bool {
+	clean := strings.ToLower(strings.Split(strings.TrimSpace(raw), "?")[0])
+	switch path.Ext(clean) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp":
+		return true
+	default:
+		return false
+	}
+}
 
 type RenderPlan struct {
 	Args               []string `json:"args"`
@@ -45,11 +56,19 @@ func BuildRenderPlan(proj editor.Project, outputPath string) (*RenderPlan, error
 			if tr.Kind == editor.TrackSubtitle || strings.TrimSpace(clip.MediaURL) == "" {
 				continue
 			}
-			args = append(args,
-				"-ss", fmt.Sprintf("%.3f", float64(clip.TrimInMS)/1000.0),
-				"-t", fmt.Sprintf("%.3f", float64(clip.DurationMS)/1000.0),
-				"-i", clip.MediaURL,
-			)
+			if tr.Kind == editor.TrackVideo && isStillImageURL(clip.MediaURL) {
+				args = append(args,
+					"-loop", "1",
+					"-t", fmt.Sprintf("%.3f", float64(clip.DurationMS)/1000.0),
+					"-i", clip.MediaURL,
+				)
+			} else {
+				args = append(args,
+					"-ss", fmt.Sprintf("%.3f", float64(clip.TrimInMS)/1000.0),
+					"-t", fmt.Sprintf("%.3f", float64(clip.DurationMS)/1000.0),
+					"-i", clip.MediaURL,
+				)
+			}
 			switch tr.Kind {
 			case editor.TrackVideo:
 				filters = append(filters, fmt.Sprintf("[%d:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d[v%d]",

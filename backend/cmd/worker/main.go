@@ -111,8 +111,10 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 		if latencyMS <= 0 {
 			latencyMS = 42
 		}
+		completeCtx, completeCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer completeCancel()
 		if execErr != nil {
-			completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+			completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 				TaskID:       task.ID,
 				LeaseToken:   leaseToken,
 				Succeeded:    false,
@@ -127,7 +129,7 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 			return true, completeErr
 		}
 		if res != nil {
-			completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+			completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 				TaskID:     task.ID,
 				LeaseToken: leaseToken,
 				Succeeded:  true,
@@ -144,7 +146,9 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 		}
 	}
 
-	completeErr := store.CompleteTask(ctx, catalogapp.CompleteTaskInput{
+	stubCompleteCtx, stubCompleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer stubCompleteCancel()
+	completeErr := store.CompleteTask(stubCompleteCtx, catalogapp.CompleteTaskInput{
 		TaskID:     task.ID,
 		LeaseToken: leaseToken,
 		Succeeded:  true,
@@ -266,7 +270,14 @@ func run(parent context.Context) (resultErr error) {
 		}
 		return netguard.ValidateOutboundEndpoint(req.URL.String())
 	}}
-	executor := buildLiveTaskExecutorWithStore(catalogService, imageHTTPClient, blobStore, blobBackend)
+	executor := buildLiveTaskExecutorWithDeps(
+		catalogService,
+		imageHTTPClient,
+		blobStore,
+		blobBackend,
+		postgres.NewAudioRepo(pool),
+		postgres.NewEditorRepo(pool),
+	)
 
 	component = "serve"
 	slog.Info("durable worker ready with Phase 2 task claim & lease recovery loop", "concurrency", concurrency)
@@ -283,7 +294,7 @@ func run(parent context.Context) (resultErr error) {
 				case <-ctx.Done():
 					return
 				case <-pollTicker.C:
-					claimCtx, cancel := context.WithTimeout(ctx, 210*time.Second)
+					claimCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 					worked, claimErr := processNextTaskWithExecutor(claimCtx, catalogRepo, executor, time.Now().UTC())
 					cancel()
 					if claimErr != nil {
@@ -393,8 +404,26 @@ func buildLiveTaskExecutorWithStore(
 	blobStore blob.Store,
 	blobBackend string,
 ) TaskExecutor {
+	return buildLiveTaskExecutorWithDeps(resolver, httpClient, blobStore, blobBackend, nil, nil)
+}
+
+func buildLiveTaskExecutorWithDeps(
+	resolver slotExecutionResolver,
+	httpClient *http.Client,
+	blobStore blob.Store,
+	blobBackend string,
+	audioStore dubbingProjectStore,
+	editorStore editorProjectStore,
+) TaskExecutor {
 	return func(ctx context.Context, task *catalog.Task) (map[string]any, int, error) {
-		if resolver == nil || task == nil {
+		if task == nil {
+			return nil, 0, nil
+		}
+		extra := taskPayloadExtra(task.Payload)
+		if task.SlotCode == "editor.render_mp4" {
+			return executeEditorRenderMP4(ctx, httpClient, blobStore, blobBackend, editorStore, task, extra)
+		}
+		if resolver == nil {
 			return nil, 0, nil
 		}
 		if isPromptEnhanceSlotCode(task.SlotCode) {
@@ -436,28 +465,32 @@ func buildLiveTaskExecutorWithStore(
 
 		slotLooksLikeImage := isImageGenerationSlotCode(task.SlotCode)
 		slotLooksLikeVideo := isVideoGenerationSlotCode(task.SlotCode)
-		extra := taskPayloadExtra(task.Payload)
-		shotVoice := task.SlotCode == "audio.tts_clone" && extra["kind"] == "audio"
+		shotVoice := task.SlotCode == "audio.tts_clone"
 		execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 		if err != nil {
 			if slotLooksLikeImage {
 				return nil, 1, fmt.Errorf("图像任务无法解析模型配置: %w", err)
 			}
 			if slotLooksLikeVideo || shotVoice {
-				return nil, 1, fmt.Errorf("视频任务无法解析模型配置: %w", err)
+				return nil, 1, fmt.Errorf("媒体生成任务无法解析模型配置: %w", err)
 			}
 			return nil, 0, nil
 		}
 		if execSlot == nil {
 			if slotLooksLikeVideo || shotVoice {
-				return nil, 1, errors.New("视频生成槽位未绑定可用模型，无法生成视频产物")
+				return nil, 1, errors.New("生成槽位未绑定可用模型，无法生成媒体产物")
 			}
 			return nil, 0, nil
 		}
 		mod := execSlot.Capability.Modality
 		isVideoTask := mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo
-		if isVideoTask && !strings.HasPrefix(execSlot.Model.ModelCode, "wan3.0-video") {
-			return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 视频模型")
+		if isVideoTask {
+			lowerVideoModel := strings.ToLower(strings.TrimSpace(execSlot.Model.ModelCode))
+			if !strings.HasPrefix(lowerVideoModel, "wan3.0-video") &&
+				!strings.HasPrefix(lowerVideoModel, "happywan") &&
+				!strings.HasPrefix(lowerVideoModel, "happyhorse") {
+				return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型")
+			}
 		}
 		var isImageTask bool
 		switch mod {
@@ -525,6 +558,27 @@ func buildLiveTaskExecutorWithStore(
 				return nil, int(time.Since(started).Milliseconds()), err
 			}
 			storedURL := "/api/v1/media/" + media.Key
+			if shotVoice && audioStore != nil {
+				dubProjID, _ := extra["dubbing_project_id"].(string)
+				lineID, _ := extra["line_id"].(string)
+				if strings.TrimSpace(dubProjID) != "" && strings.TrimSpace(lineID) != "" {
+					if dubProj, getErr := audioStore.GetDubbingProject(ctx, dubProjID); getErr == nil && dubProj != nil {
+						changed := false
+						for i := range dubProj.Lines {
+							if dubProj.Lines[i].ID == lineID {
+								dubProj.Lines[i].OutputURL = storedURL
+								dubProj.Lines[i].OutputTaskID = task.ID
+								changed = true
+								break
+							}
+						}
+						if changed {
+							dubProj.UpdatedAt = time.Now().UTC()
+							_, _ = audioStore.UpdateDubbingProject(ctx, *dubProj)
+						}
+					}
+				}
+			}
 			return map[string]any{"media_url": storedURL, "output_url": storedURL, "model_code": execSlot.Model.ModelCode, "storage_key": media.Key, "storage_backend": blobBackend}, int(time.Since(started).Milliseconds()), nil
 		}
 		var res *providers.ImageGenResult

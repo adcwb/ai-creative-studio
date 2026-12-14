@@ -785,6 +785,36 @@ const messages: Record<string, string> = {
   '独奏': 'Solo',
   '解锁': 'Unlock',
   '锁定': 'Lock',
+  '配音合成完成': 'Dubbing synthesis complete',
+  '配音台词': 'Dubbing Line',
+  '已保存音频至企业素材库': 'Saved audio to Asset Library',
+  '音频已就绪': 'Audio Ready',
+  '下载音频': 'Download Audio',
+  '暂无可播放音频，请先合成配音': 'No playable audio yet; synthesize dubbing first',
+  '音频加载失败': 'Failed to load audio',
+  '浏览器阻止播放或音频格式不可用': 'Playback blocked by browser or unsupported audio format',
+  '待合成真实音频后可试听': 'Preview available after audio synthesis',
+  '已插入资产节点': 'Inserted asset node',
+  '加载画板中…': 'Loading boards…',
+  '旧版占位地址不可直接渲染，请先选择或填写有效底图':
+    'Legacy placeholder URL cannot be rendered; select or enter a valid base image first',
+  'MP4 成片渲染完成，可直接预览或下载': 'MP4 render complete and ready to preview or download',
+  '已切换工程画幅': 'Switched project aspect preset',
+  '已将资产插入时间轴': 'Inserted asset into timeline',
+  '当前工程缺少匹配的轨道，请先新建轨道': 'No matching track in this project; create one first',
+  '工程画幅规格': 'Project Aspect Preset',
+  '下载 MP4': 'Download MP4',
+  '从企业素材库选取': 'Select from Asset Library',
+  '选择已保存资产填充片段媒体': 'Pick saved asset for clip media',
+  '片段媒体地址': 'Clip Media URL',
+  '粘贴 /api/v1/media/... 或从左侧资产抽屉插入引用':
+    'Paste /api/v1/media/... or insert reference from Asset Drawer',
+  '参考图上限为': 'Reference image limit is',
+  '已存在该参考图': 'Reference image already added',
+  '加载模型槽位中…': 'Loading model slots…',
+  '图像生成完成后才可送入无限画布': 'Image must finish generating before sending to canvas',
+  '可先推送分镜画面至剪辑台粗剪，视频生成后可再更新。':
+    'You can push storyboard frames to the editor for rough cut first and update after video generation.',
 }
 
 export default messages

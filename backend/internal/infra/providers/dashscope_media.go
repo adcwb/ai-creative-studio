@@ -115,12 +115,29 @@ func dashScopeJob(ctx context.Context, client *http.Client, provider catalog.Pro
 	}
 }
 
+func isMaskedEditCompatibleModel(model string) bool {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	return lower == "wanx2.1-imageedit" || strings.HasPrefix(lower, "qwen-image") || strings.HasPrefix(lower, "wan2.7-image")
+}
+
 func GenerateMaskedImage(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest) (*ImageGenResult, error) {
-	if model != "wanx2.1-imageedit" {
-		return nil, fmt.Errorf("模型 %s 未接入蒙版编辑协议，请为 canvas.image_inpaint 绑定 wanx2.1-imageedit", model)
+	if !isMaskedEditCompatibleModel(model) {
+		return nil, fmt.Errorf("模型 %s 未接入蒙版编辑协议，请为 canvas.image_inpaint 绑定 wanx2.1-imageedit、qwen-image 或 wan2.7-image 模型", model)
 	}
 	if len(req.ReferenceURLs) != 1 || !strings.HasPrefix(req.MaskData, "data:image/png;base64,") {
 		return nil, errors.New("局部重绘需要一张原图和 PNG 蒙版")
+	}
+	if strings.ToLower(strings.TrimSpace(model)) != "wanx2.1-imageedit" {
+		editReq := req
+		editReq.ReferenceURLs = []string{req.ReferenceURLs[0], req.MaskData}
+		editReq.MaskData = ""
+		editReq.Prompt = "请基于第一张原图，仅对第二张蒙版图中白色区域进行局部重绘，保持其余区域完全不变：" + strings.TrimSpace(req.Prompt)
+		res, err := GenerateImage(ctx, client, provider, key, model, editReq)
+		if err != nil {
+			return nil, err
+		}
+		res.Mode = "dashscope_multimodal_inpaint"
+		return res, nil
 	}
 	out, err := dashScopeJob(ctx, client, provider, key, "services/aigc/image2image/image-synthesis", map[string]any{
 		"model": model,
@@ -139,9 +156,16 @@ func GenerateMaskedImage(ctx context.Context, client *http.Client, provider cata
 	return &ImageGenResult{MediaURL: out.Output.Results[0].URL, Mode: "dashscope_masked_edit"}, nil
 }
 
+func isSupportedVideoModel(model string) bool {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(lower, "wan3.0-video") ||
+		strings.HasPrefix(lower, "happywan") ||
+		strings.HasPrefix(lower, "happyhorse")
+}
+
 func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, seconds int, firstFrame bool) (string, error) {
-	if !strings.HasPrefix(model, "wan3.0-video") {
-		return "", fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 视频模型", model)
+	if !isSupportedVideoModel(model) {
+		return "", fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型", model)
 	}
 	input := map[string]any{"prompt": req.Prompt}
 	media := make([]map[string]string, 0, len(req.ReferenceURLs))
@@ -177,11 +201,28 @@ func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalo
 	return out.Output.VideoURL, nil
 }
 
+func normalizeDashScopeVoice(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "", "voice_brand_warm":
+		return "Cherry"
+	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
+		return "Ethan"
+	default:
+		if strings.HasPrefix(trimmed, "voice_") || strings.HasPrefix(trimmed, "voc_") {
+			return "Cherry"
+		}
+		return trimmed
+	}
+}
+
 func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (string, error) {
+	resolvedVoice := normalizeDashScopeVoice(voice)
 	endpoint := "services/audio/tts/SpeechSynthesizer"
-	input := map[string]any{"text": text, "voice": voice, "format": "mp3"}
+	input := map[string]any{"text": text, "voice": resolvedVoice, "format": "mp3"}
+	isQwenAudioTTS := strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-")
 	switch {
-	case strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-"):
+	case isQwenAudioTTS:
 	case strings.HasPrefix(model, "qwen3-tts-"):
 		endpoint = "services/aigc/multimodal-generation/generation"
 		delete(input, "format")
@@ -189,6 +230,12 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 		return "", fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
 	}
 	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, map[string]any{"model": model, "input": input}, false)
+	if err != nil && isQwenAudioTTS {
+		fallbackInput := map[string]any{"text": text, "voice": resolvedVoice}
+		if fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false); fbErr == nil && fbOut.Output.Audio.URL != "" {
+			return fbOut.Output.Audio.URL, nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}

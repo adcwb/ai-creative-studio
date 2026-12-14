@@ -347,7 +347,7 @@ export function StudioShell() {
       )}
 
       {tasksOpen && (
-        <StudioDialog title={t('异步任务中心')} onClose={() => setTasksOpen(false)} width={640}>
+        <StudioDialog title={t('异步任务中心')} onClose={() => setTasksOpen(false)} width={820}>
           <div className="studio-dialog-body">
             <TaskCenterPanel />
           </div>

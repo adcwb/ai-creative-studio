@@ -130,7 +130,7 @@ export function TaskCenterPanel() {
           rowKey="id"
           size="small"
           pagination={{ pageSize: 8, showSizeChanger: true, pageSizeOptions: ['8', '15', '30'], size: 'small' }}
-          scroll={{ x: 640, y: 400 }}
+          scroll={{ x: 720, y: 400 }}
           dataSource={filteredData}
           columns={[
             {
@@ -161,6 +161,7 @@ export function TaskCenterPanel() {
               title: t('操作'),
               key: 'actions',
               width: 140,
+              fixed: 'right',
               render: (_, r) => {
                 const isActive =
                   r.status === 'queued' || r.status === 'leased' || r.status === 'running'

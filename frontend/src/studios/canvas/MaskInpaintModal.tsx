@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent } from 'react'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
+import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
 import { StudioTextArea } from '../../design-system/components/StudioInput'
 import { StudioTag } from '../../design-system/components/StudioTag'
@@ -11,6 +12,7 @@ interface MaskInpaintModalProps {
   imageUrl?: string
   defaultPrompt?: string
   busy?: boolean
+  error?: unknown
   onClose: () => void
   onSubmit: (input: { prompt: string; maskData: string }) => Promise<void>
 }
@@ -23,6 +25,7 @@ export function MaskInpaintModal({
   imageUrl = '',
   defaultPrompt = '',
   busy = false,
+  error,
   onClose,
   onSubmit,
 }: MaskInpaintModalProps) {
@@ -173,6 +176,8 @@ export function MaskInpaintModal({
         {(!isRenderableImage || imageError) && <div role="alert">
           {t('无法载入符合蒙版模型要求的原图，宽高均需为 512–4096 像素。')}
         </div>}
+
+        {error ? <StudioError error={error} /> : null}
 
         <StudioField label={t('重绘提示词')}>
           {(props) => (

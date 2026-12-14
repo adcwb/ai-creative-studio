@@ -89,6 +89,17 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
     }
   }, [studioDomain])
 
+  const effectiveSlotCode = useMemo(
+    () =>
+      selectedSpecPreset.slotCode &&
+      slots.some((s) => s.binding.slot_code === selectedSpecPreset.slotCode)
+        ? selectedSpecPreset.slotCode
+        : selectedSlotCode,
+    [selectedSlotCode, selectedSpecPreset.slotCode, slots],
+  )
+  const effectiveAspect = selectedSpecPreset.aspectRatio || selectedAspect
+  const effectiveRes = selectedSpecPreset.resolution || selectedRes
+
   const domainSlots = useMemo(
     () => slots.filter((s) => matchesStudioDomain(s, studioDomain)),
     [slots, studioDomain],
@@ -101,12 +112,12 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
 
   const activeSlot = useMemo(
     () =>
-      visibleSlots.find((s) => s.binding.slot_code === selectedSlotCode) ??
-      slots.find((s) => s.binding.slot_code === selectedSlotCode) ??
+      visibleSlots.find((s) => s.binding.slot_code === effectiveSlotCode) ??
+      slots.find((s) => s.binding.slot_code === effectiveSlotCode) ??
       visibleSlots[0] ??
       slots[0] ??
       null,
-    [selectedSlotCode, slots, visibleSlots],
+    [effectiveSlotCode, slots, visibleSlots],
   )
   const spec = activeSlot?.primary?.capability_spec
   const candidateCount =
@@ -122,8 +133,8 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
         provider: activeSlot.provider_code,
         model: activeSlot.model_code,
         selected_preset: {
-          aspectRatio: selectedAspect || undefined,
-          resolution: selectedRes || undefined,
+          aspectRatio: effectiveAspect || undefined,
+          resolution: effectiveRes || undefined,
           durationSec: selectedDur,
         },
         capability_spec: spec ?? {},
@@ -249,9 +260,12 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
             onChange={(code) => {
               setSelectedSlotCode(code)
               const next = slots.find((s) => s.binding.slot_code === code)?.primary?.capability_spec
-              setSelectedAspect(next?.aspectRatios?.[0] ?? '')
-              setSelectedRes(next?.resolutions?.[0] ?? '')
+              const nextAspect = next?.aspectRatios?.[0] ?? ''
+              const nextRes = next?.resolutions?.[0] ?? ''
+              setSelectedAspect(nextAspect)
+              setSelectedRes(nextRes)
               setSelectedDur(next?.durations?.[0])
+              setSelectedSpecPreset({ slotCode: code, aspectRatio: nextAspect, resolution: nextRes })
             }}
           />
 
@@ -300,8 +314,8 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
               <StudioButton
                 key={ratio}
                 size="small"
-                variant={selectedAspect === ratio ? 'primary' : 'default'}
-                active={selectedAspect === ratio}
+                variant={effectiveAspect === ratio ? 'primary' : 'default'}
+                active={effectiveAspect === ratio}
                 onClick={() => {
                   setSelectedAspect(ratio)
                   setSelectedSpecPreset({ aspectRatio: ratio })
@@ -324,8 +338,8 @@ export function CapabilityInspector({ studioDomain }: { studioDomain: string }) 
               <StudioButton
                 key={res}
                 size="small"
-                variant={selectedRes === res ? 'primary' : 'default'}
-                active={selectedRes === res}
+                variant={effectiveRes === res ? 'primary' : 'default'}
+                active={effectiveRes === res}
                 onClick={() => {
                   setSelectedRes(res)
                   setSelectedSpecPreset({ resolution: res })

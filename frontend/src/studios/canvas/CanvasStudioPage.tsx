@@ -24,6 +24,7 @@ import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
 import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
+import { StudioSkeleton } from '../../design-system/components/StudioSkeleton'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useStudioTheme } from '../../design-system/themeContext'
 import { useI18n } from '../../i18n'
@@ -158,6 +159,7 @@ export function CanvasStudioPage() {
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [boards, setBoards] = useState<CanvasBoard[]>([])
+  const [boardsLoaded, setBoardsLoaded] = useState(false)
   const [activeBoardId, setActiveBoardId] = useState<string>('')
   const [newBoardTitle, setNewBoardTitle] = useState('')
   const [backendNodes, setBackendNodes] = useState<CanvasNode[]>([])
@@ -187,8 +189,10 @@ export function CanvasStudioPage() {
   const [editingPosterNode, setEditingPosterNode] = useState<CanvasNode | null>(null)
   const [draftPosterBaseUrl, setDraftPosterBaseUrl] = useState('')
   const [draftLayers, setDraftLayers] = useState<PosterLayer[]>([])
+  const [posterModalError, setPosterModalError] = useState<unknown>(null)
   const [exportPkg, setExportPkg] = useState<LayeredExportPackage | null>(null)
   const [inpaintingNode, setInpaintingNode] = useState<CanvasNode | null>(null)
+  const [inpaintError, setInpaintError] = useState<unknown>(null)
 
   const mountedRef = useRef(true)
   const nodesRef = useRef<CanvasNode[]>([])
@@ -265,7 +269,7 @@ export function CanvasStudioPage() {
   const commonMaxRefImages = useMemo(() => {
     if (activeCompareSlots.length === 0) return 0
     return Math.min(
-      ...activeCompareSlots.map((s) => s.primary?.capability_spec.maxReferenceImages ?? 0),
+      ...activeCompareSlots.map((s) => s.primary?.capability_spec.maxReferenceImages ?? 4),
     )
   }, [activeCompareSlots])
 
@@ -419,6 +423,7 @@ export function CanvasStudioPage() {
     setEditingPosterNode(target)
     setDraftPosterBaseUrl(String(target.data_json?.original_asset_url ?? ''))
     setDraftLayers(rawLayers.map((l) => ({ ...l })))
+    setPosterModalError(null)
   }, [])
 
   const handleUpdateNodeData = useCallback(async (nodeId: string, patch: Record<string, unknown>) => {
@@ -534,13 +539,16 @@ export function CanvasStudioPage() {
     boardSeqRef.current += 1
 
     setBoards([])
+    setBoardsLoaded(false)
     setActiveBoardId('')
     syncFlowNodes([])
     setBackendEdges([])
     setSelectedEdgeIds(new Set())
     setKeyboardSource(null)
     setEditingPosterNode(null)
+    setPosterModalError(null)
     setInpaintingNode(null)
+    setInpaintError(null)
     setExportPkg(null)
     setNotice('')
     setError(null)
@@ -549,6 +557,7 @@ export function CanvasStudioPage() {
       .then((items) => {
         if (!mountedRef.current || seq !== workspaceSeqRef.current) return
         setBoards(items)
+        setBoardsLoaded(true)
         const matched = requestedBoardId ? items.find((item) => item.id === requestedBoardId) : undefined
         const nextId = matched?.id ?? items[0]?.id ?? ''
         setActiveBoardId(nextId)
@@ -557,7 +566,10 @@ export function CanvasStudioPage() {
         }
       })
       .catch((err) => {
-        if (mountedRef.current && seq === workspaceSeqRef.current) setError(err)
+        if (mountedRef.current && seq === workspaceSeqRef.current) {
+          setBoardsLoaded(true)
+          setError(err)
+        }
       })
   }, [loadSnapshot, requestedBoardId, syncFlowNodes, workspaceId])
 
@@ -595,7 +607,7 @@ export function CanvasStudioPage() {
     if (!activeBoardId || !inpaintingNode) return
     const boardId = activeBoardId
     setBusy(true)
-    setError(null)
+    setInpaintError(null)
     try {
       const res = await triggerCanvasInpaintOrCutout(boardId, inpaintingNode.id, {
         mode: 'inpaint',
@@ -611,7 +623,7 @@ export function CanvasStudioPage() {
       setNotice(`${t('已提交局部处理任务')}: ${res.task_id}`)
       setInpaintingNode(null)
     } catch (err) {
-      setError(err)
+      setInpaintError(err)
     } finally {
       setBusy(false)
     }
@@ -670,14 +682,69 @@ export function CanvasStudioPage() {
     } catch (err) {
       if (mountedRef.current && startWsSeq === workspaceSeqRef.current) setError(err)
     } finally {
-      if (mountedRef.current && startWsSeq === workspaceSeqRef.current) setBusy(false)
+      if (mountedRef.current) setBusy(false)
     }
   }
+
+  const computeNextNodePosition = useCallback((existing: CanvasNode[], width = 300, height = 240) => {
+    const overlaps = (x: number, y: number) =>
+      existing.some((n) => {
+        const nw = n.width > 0 ? n.width : 300
+        const nh = n.height > 0 ? n.height : 240
+        return x < n.pos_x + nw + 24 && x + width + 24 > n.pos_x && y < n.pos_y + nh + 24 && y + height + 24 > n.pos_y
+      })
+    let x = 80
+    let y = 80
+    for (let idx = 0; idx < 24; idx += 1) {
+      if (!overlaps(x, y)) return { x, y }
+      x += 340
+      if (idx % 4 === 3) {
+        x = 80
+        y += 280
+      }
+    }
+    return { x: 80 + (existing.length % 4) * 340, y: 80 + Math.floor(existing.length / 4) * 280 }
+  }, [])
+
+  useEffect(() => {
+    const onInsertAsset = (event: Event) => {
+      const asset = (event as CustomEvent<StudioAssetItem>).detail
+      const boardId = activeBoardIdRef.current
+      if (!asset?.media_url || !boardId) return
+      const pos = computeNextNodePosition(nodesRef.current, 320, 280)
+      void createCanvasNode(boardId, {
+        node_type: 'image_artboard',
+        title: asset.name,
+        pos_x: pos.x,
+        pos_y: pos.y,
+        width: 320,
+        height: 280,
+        data_json: {
+          asset_id: asset.id,
+          asset_name: asset.name,
+          asset_url: asset.media_url,
+          image_url: asset.media_url,
+          asset_version: asset.locked_version,
+        },
+      })
+        .then((created) => {
+          if (mountedRef.current && activeBoardIdRef.current === boardId) {
+            syncFlowNodes([...nodesRef.current, created])
+            setNotice(`${t('已插入资产节点')}: ${asset.name}`)
+          }
+        })
+        .catch((err) => {
+          if (mountedRef.current) setError(err)
+        })
+    }
+    window.addEventListener('studio-asset-insert', onInsertAsset)
+    return () => window.removeEventListener('studio-asset-insert', onInsertAsset)
+  }, [computeNextNodePosition, syncFlowNodes, t])
 
   const handleAddNode = async (nodeType: CanvasNodeType) => {
     if (!activeBoardId) return
     setError(null)
-    const offset = backendNodes.length * 40
+    const pos = computeNextNodePosition(backendNodes)
     const firstArtboardUrl =
       backendNodes
         .filter((n) => n.node_type === 'image_artboard')
@@ -709,8 +776,8 @@ export function CanvasStudioPage() {
     try {
       const created = await createCanvasNode(activeBoardId, {
         node_type: nodeType,
-        pos_x: 80 + offset,
-        pos_y: 80 + (offset % 160),
+        pos_x: pos.x,
+        pos_y: pos.y,
         data_json: defaultData,
       })
       syncFlowNodes([...backendNodes, created])
@@ -954,9 +1021,10 @@ export function CanvasStudioPage() {
       }
       const updated = await replacePosterLayers(activeBoardId, editingPosterNode.id, draftLayers)
       syncFlowNodes(backendNodes.map((n) => (n.id === updated.id ? updated : n)))
+      setPosterModalError(null)
       setEditingPosterNode(null)
     } catch (err) {
-      setError(err)
+      setPosterModalError(err)
     } finally {
       setBusy(false)
     }
@@ -975,7 +1043,7 @@ export function CanvasStudioPage() {
 
   const handleDownloadPosterPng = async () => {
     if (!editingPosterNode) return
-    setError(null)
+    setPosterModalError(null)
     setExportingPng(true)
     try {
       const sortedLayers = [...draftLayers].sort((a, b) => a.z_index - b.z_index)
@@ -1030,7 +1098,7 @@ export function CanvasStudioPage() {
       }
       setNotice(`${t('已导出合成海报 PNG')}: poster-${editingPosterNode.id}.png`)
     } catch (err) {
-      setError(err)
+      setPosterModalError(err)
     } finally {
       setExportingPng(false)
     }
@@ -1062,7 +1130,7 @@ export function CanvasStudioPage() {
           <StudioSelect
             value={activeBoardId}
             aria-label={t('选择画板')}
-            placeholder={t('暂无画板，请先新建')}
+            placeholder={boardsLoaded ? t('暂无画板，请先新建') : t('加载画板中…')}
             options={boards.map((b) => ({ label: b.title, value: b.id }))}
             onChange={(id) => {
               setSelectedEdgeIds(new Set())
@@ -1196,7 +1264,11 @@ export function CanvasStudioPage() {
         onDragLeave={() => setDropActive(false)}
         onDrop={(e) => void handleDrop(e)}
       >
-        {!activeBoardId ? (
+        {!boardsLoaded ? (
+          <div style={{ padding: 48 }}>
+            <StudioSkeleton shape="card" rows={4} />
+          </div>
+        ) : !activeBoardId ? (
           <div style={{ padding: 48 }}>
             <StudioEmpty
               title={t('暂无画板')}
@@ -1286,14 +1358,24 @@ export function CanvasStudioPage() {
       {editingPosterNode && (
         <StudioDialog
           title={t('海报非破坏性分层编辑器')}
-          onClose={() => setEditingPosterNode(null)}
+          onClose={() => {
+            setPosterModalError(null)
+            setEditingPosterNode(null)
+          }}
           busy={busy}
           width={680}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <StudioTag tone="success">
-              {`${t('已锁定原始底图（不破坏像素）')}: ${draftPosterBaseUrl || t('未设置')}`}
-            </StudioTag>
+            {posterModalError ? <StudioError error={posterModalError} /> : null}
+            {isLegacyS3Url(draftPosterBaseUrl) ? (
+              <StudioTag tone="warning">
+                {`${t('旧版占位地址不可直接渲染，请先选择或填写有效底图')}: ${draftPosterBaseUrl}`}
+              </StudioTag>
+            ) : (
+              <StudioTag tone="success">
+                {`${t('已锁定原始底图（不破坏像素）')}: ${draftPosterBaseUrl || t('未设置')}`}
+              </StudioTag>
+            )}
             {boardImageCandidates.length > 0 && (
               <StudioField label={t('从当前画板选择底图')}>
                 {(props) => (
@@ -1457,7 +1539,11 @@ export function CanvasStudioPage() {
           )}
           defaultPrompt={prompt}
           busy={busy}
-          onClose={() => setInpaintingNode(null)}
+          error={inpaintError}
+          onClose={() => {
+            setInpaintError(null)
+            setInpaintingNode(null)
+          }}
           onSubmit={handleSubmitMaskInpaint}
         />
       )}

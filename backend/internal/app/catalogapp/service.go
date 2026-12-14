@@ -590,6 +590,16 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 			Resolutions: []string{"480P", "720P", "1080P"}, Durations: durations,
 			MaxReferenceImages: 10, SupportsFirstLastFrame: true, MaxPromptChars: 4000,
 		}
+	case strings.HasPrefix(lower, "happywan") || strings.HasPrefix(lower, "happyhorse"):
+		return catalog.ModalityVideoGeneration, catalog.CapabilitySpec{
+			Modality:               catalog.ModalityVideoGeneration,
+			AspectRatios:           []string{"16:9", "9:16", "1:1"},
+			Resolutions:            []string{"720P", "1080P"},
+			Durations:              []int{5, 10},
+			MaxReferenceImages:     4,
+			SupportsFirstLastFrame: true,
+			MaxPromptChars:         4000,
+		}
 	case proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolKlingVideo ||
 		containsAny("video", "sora", "veo", "kling", "minimax-video", "i2v", "t2v") ||
 		(containsAny("wan2") && !containsAny("image")):
@@ -601,18 +611,19 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 		}
 	case strings.HasPrefix(lower, "qwen-image-3.0"):
 		return catalog.ModalityImageGeneration, catalog.CapabilitySpec{
-			Modality: catalog.ModalityImageGeneration, AspectRatios: []string{"1:1", "16:9", "9:16", "4:3", "3:4"},
-			Resolutions: []string{"1K", "2K"}, MaxReferenceImages: 3, MaxPromptChars: 4000,
+			Modality: catalog.ModalityImageGeneration, AspectRatios: []string{"1:1", "16:9", "9:16", "4:3", "3:4", "2:3"},
+			Resolutions: []string{"1K", "2K"}, MaxReferenceImages: 4, MaxPromptChars: 4000,
 		}
 	case proto == catalog.ProtocolComfyUIHTTP || proto == catalog.ProtocolArkVisual ||
 		containsAny("image", "flux", "wanx", "dall-e", "imagen", "sdxl", "sd_", "seedream", "midjourney", "qwen-image", ".safetensors"):
 		return catalog.ModalityImageGeneration, catalog.CapabilitySpec{
-			Modality:       catalog.ModalityImageGeneration,
-			AspectRatios:   []string{"1:1", "16:9", "9:16"},
-			Resolutions:    []string{"1K", "2K"},
-			MaxPromptChars: 4000,
+			Modality:           catalog.ModalityImageGeneration,
+			AspectRatios:       []string{"1:1", "16:9", "9:16", "4:3", "3:4", "2:3"},
+			Resolutions:        []string{"1K", "2K"},
+			MaxReferenceImages: 4,
+			MaxPromptChars:     4000,
 		}
-	case containsAny("tts", "cosyvoice", "speech", "voice"):
+	case containsAny("tts", "cosyvoice", "speech", "voice", "realtime"):
 		return catalog.ModalityAudioTTS, catalog.CapabilitySpec{
 			Modality:       catalog.ModalityAudioTTS,
 			MaxPromptChars: 4000,
@@ -1102,8 +1113,9 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		if err != nil {
 			return nil, nil, in.Params, err
 		}
-		if model.ModelCode != "wanx2.1-imageedit" {
-			return nil, nil, in.Params, catalog.ErrCapabilityViolation("requires_inpaint_mask", "当前绑定模型未接入蒙版编辑协议，请将 canvas.image_inpaint 绑定到 wanx2.1-imageedit 的 image_inpaint 能力")
+		lowerModel := strings.ToLower(strings.TrimSpace(model.ModelCode))
+		if lowerModel != "wanx2.1-imageedit" && !strings.HasPrefix(lowerModel, "qwen-image") && !strings.HasPrefix(lowerModel, "wan2.7-image") {
+			return nil, nil, in.Params, catalog.ErrCapabilityViolation("requires_inpaint_mask", "当前绑定模型未接入蒙版编辑协议，请将 canvas.image_inpaint 绑定到 wanx2.1-imageedit、qwen-image 或 wan2.7-image 模型")
 		}
 	}
 	if err := s.authorizeModelReferences(ctx, actor, in.WorkspaceID, in.Params.Extra); err != nil {

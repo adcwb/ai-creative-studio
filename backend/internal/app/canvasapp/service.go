@@ -467,19 +467,25 @@ func (s *Service) GenerateMultiModel(ctx context.Context, actor iam.SubjectConte
 	}
 
 	var baseX, baseY float64 = 420, 80
-	if snap != nil && req.SourceNodeID != "" {
+	var existingNodes []canvas.Node
+	if snap != nil {
+		existingNodes = snap.Nodes
+	}
+	if len(existingNodes) > 0 && req.SourceNodeID != "" {
 		nodeByID := map[string]canvas.Node{}
-		for _, n := range snap.Nodes {
+		for _, n := range existingNodes {
 			nodeByID[n.ID] = n
 		}
 		if src, ok := nodeByID[req.SourceNodeID]; ok {
 			baseX = src.PosX + src.Width + 120
 			baseY = src.PosY
 		}
-		for _, e := range snap.Edges {
-			if e.TargetNodeID == req.SourceNodeID && isReferenceEdgeKind(e.EdgeKind) {
-				if refNode, ok := nodeByID[e.SourceNodeID]; ok {
-					addRef(firstNonEmptyString(refNode.Data, "asset_url", "image_url", "original_asset_url"))
+		if snap != nil {
+			for _, e := range snap.Edges {
+				if e.TargetNodeID == req.SourceNodeID && isReferenceEdgeKind(e.EdgeKind) {
+					if refNode, ok := nodeByID[e.SourceNodeID]; ok {
+						addRef(firstNonEmptyString(refNode.Data, "asset_url", "image_url", "original_asset_url"))
+					}
 				}
 			}
 		}
@@ -487,6 +493,31 @@ func (s *Service) GenerateMultiModel(ctx context.Context, actor iam.SubjectConte
 		if src, err := s.store.GetNode(ctx, boardID, req.SourceNodeID); err == nil {
 			baseX = src.PosX + src.Width + 120
 			baseY = src.PosY
+		}
+	}
+	if len(existingNodes) > 0 {
+		overlaps := func(x, y, w, h float64) bool {
+			for _, n := range existingNodes {
+				nw := n.Width
+				if nw <= 0 {
+					nw = 300
+				}
+				nh := n.Height
+				if nh <= 0 {
+					nh = 260
+				}
+				if x < n.PosX+nw+24 && x+w+24 > n.PosX && y < n.PosY+nh+24 && y+h+24 > n.PosY {
+					return true
+				}
+			}
+			return false
+		}
+		batchWidth := float64(max(1, len(req.Targets))*360 - 40)
+		for step := 0; step < 12; step++ {
+			if !overlaps(baseX, baseY, batchWidth, 300) {
+				break
+			}
+			baseY += 340
 		}
 	}
 

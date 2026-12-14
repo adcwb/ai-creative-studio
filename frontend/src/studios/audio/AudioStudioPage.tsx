@@ -32,6 +32,8 @@ import {
   type VoiceProfile,
   type VoiceScope,
 } from '../../services/audio'
+import { createLibraryAsset } from '../../services/assets'
+import { getTask } from '../../services/catalog'
 import {
   createEditorProject,
   listEditorProjects,
@@ -73,6 +75,8 @@ export function AudioStudioPage() {
   const [selectedDubbingId, setSelectedDubbingId] = useState('')
   const [newDubbingTitle, setNewDubbingTitle] = useState('')
   const [draftLines, setDraftLines] = useState<DubbingLine[]>([])
+  const [savingLineId, setSavingLineId] = useState<string | null>(null)
+  const [resolvedTaskIds, setResolvedTaskIds] = useState<Record<string, boolean>>({})
 
   // ASR Transcription state
   const [transcripts, setTranscripts] = useState<Transcript[]>([])
@@ -213,6 +217,89 @@ export function AudioStudioPage() {
     }
   }
 
+  useEffect(() => {
+    const pending = draftLines.filter(
+      (line) =>
+        Boolean(line.output_task_id) &&
+        !isRenderableMediaUrl(line.output_url) &&
+        !resolvedTaskIds[line.output_task_id!],
+    )
+    if (pending.length === 0) return undefined
+    let cancelled = false
+    const poll = async () => {
+      for (const line of pending) {
+        const taskId = line.output_task_id
+        if (!taskId || cancelled) continue
+        try {
+          const task = await getTask(taskId)
+          if (cancelled || !task || !task.status) {
+            setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
+            continue
+          }
+          if (task.status === 'succeeded') {
+            const url = String(task.result_json?.output_url ?? task.result_json?.media_url ?? '').trim()
+            setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
+            if (url) {
+              setDraftLines((prev) =>
+                prev.map((item) => (item.id === line.id ? { ...item, output_url: url } : item)),
+              )
+              setDubbingProjects((prev) =>
+                prev.map((proj) =>
+                  proj.id === selectedDubbingId
+                    ? {
+                        ...proj,
+                        lines_json: (proj.lines_json ?? []).map((item) =>
+                          item.id === line.id ? { ...item, output_url: url } : item,
+                        ),
+                      }
+                    : proj,
+                ),
+              )
+              setNotice(`${t('配音合成完成')}: ${line.character_name || line.id}`)
+            }
+          } else if (task.status === 'failed' || task.status === 'cancelled') {
+            setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
+            if (task.error_message) {
+              setError(new Error(task.error_message))
+            }
+          }
+        } catch {
+          // ignore transient poll error
+        }
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => {
+      void poll()
+    }, 2500)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [draftLines, resolvedTaskIds, selectedDubbingId, t])
+
+  const handleSaveLineToAssets = async (line: DubbingLine) => {
+    if (!line.output_url || !isRenderableMediaUrl(line.output_url)) return
+    setSavingLineId(line.id)
+    setError(null)
+    try {
+      await createLibraryAsset({
+        workspace_id: workspaceId,
+        scope: 'self',
+        kind: 'audio',
+        name: `${line.character_name || t('配音台词')} · ${line.text.slice(0, 16) || line.id}`,
+        media_url: line.output_url,
+        meta: line.voice_id,
+      })
+      window.dispatchEvent(new CustomEvent('studio-assets-updated'))
+      setNotice(`${t('已保存音频至企业素材库')}: ${line.character_name || line.id}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setSavingLineId(null)
+    }
+  }
+
   const handlePushLineToEditor = async (line: DubbingLine) => {
     setPushingLineId(line.id)
     setError(null)
@@ -263,6 +350,12 @@ export function AudioStudioPage() {
         return tr
       })
 
+      const subMaxEnd = baseTracks
+        .filter((tr) => tr.kind === 'subtitle')
+        .flatMap((tr) => tr.clips)
+        .reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
+      const subStart = Math.max(voiceStart, subMaxEnd)
+
       const tracksWithSubtitles = line.text.trim()
         ? updatedTracks.map((tr) =>
             tr.kind === 'subtitle'
@@ -273,7 +366,7 @@ export function AudioStudioPage() {
                     {
                       id: `dub_sub_${line.id}_${Date.now()}`,
                       label: line.character_name || t('旁白'),
-                      start_ms: voiceStart,
+                      start_ms: subStart,
                       duration_ms: 2500,
                       trim_in_ms: 0,
                       trim_out_ms: 2500,
@@ -378,6 +471,7 @@ export function AudioStudioPage() {
           ]
       const updatedTracks = baseTracks.map((tr) => {
         if (tr.kind !== 'subtitle') return tr
+        const subOffset = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
         return {
           ...tr,
           clips: [
@@ -387,7 +481,7 @@ export function AudioStudioPage() {
               return {
                 id: `asr_sub_${seg.id || idx}_${Date.now()}`,
                 label: seg.speaker || t('旁白'),
-                start_ms: Math.max(0, seg.start_ms),
+                start_ms: subOffset + Math.max(0, seg.start_ms),
                 duration_ms: duration,
                 trim_in_ms: 0,
                 trim_out_ms: duration,
@@ -648,7 +742,7 @@ export function AudioStudioPage() {
           <StudioCard
             title={t('多角色台词时间轴编辑器')}
             extra={
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <StudioButton
                   disabled={!selectedDubbingId}
                   onClick={() =>
@@ -707,7 +801,7 @@ export function AudioStudioPage() {
                       borderRadius: 8,
                     }}
                   >
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr 120px 100px 90px', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
                       <StudioInput
                         value={line.character_name}
                         aria-label={`${t('角色名')} ${index + 1}`}
@@ -786,13 +880,29 @@ export function AudioStudioPage() {
                       seed={line.text || line.id}
                       audioUrl={line.output_url}
                     />
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      {line.output_task_id ? (
-                        <StudioTag tone="success">{`${t('已下发合成任务')}: ${line.output_task_id}`}</StudioTag>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {isRenderableMediaUrl(line.output_url) ? (
+                        <StudioTag tone="success">{t('音频已就绪')}</StudioTag>
+                      ) : line.output_task_id ? (
+                        <StudioTag tone="warning">{`${t('已下发合成任务')}: ${line.output_task_id}`}</StudioTag>
                       ) : (
                         <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t('保存后可单行触发 TTS 合成')}</span>
                       )}
-                      <div style={{ display: 'flex', gap: 8 }}>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {isRenderableMediaUrl(line.output_url) && (
+                          <>
+                            <a href={resolveMediaUrl(line.output_url)} download={`${line.id}.mp3`}>
+                              <StudioButton size="small">{t('下载音频')}</StudioButton>
+                            </a>
+                            <StudioButton
+                              size="small"
+                              loading={savingLineId === line.id}
+                              onClick={() => void handleSaveLineToAssets(line)}
+                            >
+                              {t('保存至素材库')}
+                            </StudioButton>
+                          </>
+                        )}
                         <StudioButton
                           size="small"
                           loading={pushingLineId === line.id}

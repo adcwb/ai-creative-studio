@@ -48,6 +48,7 @@ import {
   type ShotCandidate,
   type ShotMediaKind,
 } from '../../services/drama'
+import { listVoices, type VoiceProfile } from '../../services/audio'
 import { useShellStore } from '../../stores/shell'
 import './drama.css'
 
@@ -120,6 +121,7 @@ export function DramaStudioPage() {
   const [epScript, setEpScript] = useState('')
 
   // Story Bible asset form
+  const [voices, setVoices] = useState<VoiceProfile[]>([])
   const [assetKind, setAssetKind] = useState<AssetKind>('character')
   const [assetName, setAssetName] = useState('')
   const [assetVoiceId, setAssetVoiceId] = useState('voice_corp_narrator')
@@ -261,6 +263,13 @@ export function DramaStudioPage() {
       })
       .catch((err) => {
         if (workspaceSeqRef.current === seq) setError(err)
+      })
+    listVoices(workspaceId)
+      .then((vList) => {
+        if (workspaceSeqRef.current === seq) setVoices(vList ?? [])
+      })
+      .catch(() => {
+        if (workspaceSeqRef.current === seq) setVoices([])
       })
   }, [loadSeriesDetail, requestedEpisode, requestedSeries, workspaceId])
 
@@ -900,7 +909,7 @@ export function DramaStudioPage() {
             {activeEpisodeId && readyVideos === 0 && (
               <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
                 {t(shots.length
-                  ? '视频生成后即可推送并在剪辑台播放。'
+                  ? '可先推送分镜画面至剪辑台粗剪，视频生成后可再更新。'
                   : '已有分镜会直接用于视频生成，也可以从剧本自动拆分分镜。')}
               </span>
             )}
@@ -1587,9 +1596,28 @@ export function DramaStudioPage() {
                 </StudioField>
                 {assetKind === 'character' && (
                   <StudioField label={t('绑定声音实验室音色 ID')}>
-                    {(props) => (
-                      <StudioInput {...props} value={assetVoiceId} onChange={setAssetVoiceId} />
-                    )}
+                    {(props) => {
+                      const voiceOptions = voices.map((v) => ({
+                        label: `${v.name} (${v.id})`,
+                        value: v.id,
+                      }))
+                      if (
+                        assetVoiceId &&
+                        !voiceOptions.some((o) => o.value === assetVoiceId)
+                      ) {
+                        voiceOptions.unshift({ label: assetVoiceId, value: assetVoiceId })
+                      }
+                      return voiceOptions.length > 0 ? (
+                        <StudioSelect
+                          id={props.id}
+                          value={assetVoiceId}
+                          options={voiceOptions}
+                          onChange={setAssetVoiceId}
+                        />
+                      ) : (
+                        <StudioInput {...props} value={assetVoiceId} onChange={setAssetVoiceId} />
+                      )
+                    }}
                   </StudioField>
                 )}
                 <StudioField label={t('三视图与风格描述')}>

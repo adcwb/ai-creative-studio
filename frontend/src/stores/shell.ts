@@ -62,6 +62,7 @@ export interface EditorInspectorContext {
 }
 
 export interface SpecPresetSelection {
+  slotCode?: string
   aspectRatio?: string
   resolution?: string
   durationSec?: number

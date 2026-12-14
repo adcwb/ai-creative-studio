@@ -11,6 +11,8 @@ import { StudioInput } from '../../design-system/components/StudioInput'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
+import { listLibraryAssets, type LibraryAssetRecord } from '../../services/assets'
+import { getTask } from '../../services/catalog'
 import {
   createEditorProject,
   createEditorRoughCut,
@@ -103,8 +105,11 @@ export function EditorStudioPage() {
   const [connectorOpen, setConnectorOpen] = useState(false)
 
   // Selected clip & inspector fields
+  const [workspaceAssets, setWorkspaceAssets] = useState<LibraryAssetRecord[]>([])
+  const [polledRenderTaskIds, setPolledRenderTaskIds] = useState<Record<string, boolean>>({})
   const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null)
   const [clipLabel, setClipLabel] = useState('')
+  const [clipMediaUrl, setClipMediaUrl] = useState('')
   const [clipStartMs, setClipStartMs] = useState('0')
   const [clipDurationMs, setClipDurationMs] = useState('3000')
   const [clipTrimInMs, setClipTrimInMs] = useState('0')
@@ -176,6 +181,13 @@ export function EditorStudioPage() {
       })
       .catch((err) => {
         if (workspaceSeqRef.current === seq) setError(err)
+      })
+    listLibraryAssets(workspaceId)
+      .then((assetList) => {
+        if (workspaceSeqRef.current === seq) setWorkspaceAssets(assetList ?? [])
+      })
+      .catch(() => {
+        if (workspaceSeqRef.current === seq) setWorkspaceAssets([])
       })
   }, [requestedProject, resetHistory, selectProject, setPlayheadMs, workspaceId])
 
@@ -364,6 +376,7 @@ export function EditorStudioPage() {
     setPlayheadMs(clip.start_ms)
     setSelectedClipRef({ trackId, clipId: clip.id })
     setClipLabel(clip.label)
+    setClipMediaUrl(clip.media_url ?? '')
     setClipStartMs(String(clip.start_ms))
     setClipDurationMs(String(clip.duration_ms))
     setClipTrimInMs(String(clip.trim_in_ms ?? 0))
@@ -513,6 +526,7 @@ export function EditorStudioPage() {
             ? {
                 ...c,
                 label: clipLabel.trim() || c.label,
+                media_url: tr.kind === 'subtitle' ? c.media_url : clipMediaUrl.trim(),
                 start_ms: nextStart,
                 duration_ms: nextDur,
                 trim_in_ms: nextTrimIn,
@@ -759,6 +773,7 @@ export function EditorStudioPage() {
     clip: TimelineClip,
   ) => {
     if (ev.button !== 0 || lockedTrackIds.has(trackId) || !activeProject) return
+    ev.preventDefault()
     ev.stopPropagation()
     const lane = (ev.currentTarget.closest('.studio-track-clips-canvas') as HTMLElement | null)
     const laneWidth = lane?.getBoundingClientRect().width || 600
@@ -813,6 +828,82 @@ export function EditorStudioPage() {
     }
   }
 
+  useEffect(() => {
+    const taskId = activeProject?.last_render_task_id
+    const projectId = activeProject?.id
+    if (!taskId || !projectId || activeProject?.last_render_url || polledRenderTaskIds[taskId]) {
+      return undefined
+    }
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const task = await getTask(taskId)
+        if (cancelled || !task || !task.status) {
+          setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
+          return
+        }
+        if (task.status === 'succeeded') {
+          setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
+          const url = String(task.result_json?.output_url ?? task.result_json?.media_url ?? '').trim()
+          const refreshed = await getEditorProject(projectId).catch(() => null)
+          if (!cancelled) {
+            if (refreshed) {
+              setActiveProject(refreshed.last_render_url || !url ? refreshed : { ...refreshed, last_render_url: url })
+            } else if (url) {
+              setActiveProject((prev) => (prev && prev.id === projectId ? { ...prev, last_render_url: url } : prev))
+            }
+            if (url || refreshed?.last_render_url) {
+              setNotice(t('MP4 成片渲染完成，可直接预览或下载'))
+            }
+          }
+        } else if (task.status === 'failed' || task.status === 'cancelled') {
+          setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
+          if (!cancelled && task.error_message) {
+            setError(new Error(task.error_message))
+          }
+        }
+      } catch {
+        // ignore transient polling failure
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => {
+      void poll()
+    }, 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [activeProject?.id, activeProject?.last_render_task_id, activeProject?.last_render_url, polledRenderTaskIds, t])
+
+  const handleChangeAspectPreset = async (preset: string) => {
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    const specs: Record<string, { width: number; height: number }> = {
+      '16:9': { width: 1920, height: 1080 },
+      '9:16': { width: 1080, height: 1920 },
+      '1:1': { width: 1080, height: 1080 },
+    }
+    const target = specs[preset]
+    if (!target) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await updateEditorProject(activeProject.id, {
+        width: target.width,
+        height: target.height,
+        fps: activeProject.fps || 25,
+        tracks_json: activeProject.tracks_json,
+      })
+      setActiveProject(updated)
+      setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+      setNotice(`${t('已切换工程画幅')}: ${target.width}x${target.height}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleExportJianYing = async () => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
     setExporting(true)
@@ -829,7 +920,7 @@ export function EditorStudioPage() {
     }
   }
 
-  const appendDroppedAssetToTrack = async (dropped: StudioAssetItem, targetTrackId: string) => {
+  const appendDroppedAssetToTrack = useCallback(async (dropped: StudioAssetItem, targetTrackId: string) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
     if (lockedTrackIds.has(targetTrackId)) {
       setNotice(t('该轨道已锁定，请先解锁再拖入资产'))
@@ -855,8 +946,34 @@ export function EditorStudioPage() {
         ],
       }
     })
-    await commitTracks(nextTracks, `${t('已从资产抽屉拖入时间轴')}: ${dropped.name}`)
-  }
+    await commitTracks(nextTracks, `${t('已将资产插入时间轴')}: ${dropped.name}`)
+  }, [activeProject, commitTracks, lockedTrackIds, t, workspaceId])
+
+  useEffect(() => {
+    const onInsertAsset = (event: Event) => {
+      const asset = (event as CustomEvent<StudioAssetItem>).detail
+      if (!activeProject) return
+      if (!asset?.media_url) {
+        setNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
+      const targetKind: TimelineTrack['kind'] = asset.kind === 'audio' ? 'voice' : 'video'
+      const selectedTrack = selectedClipRef
+        ? activeProject.tracks_json.find((tr) => tr.id === selectedClipRef.trackId)
+        : undefined
+      const targetTrack =
+        (selectedTrack && (selectedTrack.kind === targetKind || (targetKind === 'voice' && selectedTrack.kind === 'bgm')))
+          ? selectedTrack
+          : activeProject.tracks_json.find((tr) => tr.kind === targetKind)
+      if (!targetTrack) {
+        setNotice(t('当前工程缺少匹配的轨道，请先新建轨道'))
+        return
+      }
+      void appendDroppedAssetToTrack(asset, targetTrack.id)
+    }
+    window.addEventListener('studio-asset-insert', onInsertAsset)
+    return () => window.removeEventListener('studio-asset-insert', onInsertAsset)
+  }, [activeProject, appendDroppedAssetToTrack, selectedClipRef, t])
 
   const handleDropOnTrack = async (event: DragEvent<HTMLDivElement>, trackId: string) => {
     const raw = event.dataTransfer?.getData(STUDIO_ASSET_DRAG_MIME)
@@ -1059,7 +1176,28 @@ export function EditorStudioPage() {
           <div className="studio-editor-monitor">
             <div className="studio-editor-viewport">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <StudioTag>{`${activeProject.width}x${activeProject.height} @ ${activeProject.fps}fps`}</StudioTag>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <StudioTag>{`${activeProject.width}x${activeProject.height} @ ${activeProject.fps}fps`}</StudioTag>
+                  <div style={{ width: 132 }}>
+                    <StudioSelect
+                      size="small"
+                      aria-label={t('工程画幅规格')}
+                      value={
+                        activeProject.width === 1080 && activeProject.height === 1920
+                          ? '9:16'
+                          : activeProject.width === 1080 && activeProject.height === 1080
+                            ? '1:1'
+                            : '16:9'
+                      }
+                      onChange={(preset) => void handleChangeAspectPreset(preset)}
+                      options={[
+                        { label: '16:9 (1080p)', value: '16:9' },
+                        { label: '9:16 (竖屏)', value: '9:16' },
+                        { label: '1:1 (方形)', value: '1:1' },
+                      ]}
+                    />
+                  </div>
+                </div>
                 <span className="studio-mono" style={{ fontSize: 12 }}>
                   {`${formatTimecode(playheadMs, fps)} / ${formatTimecode(totalMS, fps)}`}
                 </span>
@@ -1107,11 +1245,12 @@ export function EditorStudioPage() {
               {!activeVideoRenderable && <canvas
                 ref={previewCanvasRef}
                 data-testid="editor-preview-canvas"
-                width={640}
-                height={360}
+                width={activeProject.width === 1080 && activeProject.height === 1920 ? 360 : activeProject.width === 1080 && activeProject.height === 1080 ? 480 : 640}
+                height={activeProject.width === 1080 && activeProject.height === 1920 ? 640 : activeProject.width === 1080 && activeProject.height === 1080 ? 480 : 360}
                 style={{
                   width: '100%',
                   maxHeight: 220,
+                  objectFit: 'contain',
                   borderRadius: 8,
                   marginTop: 8,
                   background: 'var(--studio-canvas)',
@@ -1185,8 +1324,26 @@ export function EditorStudioPage() {
                 onChange={(e) => { setMediaDecodeError(''); setPlayheadMs(Number(e.target.value)) }}
               />
               {activeProject.last_render_url && (
-                <div className="studio-mono" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-                  {`${t('最近成片导出地址')}: ${activeProject.last_render_url}`}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, borderRadius: 8, border: '1px solid var(--studio-hairline)', background: 'var(--studio-canvas)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="studio-mono" style={{ fontSize: 12, color: 'var(--studio-muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {`${t('最近成片导出地址')}: ${activeProject.last_render_url}`}
+                    </span>
+                    {isRenderableMediaUrl(activeProject.last_render_url) && (
+                      <a href={resolveMediaUrl(activeProject.last_render_url)} download={`${activeProject.id}.mp4`}>
+                        <StudioButton size="small" variant="primary">{t('下载 MP4')}</StudioButton>
+                      </a>
+                    )}
+                  </div>
+                  {isRenderableMediaUrl(activeProject.last_render_url) && (
+                    <video
+                      controls
+                      preload="metadata"
+                      crossOrigin="use-credentials"
+                      src={resolveMediaUrl(activeProject.last_render_url)}
+                      style={{ width: '100%', maxHeight: 180, borderRadius: 6 }}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1249,6 +1406,41 @@ export function EditorStudioPage() {
                     <StudioField label={t('字幕文本')}>
                       {(props) => <StudioInput {...props} value={clipText} onChange={setClipText} />}
                     </StudioField>
+                    {activeProject.tracks_json.find((tr) => tr.id === selectedClipRef.trackId)?.kind !== 'subtitle' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {workspaceAssets.filter((a) => isRenderableMediaUrl(a.media_url)).length > 0 && (
+                          <StudioField label={t('从企业素材库选取')}>
+                            {(props) => (
+                              <StudioSelect
+                                id={props.id}
+                                value={workspaceAssets.some((a) => a.media_url === clipMediaUrl) ? clipMediaUrl : ''}
+                                placeholder={t('选择已保存资产填充片段媒体')}
+                                options={workspaceAssets
+                                  .filter((a) => isRenderableMediaUrl(a.media_url))
+                                  .map((a) => ({ label: `${a.name} (${a.kind})`, value: a.media_url }))}
+                                onChange={(url) => {
+                                  setClipMediaUrl(url)
+                                  const matched = workspaceAssets.find((a) => a.media_url === url)
+                                  if (matched && (!clipLabel || /^(video|voice|bgm)_\d+$/.test(clipLabel))) {
+                                    setClipLabel(matched.name)
+                                  }
+                                }}
+                              />
+                            )}
+                          </StudioField>
+                        )}
+                        <StudioField label={t('片段媒体地址')}>
+                          {(props) => (
+                            <StudioInput
+                              {...props}
+                              value={clipMediaUrl}
+                              placeholder={t('粘贴 /api/v1/media/... 或从左侧资产抽屉插入引用')}
+                              onChange={setClipMediaUrl}
+                            />
+                          )}
+                        </StudioField>
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleSaveSelectedClip()}>
                         {t('保存片段修改')}
@@ -1318,6 +1510,7 @@ export function EditorStudioPage() {
                   data-testid="editor-time-ruler"
                   onPointerDown={(ev) => {
                     if (totalMS <= 0 || !rulerRef.current) return
+                    ev.preventDefault()
                     rulerScrubbingRef.current = true
                     const rect = rulerRef.current.getBoundingClientRect()
                     if (rect.width > 0) {

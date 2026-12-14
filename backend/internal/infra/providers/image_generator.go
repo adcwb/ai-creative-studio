@@ -59,6 +59,11 @@ func resolveImageDimensions(aspectRatio, resolution string) (int, int) {
 			return 1200, 1600
 		}
 		return 896, 1152
+	case "2:3":
+		if is2K {
+			return 1088, 1632
+		}
+		return 896, 1344
 	default: // "1:1" or fallback
 		if is2K {
 			return 1536, 1536

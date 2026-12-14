@@ -10,6 +10,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/dramaapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/drama"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/cloudwego/eino/schema"
@@ -129,7 +130,7 @@ func (g *DramaScriptGenerator) GenerateBibleDraft(ctx context.Context, actor iam
 	if slot == nil {
 		return nil, iam.NewError(503, "provider_not_ready", "请检查漫剧或 AI 导演文本模型的配置、调用权限及提示词长度")
 	}
-	raw, err := g.callJSONCompletion(ctx, slot, prompt)
+	raw, err := g.callJSONCompletionWithTokens(ctx, slot, prompt, 2048)
 	if err != nil {
 		slog.Warn("story bible generation failed", "model_code", slot.Model.ModelCode, "error", err)
 		return nil, iam.NewError(502, "provider_error", "AI 设定草稿生成失败，请重试")
@@ -155,6 +156,16 @@ func (g *DramaScriptGenerator) resolveLiveSlot(ctx context.Context, primarySlot 
 }
 
 func (g *DramaScriptGenerator) callJSONCompletion(ctx context.Context, slot *catalogapp.ResolvedSlotExecution, prompt string) (string, error) {
+	return g.callJSONCompletionWithTokens(ctx, slot, prompt, 8192)
+}
+
+func (g *DramaScriptGenerator) callJSONCompletionWithTokens(ctx context.Context, slot *catalogapp.ResolvedSlotExecution, prompt string, maxTokens int) (string, error) {
+	if slot != nil && slot.Provider.Protocol != catalog.ProtocolAnthropicMessages {
+		return invokeOpenAIJSONFast(ctx, g.httpClient, slot, []*schema.Message{
+			schema.SystemMessage("Always reply with valid JSON only."),
+			schema.UserMessage(prompt),
+		}, defaultDramaLLMTimeout, maxTokens)
+	}
 	msg, err := invokeChatCompletion(
 		ctx,
 		g.httpClient,
@@ -165,7 +176,7 @@ func (g *DramaScriptGenerator) callJSONCompletion(ctx context.Context, slot *cat
 		},
 		nil,
 		defaultDramaLLMTimeout,
-		8192,
+		maxTokens,
 	)
 	if err != nil {
 		return "", err

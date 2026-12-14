@@ -408,6 +408,7 @@ func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext
 			Title:          p.Title,
 			TotalMS:        totalMS,
 			Extra: map[string]any{
+				"project_id":      p.ID,
 				"fps":             p.FPS,
 				"width":           p.Width,
 				"height":          p.Height,

@@ -121,5 +121,21 @@ func TestBuildAndValidateDraftZipRealMediaAndRejectsLegacyStub(t *testing.T) {
 	}
 	if _, err := builder.BuildZip(context.Background(), legacyProj); err == nil {
 		t.Fatal("expected legacy s3:// media clip export to fail rather than emit stubs")
+	} else if !strings.Contains(err.Error(), "s3://") {
+		t.Fatalf("expected actionable error message, got %v", err)
+	}
+
+	// Empty voice/bgm clip MediaURL is skipped cleanly instead of failing export
+	emptyVoiceProj := proj
+	emptyVoiceProj.Tracks = append(emptyVoiceProj.Tracks[:1], editor.TimelineTrack{
+		ID:   "tr_vo_empty",
+		Kind: editor.TrackVoice,
+		Name: "配音轨",
+		Clips: []editor.TimelineClip{
+			{ID: "vo_empty", Label: "待配音", MediaURL: "", StartMS: 0, DurationMS: 1000, TrimOutMS: 1000, Volume: 1},
+		},
+	})
+	if _, err := builder.BuildZip(context.Background(), emptyVoiceProj); err != nil {
+		t.Fatalf("expected empty voice clip to be skipped cleanly, got %v", err)
 	}
 }

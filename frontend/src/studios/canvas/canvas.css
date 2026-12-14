@@ -106,7 +106,7 @@
 .studio-canvas-stage {
   position: relative;
   flex: 1;
-  min-height: 520px;
+  min-height: 0;
   border: 1px solid var(--studio-hairline);
   border-radius: 10px;
   background: var(--studio-canvas);
@@ -335,11 +335,12 @@
   gap: 16px;
   max-width: 1280px;
   margin: 0 auto;
+  container-type: inline-size;
 }
 
 .studio-audio-grid {
   display: grid;
-  grid-template-columns: 360px 1fr;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }

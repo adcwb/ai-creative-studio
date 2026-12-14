@@ -89,12 +89,31 @@ export function DraggableAssetCard({
           {item.name}
         </div>
         {item.meta && (
-          <div style={{ fontSize: 11, color: 'var(--studio-muted)' }}>{item.meta}</div>
+          <div
+            title={item.meta}
+            style={{
+              fontSize: 11,
+              color: 'var(--studio-muted)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {item.meta}
+          </div>
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
         {legacy && <StudioTag tone="warning">s3://</StudioTag>}
-        <StudioTag>{t('插入引用')}</StudioTag>
+        <StudioButton
+          size="small"
+          ariaLabel={`${t('插入引用')} ${item.name}`}
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent<StudioAssetItem>('studio-asset-insert', { detail: item }))
+          }}
+        >
+          {t('插入引用')}
+        </StudioButton>
         {onDelete && (
           <StudioButton
             size="small"

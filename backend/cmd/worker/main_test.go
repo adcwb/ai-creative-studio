@@ -406,4 +406,68 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 			t.Fatalf("expected task to fail instead of saving upstream_fallback, got %+v", failStore.completed)
 		}
 	})
+
+	t.Run("Audio Studio audio.tts_clone without extra.kind invokes live TTS and expired claimCtx still completes task", func(t *testing.T) {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/services/audio/tts/SpeechSynthesizer":
+				_, _ = w.Write([]byte(`{"output":{"audio":{"url":"` + srv.URL + `/upstream/voice.mp3"}}}`))
+			case "/upstream/voice.mp3":
+				w.Header().Set("Content-Type", "audio/mpeg")
+				_, _ = w.Write([]byte("ID3\x03\x00\x00\x00\x00\x00\x00mock-mp3"))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		localStore, err := blob.NewLocalStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalStore failed: %v", err)
+		}
+		store := &fakeWorkerStore{
+			queued: []*catalog.Task{
+				{
+					ID:          "tsk_audio_studio",
+					WorkspaceID: "ws_demo",
+					SlotCode:    "audio.tts_clone",
+					Payload: map[string]any{
+						"prompt": "春分雨夜，星图微亮。",
+						"extra": map[string]any{
+							"voice_id": "voice_corp_narrator",
+						},
+					},
+				},
+			},
+		}
+		resolver := &fakeExecutionResolver{
+			slot: &catalogapp.ResolvedSlotExecution{
+				SlotCode:   "audio.tts_clone",
+				Provider:   catalog.Provider{Protocol: catalog.ProtocolOpenAIChat, BaseURL: srv.URL + "/compatible-mode/v1"},
+				APIKey:     "sk-live-test",
+				Model:      catalog.Model{ModelCode: "qwen-audio-3.0-tts-plus"},
+				Capability: catalog.ModelCapability{Modality: catalog.ModalityAudioTTS},
+			},
+		}
+		executor := buildLiveTaskExecutorWithStore(resolver, srv.Client(), localStore, "local")
+		worked, err := processNextTaskWithExecutor(context.Background(), store, executor, time.Now().UTC())
+		if err != nil || !worked || len(store.completed) != 1 || !store.completed[0].Succeeded {
+			t.Fatalf("expected live TTS success without extra.kind, worked=%v err=%v completed=%+v", worked, err, store.completed)
+		}
+		if store.completed[0].Result["output_url"] != "/api/v1/media/outputs/ws_demo/tsk_audio_studio.mp3" {
+			t.Fatalf("unexpected audio output_url: %+v", store.completed[0].Result)
+		}
+
+		// Expired claim context still marks failed task in store via context.WithoutCancel
+		expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		timeoutStore := &fakeWorkerStore{
+			queued: []*catalog.Task{{ID: "tsk_timeout", WorkspaceID: "ws_demo", SlotCode: "editor.render_mp4"}},
+		}
+		worked2, err2 := processNextTaskWithExecutor(expiredCtx, timeoutStore, executor, time.Now().UTC())
+		if err2 != nil || !worked2 || len(timeoutStore.completed) != 1 || timeoutStore.completed[0].Succeeded {
+			t.Fatalf("expected clean failure completion even on expired claimCtx, worked=%v err=%v completed=%+v", worked2, err2, timeoutStore.completed)
+		}
+	})
 }

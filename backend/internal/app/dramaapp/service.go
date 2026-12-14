@@ -647,13 +647,6 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 	taskID := "task_" + candID
 	if s.tasks != nil {
 		ten := sh.TenElements
-		prompt := fmt.Sprintf("世界观：%s。视觉风格：%s。镜头：%s。景别：%s。角度：%s。运镜：%s。动作：%s。光影：%s。氛围：%s。对白：%s。音效：%s。",
-			ser.WorldSetting, ser.StyleGuide, sh.Title, ten.ShotSize, ten.CameraAngle, ten.CameraMovement, ten.SubjectAction, ten.Lighting, ten.Atmosphere, ten.Dialogue, ten.SoundFX)
-		for _, pin := range sh.PinnedAssets {
-			if a, ok := assetByID[pin.AssetID]; ok {
-				prompt += fmt.Sprintf(" 固定设定 %s：%s。", a.Name, a.Description)
-			}
-		}
 		extra := map[string]any{
 			"episode_id":   episodeID,
 			"shot_id":      shotID,
@@ -662,24 +655,62 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		}
 		aspect := sh.TenElements.AspectRatio
 		seconds := 0
+		var prompt string
 		if normalizedKind == "audio" {
 			prompt, aspect, refURLs = strings.TrimSpace(ten.Dialogue), "", nil
 			for _, pin := range sh.PinnedAssets {
-				if pin.AssetKind == drama.AssetCharacter && pin.VoiceID != "" && pin.VoiceID != "voice_corp_narrator" {
-					extra["voice_id"] = pin.VoiceID
+				if pin.AssetKind == drama.AssetCharacter && strings.TrimSpace(pin.VoiceID) != "" {
+					extra["voice_id"] = strings.TrimSpace(pin.VoiceID)
 					break
 				}
 			}
+		} else {
+			parts := make([]string, 0, 10)
+			appendLabeled := func(label, val string) {
+				if trimmed := strings.TrimSpace(val); trimmed != "" {
+					parts = append(parts, label+"："+trimmed)
+				}
+			}
+			appendLabeled("世界观", ser.WorldSetting)
+			appendLabeled("视觉风格", ser.StyleGuide)
+			appendLabeled("景别", ten.ShotSize)
+			appendLabeled("视角", ten.CameraAngle)
+			if normalizedKind == "video" {
+				appendLabeled("运镜", ten.CameraMovement)
+			}
+			appendLabeled("主体与动作", ten.SubjectAction)
+			appendLabeled("光影", ten.Lighting)
+			appendLabeled("氛围", ten.Atmosphere)
+			for _, pin := range sh.PinnedAssets {
+				if a, ok := assetByID[pin.AssetID]; ok {
+					if cleanDesc := sanitizeVisualAssetDesc(a.Description); cleanDesc != "" {
+						parts = append(parts, fmt.Sprintf("%s（%s）", strings.TrimSpace(a.Name), cleanDesc))
+					}
+				}
+			}
+			if normalizedKind == "image" {
+				parts = append(parts, "单帧电影画面，纯净构图，无文字、无水印、无三视图、无分格边框")
+			}
+			prompt = strings.Join(parts, "；") + "。"
 		}
 		if normalizedKind == "video" {
 			seconds = max(2, int(math.Ceil(ten.DurationSec)))
 			extra["min_duration_seconds"] = seconds
+			var fallbackImg string
 			for _, cand := range sh.Candidates {
-				if cand.Kind == "image" && cand.ID == sh.SelectedCandidateID && cand.Status == "succeeded" && cand.MediaURL != "" {
+				if cand.Kind != "image" || cand.Status != "succeeded" || strings.TrimSpace(cand.MediaURL) == "" {
+					continue
+				}
+				if cand.ID == sh.SelectedCandidateID {
 					refURLs = []string{cand.MediaURL}
 					extra["first_frame"] = true
 					break
 				}
+				fallbackImg = cand.MediaURL
+			}
+			if _, hasFirst := extra["first_frame"]; !hasFirst && fallbackImg != "" {
+				refURLs = []string{fallbackImg}
+				extra["first_frame"] = true
 			}
 		}
 		if len(refURLs) > 0 {
@@ -1450,4 +1481,31 @@ func trimTitle(s string, maxRunes int) string {
 		return string(r)
 	}
 	return string(r[:maxRunes])
+}
+
+func sanitizeVisualAssetDesc(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	// Strip turnaround/character-sheet annotations so single-frame image models don't draw multi-panel sheets.
+	for _, marker := range []string{"侧面——", "侧面:", "侧面：", "背面——", "背面:", "背面："} {
+		if idx := strings.Index(trimmed, marker); idx > 0 {
+			trimmed = strings.TrimSpace(trimmed[:idx])
+		}
+	}
+	replacer := strings.NewReplacer(
+		"三视图设定：", "",
+		"三视图设定:", "",
+		"三视图：", "",
+		"三视图:", "",
+		"三视图一致锁定", "",
+		"三视图", "",
+		"正面——", "",
+		"设定图", "",
+		"立绘", "",
+		"分格", "",
+	)
+	cleaned := strings.Trim(strings.TrimSpace(replacer.Replace(trimmed)), "；;，,。.")
+	return trimTitle(cleaned, 120)
 }

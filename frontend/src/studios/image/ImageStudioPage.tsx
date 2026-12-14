@@ -14,7 +14,12 @@ import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import { createLibraryAsset } from '../../services/assets'
-import { createCanvasBoard, createCanvasNode, listCanvasBoards } from '../../services/canvas'
+import {
+  createCanvasBoard,
+  createCanvasNode,
+  getCanvasBoardSnapshot,
+  listCanvasBoards,
+} from '../../services/canvas'
 import {
   cancelTask,
   deleteTask,
@@ -225,7 +230,11 @@ export function ImageStudioPage() {
   const [reuseWarnings, setReuseWarnings] = useState<string[]>([])
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
-  const [previewTask, setPreviewTask] = useState<TaskItem | null>(null)
+  const [previewTaskId, setPreviewTaskId] = useState<string | null>(null)
+  const previewTask = useMemo(
+    () => (previewTaskId ? tasks.find((item) => item.id === previewTaskId) ?? null : null),
+    [previewTaskId, tasks],
+  )
   const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({})
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [historyQuery, setHistoryQuery] = useState('')
@@ -307,7 +316,7 @@ export function ImageStudioPage() {
       activeEnhanceTaskIdRef.current = null
     }
     setTasks([])
-    setPreviewTask(null)
+    setPreviewTaskId(null)
     setCopiedPrompt(false)
     setHistoryPage(1)
     setNotice('')
@@ -387,6 +396,48 @@ export function ImageStudioPage() {
     }
   }, [allowedResolutions, resolution, reuseWarnings.length])
 
+  const setSelectedSpecPreset = useShellStore((state) => state.setSelectedSpecPreset)
+
+  useEffect(() => {
+    setSelectedSpecPreset({
+      slotCode: slotCode || undefined,
+      aspectRatio: aspectRatio || undefined,
+      resolution: resolution || undefined,
+    })
+  }, [aspectRatio, resolution, setSelectedSpecPreset, slotCode])
+
+  useEffect(() => {
+    const onInsertAsset = (event: Event) => {
+      const asset = (event as CustomEvent<StudioAssetItem>).detail
+      if (!asset?.media_url) {
+        setNotice(t('该资产缺少有效媒体地址，无法引用'))
+        return
+      }
+      setRefImages((prev) => {
+        if (prev.length >= maxRefImages) {
+          setNotice(`${t('参考图上限为')} ${maxRefImages}`)
+          return prev
+        }
+        if (prev.some((item) => item.url === asset.media_url)) {
+          setNotice(`${t('已存在该参考图')}: ${asset.name}`)
+          return prev
+        }
+        setNotice(`${t('已添加参考图')}: ${asset.name}`)
+        return [
+          ...prev,
+          {
+            id: asset.id,
+            name: asset.name,
+            url: asset.media_url,
+            version: asset.locked_version,
+          },
+        ]
+      })
+    }
+    window.addEventListener('studio-asset-insert', onInsertAsset)
+    return () => window.removeEventListener('studio-asset-insert', onInsertAsset)
+  }, [maxRefImages, t])
+
   const slotOptions = useMemo(() => {
     if (slots.length > 0) {
       return slots.map((s) => ({
@@ -394,8 +445,11 @@ export function ImageStudioPage() {
         value: s.binding.slot_code,
       }))
     }
+    if (!slotsLoaded) {
+      return [{ label: t('加载模型槽位中…'), value: '' }]
+    }
     return [{ label: t('图像生成能力未配置，请先在管理后台绑定模型槽位'), value: '' }]
-  }, [slots, t])
+  }, [slots, slotsLoaded, t])
 
   const handleApplyPreset = (preset: StylePreset) => {
     promptVersionRef.current += 1
@@ -702,19 +756,54 @@ export function ImageStudioPage() {
     const ratio = String(params.aspect_ratio ?? '16:9')
     const res = String(params.resolution ?? '1K')
     const resultUrl = extractTaskMediaUrl(task)
+    if (!resultUrl || task.status !== 'succeeded') {
+      setNotice(t('图像生成完成后才可送入无限画布'))
+      return
+    }
     const taskIdx = Math.max(0, tasks.findIndex((item) => item.id === task.id))
 
     setSendingTaskId(task.id)
     setError(null)
     try {
       const boards = await listCanvasBoards(workspaceId)
+      const existingBoard = boards[0]
       const targetBoard =
-        boards[0] ?? (await createCanvasBoard({ workspace_id: workspaceId, title: t('默认创作画板') }))
+        existingBoard ?? (await createCanvasBoard({ workspace_id: workspaceId, title: t('默认创作画板') }))
+      let posX = 120 + (taskIdx % 4) * 60
+      let posY = 100 + (taskIdx % 3) * 60
+      if (existingBoard) {
+        try {
+          const snap = await getCanvasBoardSnapshot(existingBoard.id)
+          const existingNodes = snap.nodes ?? []
+          const overlaps = (x: number, y: number) =>
+            existingNodes.some((n) => {
+              const nw = n.width > 0 ? n.width : 320
+              const nh = n.height > 0 ? n.height : 280
+              return x < n.pos_x + nw + 24 && x + 344 > n.pos_x && y < n.pos_y + nh + 24 && y + 304 > n.pos_y
+            })
+          let candidateX = 120
+          let candidateY = 100
+          for (let col = 0; col < 12; col += 1) {
+            if (!overlaps(candidateX, candidateY)) {
+              posX = candidateX
+              posY = candidateY
+              break
+            }
+            candidateX += 360
+            if (col % 3 === 2) {
+              candidateX = 120
+              candidateY += 320
+            }
+          }
+        } catch {
+          // keep fallback coordinates if snapshot fetch fails
+        }
+      }
       await createCanvasNode(targetBoard.id, {
         node_type: 'image_artboard',
         title: taskPrompt.slice(0, 28) || task.id,
-        pos_x: 120 + (taskIdx % 4) * 60,
-        pos_y: 100 + (taskIdx % 3) * 60,
+        pos_x: posX,
+        pos_y: posY,
         width: 320,
         height: 280,
         data_json: {
@@ -730,7 +819,7 @@ export function ImageStudioPage() {
         },
       })
       if (!mountedRef.current || startSeq !== workspaceSeqRef.current) return
-      setPreviewTask(null)
+      setPreviewTaskId(null)
       navigate(`/studio/canvas?boardId=${encodeURIComponent(targetBoard.id)}`)
     } catch (err) {
       setError(err)
@@ -745,7 +834,7 @@ export function ImageStudioPage() {
     try {
       await deleteTask(task.id)
       setTasks((prev) => prev.filter((item) => item.id !== task.id))
-      setPreviewTask((prev) => (prev?.id === task.id ? null : prev))
+      setPreviewTaskId((prev) => (prev === task.id ? null : prev))
       setNotice(`${t('已删除历史记录')}: ${task.id}`)
     } catch (err) {
       setError(err)
@@ -756,7 +845,7 @@ export function ImageStudioPage() {
 
   const handleOpenDetail = useCallback((task: TaskItem) => {
     setCopiedPrompt(false)
-    setPreviewTask(task)
+    setPreviewTaskId(task.id)
   }, [])
 
   const handleCopyPrompt = useCallback((text: string) => {
@@ -1369,7 +1458,7 @@ export function ImageStudioPage() {
           title={`${t('图像任务详情')} · ${previewTask.id}`}
           onClose={() => {
             setCopiedPrompt(false)
-            setPreviewTask(null)
+            setPreviewTaskId(null)
           }}
           width={980}
         >
@@ -1592,7 +1681,7 @@ export function ImageStudioPage() {
                     size="small"
                     onClick={() => {
                       handleReuseTask(previewTask)
-                      setPreviewTask(null)
+                      setPreviewTaskId(null)
                     }}
                   >
                     {t('复用参数')}
@@ -1612,6 +1701,7 @@ export function ImageStudioPage() {
                   <StudioButton
                     size="small"
                     variant="primary"
+                    disabled={!previewUrl || previewTask.status !== 'succeeded'}
                     loading={sendingTaskId === previewTask.id}
                     onClick={() => void handleSendToCanvas(previewTask)}
                   >
@@ -1626,7 +1716,7 @@ export function ImageStudioPage() {
                   >
                     {t('删除')}
                   </StudioButton>
-                  <StudioButton size="small" onClick={() => setPreviewTask(null)}>
+                  <StudioButton size="small" onClick={() => setPreviewTaskId(null)}>
                     {t('关闭')}
                   </StudioButton>
                 </div>

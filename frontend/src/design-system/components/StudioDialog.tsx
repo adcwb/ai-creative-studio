@@ -80,6 +80,11 @@ export function StudioDialog({
           interacted.current = true
         }}
         onKeyDown={(event) => {
+          if (event.key === 'Escape' && !busy) {
+            event.stopPropagation()
+            onClose()
+            return
+          }
           if (event.key !== 'Tab') return
           const controls = [
             ...event.currentTarget.querySelectorAll<HTMLElement>(
@@ -132,6 +137,8 @@ export function StudioDialog({
           footer={null}
           closable={false}
           keyboard={!busy}
+          transitionName=""
+          maskTransitionName=""
           mask={{ closable: false }}
           onCancel={() => {
             if (!busy) onClose()

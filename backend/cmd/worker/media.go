@@ -13,15 +13,31 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/audio"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/mediaengine/ffmpeg"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/netguard"
 )
+
+type dubbingProjectStore interface {
+	GetDubbingProject(ctx context.Context, id string) (*audio.DubbingProject, error)
+	UpdateDubbingProject(ctx context.Context, p audio.DubbingProject) (*audio.DubbingProject, error)
+}
+
+type editorProjectStore interface {
+	GetProject(ctx context.Context, projectID string) (*editor.Project, error)
+	UpdateProject(ctx context.Context, p editor.Project) (*editor.Project, error)
+}
 
 func modelImageInput(ctx context.Context, store blob.Store, ref string) (string, error) {
 	const prefix = "/api/v1/media/"
@@ -264,4 +280,171 @@ func cutoutPNG(out image.Image) (string, error) {
 		return "", err
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(result.Bytes()), nil
+}
+
+func materializeEditorMedia(ctx context.Context, client *http.Client, store blob.Store, dir, clipID, rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "s3://") {
+		return "", errors.New("媒体片段缺少真实存储地址")
+	}
+	var reader io.ReadCloser
+	ext := strings.ToLower(path.Ext(strings.Split(trimmed, "?")[0]))
+	const prefix = "/api/v1/media/"
+	if idx := strings.Index(trimmed, prefix); idx >= 0 {
+		if store == nil {
+			return "", errors.New("对象存储未挂载，无法读取剪辑媒体")
+		}
+		key := path.Clean(strings.TrimLeft(trimmed[idx+len(prefix):], "/"))
+		if key == "." || key == ".." || strings.HasPrefix(key, "../") ||
+			(!strings.HasPrefix(key, "assets/") && !strings.HasPrefix(key, "outputs/")) {
+			return "", fmt.Errorf("非法的内部媒体路径: %q", trimmed)
+		}
+		rc, err := store.GetStream(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		reader = rc
+	} else {
+		if err := netguard.ValidateOutboundEndpoint(trimmed); err != nil {
+			return "", err
+		}
+		if client == nil {
+			client = http.DefaultClient
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimmed, nil)
+		if err != nil {
+			return "", err
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			return "", fmt.Errorf("下载剪辑媒体失败 (HTTP %d)", res.StatusCode)
+		}
+		reader = res.Body
+	}
+	defer reader.Close()
+	if ext == "" || len(ext) > 8 {
+		ext = ".bin"
+	}
+	localPath := filepath.Join(dir, safePathSegment(clipID, "clip")+ext)
+	f, err := os.Create(localPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, io.LimitReader(reader, 256<<20)); err != nil {
+		return "", err
+	}
+	return localPath, nil
+}
+
+func executeEditorRenderMP4(
+	ctx context.Context,
+	httpClient *http.Client,
+	blobStore blob.Store,
+	blobBackend string,
+	editorStore editorProjectStore,
+	task *catalog.Task,
+	extra map[string]any,
+) (map[string]any, int, error) {
+	started := time.Now()
+	if editorStore == nil {
+		return nil, 1, errors.New("剪辑项目存储未就绪，无法渲染 MP4")
+	}
+	if blobStore == nil {
+		return nil, 1, errors.New("对象存储未就绪，无法持久化 MP4 成品")
+	}
+	projectID, _ := extra["project_id"].(string)
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, 1, errors.New("渲染任务缺少 project_id 参数")
+	}
+	proj, err := editorStore.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), err
+	}
+
+	workDir, err := os.MkdirTemp("", "studio-render-*")
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), err
+	}
+	defer os.RemoveAll(workDir)
+
+	localProj := *proj
+	localProj.Tracks = make([]editor.TimelineTrack, len(proj.Tracks))
+	for ti, tr := range proj.Tracks {
+		localTrack := tr
+		localTrack.Clips = make([]editor.TimelineClip, len(tr.Clips))
+		copy(localTrack.Clips, tr.Clips)
+		if tr.Kind != editor.TrackSubtitle {
+			for ci := range localTrack.Clips {
+				clip := &localTrack.Clips[ci]
+				if strings.TrimSpace(clip.MediaURL) == "" {
+					continue
+				}
+				localPath, dlErr := materializeEditorMedia(ctx, httpClient, blobStore, workDir, clip.ID, clip.MediaURL)
+				if dlErr != nil {
+					if tr.Kind == editor.TrackVideo {
+						return nil, int(time.Since(started).Milliseconds()), fmt.Errorf("准备视频片段 %q 失败: %w", clip.Label, dlErr)
+					}
+					clip.MediaURL = ""
+					continue
+				}
+				clip.MediaURL = localPath
+			}
+		}
+		localProj.Tracks[ti] = localTrack
+	}
+
+	outputPath := filepath.Join(workDir, "render.mp4")
+	plan, err := ffmpeg.BuildRenderPlan(localProj, outputPath)
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), err
+	}
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), errors.New("渲染节点未安装 ffmpeg，无法合成 MP4 成片")
+	}
+	cmd := exec.CommandContext(ctx, ffmpegBin, plan.Args...)
+	outBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		snippet := strings.TrimSpace(string(outBytes))
+		if len(snippet) > 400 {
+			snippet = snippet[len(snippet)-400:]
+		}
+		return nil, int(time.Since(started).Milliseconds()), fmt.Errorf("ffmpeg 渲染失败: %w (%s)", err, snippet)
+	}
+
+	f, err := os.Open(outputPath)
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), err
+	}
+	defer f.Close()
+	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "render") + ".mp4"
+	info, err := blobStore.PutStream(ctx, key, f, "video/mp4")
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), err
+	}
+	storedURL := "/api/v1/media/" + info.Key
+	proj.LastRenderTaskID = task.ID
+	proj.LastRenderURL = storedURL
+	proj.UpdatedAt = time.Now().UTC()
+	_, _ = editorStore.UpdateProject(ctx, *proj)
+
+	latencyMS := int(time.Since(started).Milliseconds())
+	if latencyMS <= 0 {
+		latencyMS = 1
+	}
+	return map[string]any{
+		"media_url":       storedURL,
+		"output_url":      storedURL,
+		"slot_code":       task.SlotCode,
+		"mode":            "ffmpeg_mp4",
+		"storage_backend": blobBackend,
+		"storage_key":     info.Key,
+		"size_bytes":      info.SizeBytes,
+	}, latencyMS, nil
 }

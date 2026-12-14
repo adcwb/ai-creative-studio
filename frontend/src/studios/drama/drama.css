@@ -195,10 +195,19 @@
   font-size: 13px;
 }
 
+.studio-drama-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+  container-type: inline-size;
+}
+
 .studio-drama-columns {
   display: grid;
-  grid-template-columns: minmax(276px, 310px) minmax(0, 1fr) minmax(286px, 330px);
-  gap: 14px;
+  grid-template-columns: minmax(220px, 260px) minmax(300px, 1fr) minmax(230px, 280px);
+  gap: 12px;
   align-items: start;
 }
 
@@ -365,6 +374,12 @@
   font-size: 12px;
 }
 
+@container (max-width: 960px) {
+  .studio-drama-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1180px) {
   .studio-drama-columns,
   .studio-editor-monitor,
@@ -392,7 +407,7 @@
 
 .studio-track-clips {
   position: relative;
-  min-block-size: 58px;
+  min-block-size: 76px;
   border-radius: var(--radius-md);
   background: var(--studio-canvas);
 }
@@ -405,6 +420,7 @@
   font: inherit;
   text-align: start;
   overflow: hidden;
+  user-select: none;
 }
 
 .studio-track-clip > :is(strong, span) {
@@ -581,7 +597,7 @@
 
 .studio-track-clips-canvas {
   position: relative;
-  min-block-size: 58px;
+  min-block-size: 76px;
   border-radius: var(--radius-md);
   background: var(--studio-canvas);
   border: 1px solid var(--studio-hairline);
