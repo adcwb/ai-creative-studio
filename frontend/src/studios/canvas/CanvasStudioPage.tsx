@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../../asset-drawer/AssetDrawer'
+import { ConfirmDialog } from '../../design-system/components/ConfirmDialog'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioDialog } from '../../design-system/components/StudioDialog'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
@@ -32,12 +33,15 @@ import {
   createCanvasBoard,
   createCanvasEdge,
   createCanvasNode,
+  deleteCanvasBoard,
   deleteCanvasEdge,
   deleteCanvasNode,
+  duplicateCanvasBoard,
   exportCanvasBoardPackage,
   generateCanvasMultiModel,
   getCanvasBoardSnapshot,
   listCanvasBoards,
+  renameCanvasBoard,
   replacePosterLayers,
   triggerCanvasInpaintOrCutout,
   updateCanvasNode,
@@ -162,6 +166,9 @@ export function CanvasStudioPage() {
   const [boardsLoaded, setBoardsLoaded] = useState(false)
   const [activeBoardId, setActiveBoardId] = useState<string>('')
   const [newBoardTitle, setNewBoardTitle] = useState('')
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [renameTitle, setRenameTitle] = useState('')
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [backendNodes, setBackendNodes] = useState<CanvasNode[]>([])
   const [flowNodes, setFlowNodes] = useState<CanvasFlowNode[]>([])
   const [backendEdges, setBackendEdges] = useState<CanvasEdge[]>([])
@@ -686,6 +693,80 @@ export function CanvasStudioPage() {
     }
   }
 
+  const handleRenameBoard = async () => {
+    const title = renameTitle.trim()
+    if (!activeBoardId || !title) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await renameCanvasBoard(activeBoardId, title)
+      if (!mountedRef.current) return
+      setBoards((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
+      setRenameOpen(false)
+      setNotice(`${t('已重命名画板')}: ${updated.title}`)
+    } catch (err) {
+      if (mountedRef.current) setError(err)
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
+
+  const handleDuplicateBoard = async () => {
+    if (!activeBoardId) return
+    const current = boards.find((b) => b.id === activeBoardId)
+    setBusy(true)
+    setError(null)
+    try {
+      const created = await duplicateCanvasBoard(
+        activeBoardId,
+        current ? `${current.title} (${t('副本')})` : undefined,
+      )
+      if (!mountedRef.current) return
+      setBoards((prev) => [created, ...prev])
+      setActiveBoardId(created.id)
+      if (requestedBoardId) {
+        setSearchParams({ boardId: created.id }, { replace: true })
+      }
+      await loadSnapshot(created.id)
+      setNotice(`${t('已复制画板')}: ${created.title}`)
+    } catch (err) {
+      if (mountedRef.current) setError(err)
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
+
+  const handleDeleteBoard = async () => {
+    if (!activeBoardId) return
+    const deletingId = activeBoardId
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteCanvasBoard(deletingId)
+      if (!mountedRef.current) return
+      const remaining = boards.filter((b) => b.id !== deletingId)
+      setBoards(remaining)
+      const nextId = remaining[0]?.id ?? ''
+      setActiveBoardId(nextId)
+      setDeleteConfirmOpen(false)
+      if (requestedBoardId) {
+        if (nextId) setSearchParams({ boardId: nextId }, { replace: true })
+        else setSearchParams({}, { replace: true })
+      }
+      if (nextId) {
+        await loadSnapshot(nextId)
+      } else {
+        syncFlowNodes([])
+        setBackendEdges([])
+      }
+      setNotice(t('已删除画板'))
+    } catch (err) {
+      if (mountedRef.current) setError(err)
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
+
   const computeNextNodePosition = useCallback((existing: CanvasNode[], width = 300, height = 240) => {
     const overlaps = (x: number, y: number) =>
       existing.some((n) => {
@@ -1151,6 +1232,32 @@ export function CanvasStudioPage() {
           <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleCreateBoard()}>
             {t('新建画板')}
           </StudioButton>
+          {activeBoardId && (
+            <>
+              <StudioButton
+                size="small"
+                disabled={busy}
+                onClick={() => {
+                  const cur = boards.find((b) => b.id === activeBoardId)
+                  setRenameTitle(cur?.title ?? '')
+                  setRenameOpen(true)
+                }}
+              >
+                {t('重命名')}
+              </StudioButton>
+              <StudioButton size="small" disabled={busy} onClick={() => void handleDuplicateBoard()}>
+                {t('复制画板')}
+              </StudioButton>
+              <StudioButton
+                size="small"
+                variant="danger"
+                disabled={busy}
+                onClick={() => setDeleteConfirmOpen(true)}
+              >
+                {t('删除画板')}
+              </StudioButton>
+            </>
+          )}
         </div>
 
         <div className="studio-canvas-topbar-group">
@@ -1564,6 +1671,54 @@ export function CanvasStudioPage() {
             </pre>
           </div>
         </StudioDialog>
+      )}
+
+      {renameOpen && (
+        <StudioDialog
+          title={t('重命名画板')}
+          onClose={() => setRenameOpen(false)}
+          busy={busy}
+          width={440}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <StudioField label={t('画板名称')}>
+              {(props) => (
+                <StudioInput
+                  {...props}
+                  value={renameTitle}
+                  onChange={setRenameTitle}
+                  placeholder={t('输入新的画板名称')}
+                />
+              )}
+            </StudioField>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <StudioButton size="small" disabled={busy} onClick={() => setRenameOpen(false)}>
+                {t('取消')}
+              </StudioButton>
+              <StudioButton
+                size="small"
+                variant="primary"
+                loading={busy}
+                disabled={!renameTitle.trim()}
+                onClick={() => void handleRenameBoard()}
+              >
+                {t('保存')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioDialog>
+      )}
+
+      {deleteConfirmOpen && (
+        <ConfirmDialog
+          title={t('确认删除画板')}
+          message={t('删除画板将同时清理其节点与连线数据且不可恢复，是否继续？')}
+          confirmLabel={t('确认删除')}
+          cancelLabel={t('取消')}
+          busy={busy}
+          onConfirm={() => void handleDeleteBoard()}
+          onCancel={() => setDeleteConfirmOpen(false)}
+        />
       )}
     </div>
   )

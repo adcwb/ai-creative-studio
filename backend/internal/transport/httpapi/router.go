@@ -202,6 +202,9 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/canvas/boards", handleListCanvasBoards(cfg.CanvasService))
 	mux.HandleFunc("POST /api/v1/canvas/boards", handleCreateCanvasBoard(cfg.CanvasService))
 	mux.HandleFunc("GET /api/v1/canvas/boards/{id}", handleGetCanvasBoard(cfg.CanvasService))
+	mux.HandleFunc("PATCH /api/v1/canvas/boards/{id}", handleRenameCanvasBoard(cfg.CanvasService))
+	mux.HandleFunc("DELETE /api/v1/canvas/boards/{id}", handleDeleteCanvasBoard(cfg.CanvasService))
+	mux.HandleFunc("POST /api/v1/canvas/boards/{id}/duplicate", handleDuplicateCanvasBoard(cfg.CanvasService))
 	mux.HandleFunc("POST /api/v1/canvas/boards/{id}/nodes", handleCreateCanvasNode(cfg.CanvasService))
 	mux.HandleFunc("PATCH /api/v1/canvas/boards/{id}/nodes/{nodeId}", handleUpdateCanvasNode(cfg.CanvasService))
 	mux.HandleFunc("DELETE /api/v1/canvas/boards/{id}/nodes/{nodeId}", handleDeleteCanvasNode(cfg.CanvasService))
@@ -224,6 +227,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/audio/transcripts", handleCreateTranscript(cfg.AudioService))
 	mux.HandleFunc("PUT /api/v1/audio/transcripts/{id}/segments", handleUpdateTranscriptSegments(cfg.AudioService))
 	mux.HandleFunc("GET /api/v1/audio/transcripts/{id}/export", handleExportTranscriptSubtitles(cfg.AudioService))
+	mux.HandleFunc("POST /api/v1/audio/sound-effects/generate", handleGenerateSoundFX(cfg.AudioService))
 
 	// Phase 4: Story Bible Drama Studio (/studio/drama) & Timeline Editor (/studio/editor) routes
 	mux.HandleFunc("GET /api/v1/drama/series", handleListDramaSeries(cfg.DramaService))

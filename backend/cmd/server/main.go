@@ -637,6 +637,21 @@ type audioTaskBridge struct {
 }
 
 func (b audioTaskBridge) DispatchTask(ctx context.Context, actor iam.SubjectContext, req audioapp.TaskDispatchRequest) (string, error) {
+	if req.SlotCode == "audio.sfx_generate" {
+		t, _, err := b.svc.SubmitLocalTask(ctx, actor, catalogapp.SubmitLocalTaskInput{
+			IdempotencyKey: req.IdempotencyKey,
+			WorkspaceID:    req.WorkspaceID,
+			Kind:           req.SlotCode,
+			Params: catalog.TaskRequestParams{
+				Prompt: req.Prompt,
+				Extra:  req.Extra,
+			},
+		})
+		if err != nil {
+			return "", err
+		}
+		return t.ID, nil
+	}
 	t, _, err := b.svc.SubmitTask(ctx, actor, catalogapp.SubmitTaskInput{
 		IdempotencyKey: req.IdempotencyKey,
 		WorkspaceID:    req.WorkspaceID,

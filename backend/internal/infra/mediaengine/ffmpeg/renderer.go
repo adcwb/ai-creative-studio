@@ -113,11 +113,12 @@ func BuildRenderPlan(proj editor.Project, outputPath string) (*RenderPlan, error
 	}
 
 	filterComplex := strings.Join(filters, ";")
-	args = append(args, "-filter_complex", filterComplex, "-map", "[vout]")
-	if hasAudio {
-		args = append(args, "-map", "[aout]", "-c:a", "aac", "-b:a", "192k")
+	if !hasAudio {
+		nullAudioIdx := inputIdx
+		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
+		args = append(args, "-filter_complex", filterComplex, "-map", "[vout]", "-map", fmt.Sprintf("%d:a", nullAudioIdx), "-shortest", "-c:a", "aac")
 	} else {
-		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000", "-shortest", "-c:a", "aac")
+		args = append(args, "-filter_complex", filterComplex, "-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k")
 	}
 	args = append(args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", outputPath)
 

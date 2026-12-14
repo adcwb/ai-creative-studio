@@ -1597,25 +1597,33 @@ export function DramaStudioPage() {
                 {assetKind === 'character' && (
                   <StudioField label={t('绑定声音实验室音色 ID')}>
                     {(props) => {
+                      const presetVoices = [
+                        { label: `${t('映创首席科普旁白')} (voice_corp_narrator)`, value: 'voice_corp_narrator' },
+                        { label: `${t('漫剧青年主角')} (voice_drama_lead)`, value: 'voice_drama_lead' },
+                        { label: `${t('品牌亲和女声')} (voice_brand_warm)`, value: 'voice_brand_warm' },
+                      ]
                       const voiceOptions = voices.map((v) => ({
                         label: `${v.name} (${v.id})`,
                         value: v.id,
                       }))
+                      for (const preset of presetVoices) {
+                        if (!voiceOptions.some((o) => o.value === preset.value)) {
+                          voiceOptions.push(preset)
+                        }
+                      }
                       if (
                         assetVoiceId &&
                         !voiceOptions.some((o) => o.value === assetVoiceId)
                       ) {
                         voiceOptions.unshift({ label: assetVoiceId, value: assetVoiceId })
                       }
-                      return voiceOptions.length > 0 ? (
+                      return (
                         <StudioSelect
                           id={props.id}
                           value={assetVoiceId}
                           options={voiceOptions}
                           onChange={setAssetVoiceId}
                         />
-                      ) : (
-                        <StudioInput {...props} value={assetVoiceId} onChange={setAssetVoiceId} />
                       )
                     }}
                   </StudioField>

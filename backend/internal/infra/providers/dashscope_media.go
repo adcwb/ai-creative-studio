@@ -216,6 +216,15 @@ func normalizeDashScopeVoice(raw string) string {
 	}
 }
 
+func cosyVoiceFallback(voice string) string {
+	switch strings.ToLower(strings.TrimSpace(voice)) {
+	case "ethan", "ryan", "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
+		return "longcheng"
+	default:
+		return "longxiaochun"
+	}
+}
+
 func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (string, error) {
 	resolvedVoice := normalizeDashScopeVoice(voice)
 	endpoint := "services/audio/tts/SpeechSynthesizer"
@@ -231,9 +240,13 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 	}
 	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, map[string]any{"model": model, "input": input}, false)
 	if err != nil && isQwenAudioTTS {
-		fallbackInput := map[string]any{"text": text, "voice": resolvedVoice}
+		fallbackInput := map[string]any{"text": text, "voice": resolvedVoice, "language_type": "Auto"}
 		if fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false); fbErr == nil && fbOut.Output.Audio.URL != "" {
 			return fbOut.Output.Audio.URL, nil
+		}
+		cosyInput := map[string]any{"text": text, "voice": cosyVoiceFallback(resolvedVoice), "format": "mp3"}
+		if cosyOut, cosyErr := dashScopeRequest(ctx, client, provider, key, "services/audio/tts/SpeechSynthesizer", map[string]any{"model": model, "input": cosyInput}, false); cosyErr == nil && cosyOut.Output.Audio.URL != "" {
+			return cosyOut.Output.Audio.URL, nil
 		}
 	}
 	if err != nil {

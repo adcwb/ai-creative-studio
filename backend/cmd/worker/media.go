@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -443,6 +445,127 @@ func executeEditorRenderMP4(
 		"output_url":      storedURL,
 		"slot_code":       task.SlotCode,
 		"mode":            "ffmpeg_mp4",
+		"storage_backend": blobBackend,
+		"storage_key":     info.Key,
+		"size_bytes":      info.SizeBytes,
+	}, latencyMS, nil
+}
+
+func synthesizeProceduralWAV(kind, style, prompt string, durationSec float64) []byte {
+	const sampleRate = 24000
+	const channels = 2
+	if durationSec < 2 {
+		durationSec = 2
+	}
+	if durationSec > 15 {
+		durationSec = 15
+	}
+	numSamples := int(float64(sampleRate) * durationSec)
+	dataSize := numSamples * channels * 2
+	buf := make([]byte, 44+dataSize)
+
+	copy(buf[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(36+dataSize))
+	copy(buf[8:12], "WAVE")
+	copy(buf[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(buf[16:20], 16)
+	binary.LittleEndian.PutUint16(buf[20:22], 1)
+	binary.LittleEndian.PutUint16(buf[22:24], channels)
+	binary.LittleEndian.PutUint32(buf[24:28], sampleRate)
+	binary.LittleEndian.PutUint32(buf[28:32], sampleRate*channels*2)
+	binary.LittleEndian.PutUint16(buf[32:34], channels*2)
+	binary.LittleEndian.PutUint16(buf[34:36], 16)
+	copy(buf[36:40], "data")
+	binary.LittleEndian.PutUint32(buf[40:44], uint32(dataSize))
+
+	var freqs []float64
+	switch strings.ToLower(strings.TrimSpace(style)) {
+	case "guofeng":
+		// Pentatonic (C D E G A)
+		freqs = []float64{261.63, 293.66, 329.63, 392.00, 440.00}
+	case "cyber":
+		freqs = []float64{110.0, 220.0, 277.18, 329.63, 440.0}
+	case "suspense":
+		freqs = []float64{98.0, 146.83, 155.56, 233.08}
+	default:
+		freqs = []float64{196.0, 246.94, 293.66, 392.0}
+	}
+	var seed uint32 = 2166136261
+	for i := 0; i < len(prompt); i++ {
+		seed ^= uint32(prompt[i])
+		seed *= 16777619
+	}
+
+	fadeSamples := int(float64(sampleRate) * 0.25)
+	for i := 0; i < numSamples; i++ {
+		t := float64(i) / float64(sampleRate)
+		env := 1.0
+		if i < fadeSamples {
+			env = float64(i) / float64(fadeSamples)
+		} else if i > numSamples-fadeSamples {
+			env = float64(numSamples-i) / float64(fadeSamples)
+		}
+		var left, right float64
+		if kind == "sfx" {
+			decay := math.Exp(-t * 1.4)
+			f0 := freqs[int(seed)%len(freqs)]
+			sweep := f0 * (1.0 + 0.6*math.Exp(-t*4.0))
+			left = math.Sin(2*math.Pi*sweep*t) * decay * 0.45
+			right = math.Sin(2*math.Pi*(sweep*1.015)*t+0.4) * decay * 0.45
+		} else {
+			step := int(t/0.75) % len(freqs)
+			note := freqs[(step+int(seed%3))%len(freqs)]
+			pad := math.Sin(2*math.Pi*(freqs[0]*0.5)*t) * 0.22
+			melodyEnv := math.Exp(-math.Mod(t, 0.75) * 2.2)
+			melody := math.Sin(2*math.Pi*note*t) * melodyEnv * 0.25
+			harmonic := math.Sin(2*math.Pi*(note*1.5)*t+0.3) * melodyEnv * 0.10
+			left = pad + melody + harmonic
+			right = pad + melody*0.92 + harmonic*1.1
+		}
+		lSample := int16(max(-32767, min(32767, int(left*env*24000))))
+		rSample := int16(max(-32767, min(32767, int(right*env*24000))))
+		offset := 44 + i*4
+		binary.LittleEndian.PutUint16(buf[offset:offset+2], uint16(lSample))
+		binary.LittleEndian.PutUint16(buf[offset+2:offset+4], uint16(rSample))
+	}
+	return buf
+}
+
+func executeSoundFXGenerate(
+	ctx context.Context,
+	blobStore blob.Store,
+	blobBackend string,
+	task *catalog.Task,
+	extra map[string]any,
+) (map[string]any, int, error) {
+	started := time.Now()
+	if blobStore == nil {
+		return nil, 1, errors.New("对象存储未就绪，无法持久化生成的音频文件")
+	}
+	req := extractImageRequestFromPayload(task.Payload)
+	kind, _ := extra["kind"].(string)
+	style, _ := extra["style"].(string)
+	durationSec, _ := extra["duration_sec"].(float64)
+	if durationSec <= 0 {
+		durationSec = 5
+	}
+	wavBytes := synthesizeProceduralWAV(kind, style, req.Prompt, durationSec)
+	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "sfx") + ".wav"
+	info, err := blobStore.PutStream(ctx, key, bytes.NewReader(wavBytes), "audio/wav")
+	if err != nil {
+		return nil, int(time.Since(started).Milliseconds()), err
+	}
+	storedURL := "/api/v1/media/" + info.Key
+	latencyMS := int(time.Since(started).Milliseconds())
+	if latencyMS <= 0 {
+		latencyMS = 1
+	}
+	return map[string]any{
+		"media_url":       storedURL,
+		"output_url":      storedURL,
+		"slot_code":       task.SlotCode,
+		"mode":            "procedural_wav",
+		"duration_sec":    durationSec,
 		"storage_backend": blobBackend,
 		"storage_key":     info.Key,
 		"size_bytes":      info.SizeBytes,

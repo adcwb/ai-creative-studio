@@ -2,6 +2,7 @@ package canvasapp
 
 import (
 	"context"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/canvas"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
@@ -115,6 +116,12 @@ type Store interface {
 
 	CreateEdge(ctx context.Context, edge canvas.Edge) (*canvas.Edge, error)
 	DeleteEdge(ctx context.Context, boardID, edgeID string) error
+}
+
+// BoardLifecycleStore is an optional extension implemented by persistent canvas stores for board rename/delete.
+type BoardLifecycleStore interface {
+	UpdateBoardTitle(ctx context.Context, boardID, title string, updatedAt time.Time) (*canvas.Board, error)
+	DeleteBoard(ctx context.Context, boardID string) error
 }
 
 type IDGenerator interface {

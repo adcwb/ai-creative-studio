@@ -237,7 +237,7 @@ export function ProvidersPage() {
     try {
       const res = await syncProviderModels(id)
       setNotice(
-        `${t('上游模型同步完成')} · ${res.provider_name}（${t('共发现')} ${res.total}，${t('新增')} ${res.created}，${t('跳过')} ${res.skipped}）`,
+        `${t('上游模型同步完成')} · ${res.provider_name}（${t('共发现')} ${res.total}，${t('新增')} ${res.created}，${t('刷新规格')} ${res.updated ?? 0}，${t('跳过')} ${res.skipped}）`,
       )
       await reload()
     } catch (err) {

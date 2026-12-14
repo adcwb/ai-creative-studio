@@ -302,3 +302,74 @@ func handleExportCanvasPackage(svc *canvasapp.Service) http.HandlerFunc {
 		WriteJSON(w, http.StatusOK, pkg)
 	}
 }
+
+func handleRenameCanvasBoard(svc *canvasapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCanvasService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			Title string `json:"title"`
+		}
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		updated, err := svc.RenameBoard(r.Context(), subj, r.PathValue("id"), body.Title)
+		if err != nil {
+			writeCanvasError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, updated)
+	}
+}
+
+func handleDuplicateCanvasBoard(svc *canvasapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCanvasService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			Title string `json:"title"`
+		}
+		if r.ContentLength > 0 {
+			if !DecodeJSON(w, r, &body) {
+				return
+			}
+		}
+		created, err := svc.DuplicateBoard(r.Context(), subj, r.PathValue("id"), body.Title)
+		if err != nil {
+			writeCanvasError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, created)
+	}
+}
+
+func handleDeleteCanvasBoard(svc *canvasapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCanvasService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		boardID := r.PathValue("id")
+		if err := svc.DeleteBoard(r.Context(), subj, boardID); err != nil {
+			writeCanvasError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": boardID})
+	}
+}

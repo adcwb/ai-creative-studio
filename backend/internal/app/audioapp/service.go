@@ -385,3 +385,55 @@ func (s *Service) ExportSubtitles(ctx context.Context, actor iam.SubjectContext,
 		return "", "", audio.ErrInvalidInput("format", "字幕导出格式仅支持 srt 或 vtt")
 	}
 }
+
+// --- BGM & Sound Effects (SFX) Generation ---
+
+func (s *Service) GenerateSoundFX(ctx context.Context, actor iam.SubjectContext, in GenerateSoundFXInput) (string, error) {
+	if err := requireWrite(actor); err != nil {
+		return "", err
+	}
+	if s.dispatcher == nil {
+		return "", audio.NewError(503, "provider_not_ready", "任务调度网关未就绪")
+	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if prompt == "" {
+		return "", audio.ErrInvalidInput("prompt", "请描述期望生成的背景音乐或音效场景")
+	}
+	kind := strings.ToLower(strings.TrimSpace(in.Kind))
+	if kind == "" {
+		kind = "bgm"
+	}
+	if kind != "bgm" && kind != "sfx" {
+		return "", audio.ErrInvalidInput("kind", "生成类型仅支持 bgm 或 sfx")
+	}
+	dur := in.DurationSec
+	if dur <= 0 {
+		dur = 5
+	}
+	if dur < 2 || dur > 30 {
+		return "", audio.ErrInvalidInput("duration_sec", "音频时长需在 2 至 30 秒之间")
+	}
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	if wsID == "" {
+		wsID = "ws_default"
+	}
+	style := strings.TrimSpace(in.Style)
+	if style == "" {
+		style = "ambient"
+	}
+	idem, err := s.newID("sfx_")
+	if err != nil {
+		return "", err
+	}
+	return s.dispatcher.DispatchTask(ctx, actor, TaskDispatchRequest{
+		IdempotencyKey: idem,
+		WorkspaceID:    wsID,
+		SlotCode:       "audio.sfx_generate",
+		Prompt:         prompt,
+		Extra: map[string]any{
+			"kind":         kind,
+			"style":        style,
+			"duration_sec": dur,
+		},
+	})
+}

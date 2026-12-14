@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { MediaUploadButton } from '../../components/MediaUploadButton'
@@ -13,12 +13,14 @@ import { StudioSegmented } from '../../design-system/components/StudioSegmented'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
+import { startCopilotRun } from '../../services/agent'
 import {
   cloneVoice,
   createDubbingProject,
   createTranscript,
   deleteVoice,
   exportSubtitles,
+  generateSoundFX,
   listDubbingProjects,
   listTranscripts,
   listVoices,
@@ -33,7 +35,7 @@ import {
   type VoiceScope,
 } from '../../services/audio'
 import { createLibraryAsset } from '../../services/assets'
-import { getTask } from '../../services/catalog'
+import { getTask, listPublicSlots, type ResolvedSlotView } from '../../services/catalog'
 import {
   createEditorProject,
   listEditorProjects,
@@ -45,7 +47,45 @@ import '../canvas/canvas.css'
 import { downloadBlob } from '../download'
 import { WaveformPreview } from './WaveformPreview'
 
-type AudioLabTab = 'voices' | 'dubbing' | 'asr'
+type AudioLabTab = 'voices' | 'dubbing' | 'sfx' | 'realtime' | 'asr'
+
+interface SoundFXGenerationItem {
+  id: string
+  kind: 'bgm' | 'sfx'
+  style: string
+  prompt: string
+  durationSec: number
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  outputUrl?: string
+  error?: string
+}
+
+interface RealtimeTurn {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  createdAt: string
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string
+}
+interface SpeechRecognitionResultLike {
+  0?: SpeechRecognitionAlternativeLike
+}
+interface SpeechRecognitionEventLike {
+  results?: ArrayLike<SpeechRecognitionResultLike>
+}
+interface SpeechRecognitionLike {
+  lang: string
+  interimResults: boolean
+  maxAlternatives: number
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
 
 export function AudioStudioPage() {
   const { t, formatDate } = useI18n()
@@ -77,6 +117,24 @@ export function AudioStudioPage() {
   const [draftLines, setDraftLines] = useState<DubbingLine[]>([])
   const [savingLineId, setSavingLineId] = useState<string | null>(null)
   const [resolvedTaskIds, setResolvedTaskIds] = useState<Record<string, boolean>>({})
+  const [lineTaskErrors, setLineTaskErrors] = useState<Record<string, string>>({})
+
+  // BGM / SFX Studio state
+  const [sfxKind, setSfxKind] = useState<'bgm' | 'sfx'>('bgm')
+  const [sfxStyle, setSfxStyle] = useState('guofeng')
+  const [sfxDuration, setSfxDuration] = useState('5')
+  const [sfxPrompt, setSfxPrompt] = useState('')
+  const [sfxItems, setSfxItems] = useState<SoundFXGenerationItem[]>([])
+  const [pushingSfxId, setPushingSfxId] = useState<string | null>(null)
+
+  // Realtime Voice Conversation state
+  const [audioSlots, setAudioSlots] = useState<ResolvedSlotView[]>([])
+  const [realtimeTurns, setRealtimeTurns] = useState<RealtimeTurn[]>([])
+  const [realtimeInput, setRealtimeInput] = useState('')
+  const [realtimeBusy, setRealtimeBusy] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [autoSpeakReply, setAutoSpeakReply] = useState(true)
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
   // ASR Transcription state
   const [transcripts, setTranscripts] = useState<Transcript[]>([])
@@ -116,6 +174,9 @@ export function AudioStudioPage() {
 
   useEffect(() => {
     void refreshAll()
+    listPublicSlots()
+      .then((items) => setAudioSlots(items ?? []))
+      .catch(() => setAudioSlots([]))
   }, [refreshAll])
 
   const handleCloneVoice = async () => {
@@ -259,6 +320,8 @@ export function AudioStudioPage() {
             }
           } else if (task.status === 'failed' || task.status === 'cancelled') {
             setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
+            const errMsg = task.error_message || t('配音合成失败')
+            setLineTaskErrors((prev) => ({ ...prev, [line.id]: errMsg }))
             if (task.error_message) {
               setError(new Error(task.error_message))
             }
@@ -298,6 +361,264 @@ export function AudioStudioPage() {
     } finally {
       setSavingLineId(null)
     }
+  }
+
+  const handleGenerateSoundFX = async () => {
+    if (!sfxPrompt.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      const dur = Math.min(30, Math.max(2, Number(sfxDuration) || 5))
+      const res = await generateSoundFX({
+        workspace_id: workspaceId,
+        kind: sfxKind,
+        style: sfxStyle,
+        prompt: sfxPrompt.trim(),
+        duration_sec: dur,
+      })
+      setSfxItems((prev) => [
+        {
+          id: res.task_id,
+          kind: sfxKind,
+          style: sfxStyle,
+          prompt: sfxPrompt.trim(),
+          durationSec: dur,
+          status: 'queued',
+        },
+        ...prev,
+      ])
+      setNotice(`${t('已提交音频生成任务')}: ${res.task_id}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    const pending = sfxItems.filter((item) => item.status === 'queued' || item.status === 'running')
+    if (pending.length === 0) return undefined
+    let cancelled = false
+    const poll = async () => {
+      for (const item of pending) {
+        if (cancelled) continue
+        try {
+          const task = await getTask(item.id)
+          if (cancelled || !task || !task.status) continue
+          if (task.status === 'succeeded') {
+            const url = String(task.result_json?.output_url ?? task.result_json?.media_url ?? '').trim()
+            setSfxItems((prev) =>
+              prev.map((s) => (s.id === item.id ? { ...s, status: 'succeeded', outputUrl: url } : s)),
+            )
+            setNotice(`${t('音频生成完成')}: ${item.prompt.slice(0, 18)}`)
+          } else if (task.status === 'failed' || task.status === 'cancelled') {
+            setSfxItems((prev) =>
+              prev.map((s) =>
+                s.id === item.id
+                  ? { ...s, status: 'failed', error: task.error_message || t('音频生成失败') }
+                  : s,
+              ),
+            )
+          } else if (task.status === 'running' && item.status !== 'running') {
+            setSfxItems((prev) =>
+              prev.map((s) => (s.id === item.id ? { ...s, status: 'running' } : s)),
+            )
+          }
+        } catch {
+          // keep polling resilient
+        }
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => {
+      void poll()
+    }, 2000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [sfxItems, t])
+
+  const handleSaveSfxToAssets = async (item: SoundFXGenerationItem) => {
+    if (!item.outputUrl || !isRenderableMediaUrl(item.outputUrl)) return
+    setBusy(true)
+    setError(null)
+    try {
+      await createLibraryAsset({
+        workspace_id: workspaceId,
+        scope: 'self',
+        kind: 'audio',
+        name: `${item.kind.toUpperCase()} · ${item.prompt.slice(0, 20)}`,
+        media_url: item.outputUrl,
+        meta: `${item.style} · ${item.durationSec}s`,
+      })
+      window.dispatchEvent(new CustomEvent('studio-assets-updated'))
+      setNotice(`${t('已保存音频至企业素材库')}: ${item.prompt.slice(0, 18)}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePushSfxToEditor = async (item: SoundFXGenerationItem) => {
+    if (!item.outputUrl || !isRenderableMediaUrl(item.outputUrl)) return
+    setPushingSfxId(item.id)
+    setError(null)
+    try {
+      const existingProjects = await listEditorProjects(workspaceId)
+      let targetProject = existingProjects[0]
+      if (!targetProject) {
+        targetProject = await createEditorProject({
+          workspace_id: workspaceId,
+          title: item.prompt.slice(0, 24) || t('配音快剪工程'),
+        })
+      }
+      const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
+      const targetKind: TimelineTrack['kind'] = item.kind === 'bgm' ? 'bgm' : 'voice'
+      const hasTrack = currentTracks.some((tr) => tr.kind === targetKind)
+      const baseTracks: TimelineTrack[] = hasTrack
+        ? currentTracks
+        : [
+            ...currentTracks,
+            {
+              id: targetKind === 'bgm' ? 'tr_bgm' : 'tr_voice',
+              kind: targetKind,
+              name: targetKind === 'bgm' ? t('背景音乐轨') : t('配音轨'),
+              muted: false,
+              clips: [],
+            },
+          ]
+      const durMs = Math.round(item.durationSec * 1000)
+      const updatedTracks = baseTracks.map((tr) => {
+        if (tr.kind !== targetKind) return tr
+        const startMs = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
+        return {
+          ...tr,
+          clips: [
+            ...tr.clips,
+            {
+              id: `sfx_${item.id}_${Date.now()}`,
+              label: item.prompt.slice(0, 24) || item.style,
+              media_url: item.outputUrl,
+              start_ms: startMs,
+              duration_ms: durMs,
+              trim_in_ms: 0,
+              trim_out_ms: durMs,
+              volume: targetKind === 'bgm' ? 0.8 : 1,
+            },
+          ],
+        }
+      })
+      const updated = await updateEditorProject(targetProject.id, { tracks_json: updatedTracks })
+      setNotice(`${t('已发送至快剪时间轴')}: ${updated.title}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setPushingSfxId(null)
+    }
+  }
+
+  const speakRealtimeReply = useCallback((text: string) => {
+    if (!autoSpeakReply || !text.trim() || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return
+    }
+    try {
+      window.speechSynthesis.cancel()
+      const utter = new SpeechSynthesisUtterance(text)
+      utter.lang = 'zh-CN'
+      window.speechSynthesis.speak(utter)
+    } catch {
+      // ignore speech synthesis restrictions
+    }
+  }, [autoSpeakReply])
+
+  const handleSendRealtimeTurn = async (customText?: string) => {
+    const content = (customText ?? realtimeInput).trim()
+    if (!content || realtimeBusy) return
+    setRealtimeBusy(true)
+    setError(null)
+    const userTurn: RealtimeTurn = {
+      id: `rt_u_${Date.now()}`,
+      role: 'user',
+      text: content,
+      createdAt: new Date().toISOString(),
+    }
+    setRealtimeTurns((prev) => [...prev, userTurn])
+    if (!customText) setRealtimeInput('')
+    try {
+      let streamedText = ''
+      const run = await startCopilotRun(
+        {
+          workspace_id: workspaceId,
+          studio_domain: 'audio',
+          prompt: content,
+        },
+        (eventType, data) => {
+          if (eventType === 'token' && data && typeof data === 'object' && 'text' in data) {
+            streamedText += String((data as { text?: string }).text ?? '')
+          }
+        },
+      )
+      const tokenEvents = (run.events_json ?? [])
+        .filter((ev) => ev.type === 'token' && ev.text)
+        .map((ev) => ev.text ?? '')
+        .join('')
+      const replyText =
+        streamedText.trim() ||
+        tokenEvents.trim() ||
+        [...(run.events_json ?? [])].reverse().find((ev) => Boolean(ev.text))?.text?.trim() ||
+        t('已完成语音对话响应')
+      setRealtimeTurns((prev) => [
+        ...prev,
+        {
+          id: `rt_a_${Date.now()}`,
+          role: 'assistant',
+          text: replyText,
+          createdAt: new Date().toISOString(),
+        },
+      ])
+      speakRealtimeReply(replyText)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setRealtimeBusy(false)
+    }
+  }
+
+  const handleToggleMic = () => {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop()
+      setListening(false)
+      return
+    }
+    if (typeof window === 'undefined') return
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike
+    }
+    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition
+    if (!Ctor) {
+      setNotice(t('当前浏览器不支持原生麦克风语音识别，请直接输入文本对话'))
+      return
+    }
+    const rec = new Ctor()
+    rec.lang = 'zh-CN'
+    rec.interimResults = false
+    rec.maxAlternatives = 1
+    rec.onresult = (ev) => {
+      const spoken = ev.results?.[0]?.[0]?.transcript?.trim() ?? ''
+      setListening(false)
+      if (spoken) {
+        setRealtimeInput(spoken)
+        void handleSendRealtimeTurn(spoken)
+      }
+    }
+    rec.onerror = () => setListening(false)
+    rec.onend = () => setListening(false)
+    recognitionRef.current = rec
+    setListening(true)
+    rec.start()
   }
 
   const handlePushLineToEditor = async (line: DubbingLine) => {
@@ -514,6 +835,8 @@ export function AudioStudioPage() {
           options={[
             { label: t('音色工坊'), value: 'voices' },
             { label: t('多角色台词合成台'), value: 'dubbing' },
+            { label: t('BGM / 音效工坊'), value: 'sfx' },
+            { label: t('实时语音对话'), value: 'realtime' },
             { label: t('智能听写转录台'), value: 'asr' },
           ]}
         />
@@ -883,6 +1206,8 @@ export function AudioStudioPage() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       {isRenderableMediaUrl(line.output_url) ? (
                         <StudioTag tone="success">{t('音频已就绪')}</StudioTag>
+                      ) : lineTaskErrors[line.id] ? (
+                        <StudioTag tone="error">{`${t('合成失败')}: ${lineTaskErrors[line.id]}`}</StudioTag>
                       ) : line.output_task_id ? (
                         <StudioTag tone="warning">{`${t('已下发合成任务')}: ${line.output_task_id}`}</StudioTag>
                       ) : (
@@ -920,6 +1245,243 @@ export function AudioStudioPage() {
                         </StudioButton>
                       </div>
                     </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </StudioCard>
+        </div>
+      )}
+
+      {tab === 'sfx' && (
+        <div className="studio-audio-grid">
+          <StudioCard title={t('BGM 与环境音效生成')} eyebrow={t('声音合成')}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <StudioField label={t('生成类型')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={sfxKind}
+                    onChange={(val) => setSfxKind(val as 'bgm' | 'sfx')}
+                    options={[
+                      { label: t('BGM 背景音乐'), value: 'bgm' },
+                      { label: t('SFX 环境音效'), value: 'sfx' },
+                    ]}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('风格情绪预设')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={sfxStyle}
+                    onChange={setSfxStyle}
+                    options={[
+                      { label: t('国风古韵'), value: 'guofeng' },
+                      { label: t('赛博电子'), value: 'cyber' },
+                      { label: t('悬疑低频'), value: 'suspense' },
+                      { label: t('自然环境'), value: 'ambient' },
+                    ]}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('目标时长 (秒)')}>
+                {(props) => (
+                  <StudioSelect
+                    id={props.id}
+                    value={sfxDuration}
+                    onChange={setSfxDuration}
+                    options={[
+                      { label: '3s', value: '3' },
+                      { label: '5s', value: '5' },
+                      { label: '8s', value: '8' },
+                      { label: '12s', value: '12' },
+                    ]}
+                  />
+                )}
+              </StudioField>
+              <StudioField label={t('氛围与声音描述')} required>
+                {(props) => (
+                  <StudioTextArea
+                    {...props}
+                    rows={3}
+                    value={sfxPrompt}
+                    onChange={setSfxPrompt}
+                    placeholder={t('例如：春分雨夜古琴与细雨声，舒缓神秘氛围')}
+                  />
+                )}
+              </StudioField>
+              <StudioButton
+                variant="primary"
+                loading={busy}
+                disabled={!sfxPrompt.trim()}
+                onClick={() => void handleGenerateSoundFX()}
+              >
+                {t('生成配乐 / 音效')}
+              </StudioButton>
+            </div>
+          </StudioCard>
+
+          <StudioCard title={t('音频生成产物列表')} eyebrow={`${sfxItems.length}`}>
+            {sfxItems.length === 0 ? (
+              <StudioEmpty
+                title={t('暂无生成记录')}
+                description={t('在左侧选择背景音乐或环境音效风格并提交生成，可直接试听、入库或推入剪辑台 BGM 轨')}
+              />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {sfxItems.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: 12,
+                      border: '1px solid var(--studio-hairline)',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{item.prompt}</strong>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <StudioTag>{item.kind.toUpperCase()}</StudioTag>
+                        <StudioTag>{item.style}</StudioTag>
+                        <StudioTag>{`${item.durationSec}s`}</StudioTag>
+                        <StudioTag
+                          tone={
+                            item.status === 'succeeded'
+                              ? 'success'
+                              : item.status === 'failed'
+                                ? 'error'
+                                : 'warning'
+                          }
+                        >
+                          {item.status}
+                        </StudioTag>
+                      </div>
+                    </div>
+                    <WaveformPreview seed={item.id} audioUrl={item.outputUrl} />
+                    {item.error && <StudioTag tone="error">{item.error}</StudioTag>}
+                    {isRenderableMediaUrl(item.outputUrl) && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <a href={resolveMediaUrl(item.outputUrl)} download={`${item.id}.wav`}>
+                          <StudioButton size="small">{t('下载音频')}</StudioButton>
+                        </a>
+                        <StudioButton size="small" loading={busy} onClick={() => void handleSaveSfxToAssets(item)}>
+                          {t('保存至素材库')}
+                        </StudioButton>
+                        <StudioButton
+                          size="small"
+                          variant="primary"
+                          loading={pushingSfxId === item.id}
+                          onClick={() => void handlePushSfxToEditor(item)}
+                        >
+                          {t('推入剪辑台')}
+                        </StudioButton>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </StudioCard>
+        </div>
+      )}
+
+      {tab === 'realtime' && (
+        <div className="studio-audio-grid">
+          <StudioCard title={t('实时语音对话控制台')} eyebrow="Realtime Audio">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(() => {
+                  const rtSlot = audioSlots.find(
+                    (s) =>
+                      s.model_code?.includes('realtime') ||
+                      s.binding.slot_code === 'audio.tts_clone' ||
+                      s.binding.slot_code === 'copilot.planner',
+                  )
+                  return (
+                    <>
+                      <StudioTag tone={rtSlot?.primary?.id ? 'success' : 'warning'}>
+                        {rtSlot?.model_code || 'qwen-audio-3.0-realtime-plus'}
+                      </StudioTag>
+                      <StudioTag>{rtSlot ? rtSlot.binding.slot_code : 'copilot.planner'}</StudioTag>
+                    </>
+                  )
+                })()}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <StudioButton
+                  variant={listening ? 'danger' : 'primary'}
+                  disabled={realtimeBusy}
+                  onClick={handleToggleMic}
+                >
+                  {listening ? t('停止语音输入') : t('开启麦克风对话')}
+                </StudioButton>
+                <StudioButton
+                  variant={autoSpeakReply ? 'primary' : 'default'}
+                  onClick={() => setAutoSpeakReply((v) => !v)}
+                >
+                  {autoSpeakReply ? t('自动语音播报: 开') : t('自动语音播报: 关')}
+                </StudioButton>
+                <StudioButton
+                  disabled={realtimeTurns.length === 0}
+                  onClick={() => setRealtimeTurns([])}
+                >
+                  {t('清空对话')}
+                </StudioButton>
+              </div>
+              <StudioField label={t('输入语音对话内容')}>
+                {(props) => (
+                  <StudioTextArea
+                    {...props}
+                    rows={3}
+                    value={realtimeInput}
+                    onChange={setRealtimeInput}
+                    placeholder={t('点击上方麦克风说话，或直接输入问题测试实时音频创意对话')}
+                  />
+                )}
+              </StudioField>
+              <StudioButton
+                variant="primary"
+                loading={realtimeBusy}
+                disabled={!realtimeInput.trim()}
+                onClick={() => void handleSendRealtimeTurn()}
+              >
+                {t('发送对话')}
+              </StudioButton>
+            </div>
+          </StudioCard>
+
+          <StudioCard title={t('实时对话记录')} eyebrow={`${realtimeTurns.length}`}>
+            {realtimeTurns.length === 0 ? (
+              <StudioEmpty
+                title={t('等待开始语音对话')}
+                description={t('支持浏览器麦克风语音输入与文本交互，结合工作空间推理与语音播报能力')}
+              />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {realtimeTurns.map((turn) => (
+                  <div
+                    key={turn.id}
+                    style={{
+                      padding: 10,
+                      borderRadius: 8,
+                      border: '1px solid var(--studio-hairline)',
+                      background:
+                        turn.role === 'user' ? 'var(--studio-surface-2)' : 'var(--studio-canvas)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <StudioTag tone={turn.role === 'user' ? 'default' : 'success'}>
+                        {turn.role === 'user' ? t('创作者') : t('AI 语音助手')}
+                      </StudioTag>
+                      <span className="studio-tabular" style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
+                        {formatDate(turn.createdAt)}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, lineHeight: 1.55 }}>{turn.text}</div>
                   </div>
                 ))}
               </div>

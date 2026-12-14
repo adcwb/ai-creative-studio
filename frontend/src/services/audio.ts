@@ -196,3 +196,19 @@ export async function exportSubtitles(
   }
   return response.text()
 }
+
+export interface GenerateSoundFXInput {
+  workspace_id: string
+  kind: 'bgm' | 'sfx'
+  style?: string
+  prompt: string
+  duration_sec: number
+}
+
+export async function generateSoundFX(input: GenerateSoundFXInput): Promise<{ task_id: string }> {
+  return request<{ task_id: string }>('/audio/sound-effects/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/canvas"
 	"github.com/jackc/pgx/v5"
@@ -207,4 +208,37 @@ func (r *CanvasRepo) DeleteEdge(ctx context.Context, boardID, edgeID string) err
 		return canvas.ErrNotFound("画布连线不存在")
 	}
 	return nil
+}
+
+func (r *CanvasRepo) UpdateBoardTitle(ctx context.Context, boardID, title string, updatedAt time.Time) (*canvas.Board, error) {
+	tag, err := r.pool.Exec(ctx, `UPDATE canvas_boards SET title=$2, updated_at=$3 WHERE id=$1`, boardID, title, updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, canvas.ErrNotFound("画板不存在")
+	}
+	return r.GetBoard(ctx, boardID)
+}
+
+func (r *CanvasRepo) DeleteBoard(ctx context.Context, boardID string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `DELETE FROM canvas_edges WHERE board_id=$1`, boardID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM canvas_nodes WHERE board_id=$1`, boardID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM canvas_boards WHERE id=$1`, boardID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return canvas.ErrNotFound("画板不存在")
+	}
+	return tx.Commit(ctx)
 }

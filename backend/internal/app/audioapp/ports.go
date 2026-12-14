@@ -39,6 +39,14 @@ type CreateTranscriptInput struct {
 	DiarizationEnabled bool     `json:"diarization_enabled"`
 }
 
+type GenerateSoundFXInput struct {
+	WorkspaceID string  `json:"workspace_id"`
+	Kind        string  `json:"kind"`
+	Style       string  `json:"style,omitempty"`
+	Prompt      string  `json:"prompt"`
+	DurationSec float64 `json:"duration_sec"`
+}
+
 type TaskDispatchRequest struct {
 	IdempotencyKey string
 	WorkspaceID    string

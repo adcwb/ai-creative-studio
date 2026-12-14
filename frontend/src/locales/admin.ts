@@ -267,6 +267,7 @@ const messages: Record<string, string> = {
   '上游模型同步完成': 'Upstream models synced',
   '共发现': 'Discovered',
   '新增': 'Added',
+  '刷新规格': 'Refreshed Specs',
   '跳过': 'Skipped',
   '请选择所属供应商，一键从上游接口拉取全部可用模型并自动生成默认能力契约（已存在的模型将自动跳过）。': 'Select a provider to import all available upstream models with inferred default capability specs (existing models are skipped).',
   '支持首尾帧控制 (supportsFirstLastFrame)': 'Supports First/Last Frame (supportsFirstLastFrame)',

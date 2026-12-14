@@ -279,3 +279,26 @@ func handleExportTranscriptSubtitles(svc *audioapp.Service) http.HandlerFunc {
 		_, _ = w.Write([]byte(content))
 	}
 }
+
+func handleGenerateSoundFX(svc *audioapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAudioService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body audioapp.GenerateSoundFXInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		taskID, err := svc.GenerateSoundFX(r.Context(), subj, body)
+		if err != nil {
+			writeAudioError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, map[string]any{"task_id": taskID})
+	}
+}

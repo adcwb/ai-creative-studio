@@ -223,6 +223,7 @@ export interface SyncProviderModelsResult {
   provider_name: string
   total: number
   created: number
+  updated?: number
   skipped: number
   models: ModelItem[]
 }

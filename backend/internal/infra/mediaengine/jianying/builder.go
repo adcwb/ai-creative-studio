@@ -263,6 +263,9 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 
 			switch tr.Kind {
 			case editor.TrackVideo:
+				if strings.TrimSpace(clip.MediaURL) == "" {
+					continue
+				}
 				data, err := b.readMediaBytes(ctx, clip.MediaURL)
 				if err != nil {
 					return nil, err
@@ -314,6 +317,9 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 			})
 		}
 		content.Tracks = append(content.Tracks, dTrack)
+	}
+	if len(content.Materials.Videos) == 0 {
+		return nil, editor.ErrValidation("tracks_json", "时间轴暂无可导出的真实视频/图像片段，请先添加或生成媒体素材")
 	}
 
 	meta := DraftMetaInfo{

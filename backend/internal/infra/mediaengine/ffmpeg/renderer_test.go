@@ -60,4 +60,39 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 	if err := ValidateProbeSummary(badProbe, proj); err == nil {
 		t.Fatal("expected duration mismatch to fail")
 	}
+
+	// Video-only still-image timeline must place -f lavfi -i anullsrc BEFORE -filter_complex and -map
+	imgProj := editor.Project{
+		ID:     "ed_img",
+		Title:  "静态图渲染",
+		FPS:    25,
+		Width:  1080,
+		Height: 1920,
+		Tracks: []editor.TimelineTrack{
+			{
+				ID:   "tr_v",
+				Kind: editor.TrackVideo,
+				Name: "Video",
+				Clips: []editor.TimelineClip{
+					{ID: "img1", Label: "海报", MediaURL: "/tmp/poster.png", StartMS: 0, DurationMS: 3000, TrimInMS: 0, TrimOutMS: 3000, Volume: 1},
+				},
+			},
+		},
+	}
+	imgPlan, err := BuildRenderPlan(imgProj, "/tmp/img_out.mp4")
+	if err != nil {
+		t.Fatalf("BuildRenderPlan for still image failed: %v", err)
+	}
+	joined := strings.Join(imgPlan.Args, " ")
+	if !strings.Contains(joined, "-loop 1 -t 3.000 -i /tmp/poster.png") {
+		t.Fatalf("expected -loop 1 for still image, got %s", joined)
+	}
+	anullPos := strings.Index(joined, "anullsrc")
+	filterPos := strings.Index(joined, "-filter_complex")
+	if anullPos < 0 || filterPos < 0 || anullPos > filterPos {
+		t.Fatalf("expected anullsrc input before -filter_complex, got %s", joined)
+	}
+	if !strings.Contains(joined, "-map [vout] -map 1:a") {
+		t.Fatalf("expected explicit null audio mapping, got %s", joined)
+	}
 }

@@ -263,3 +263,25 @@ export async function exportCanvasBoardPackage(
     `/canvas/boards/${encodeURIComponent(boardId)}/export`,
   )
 }
+
+export async function renameCanvasBoard(boardId: string, title: string): Promise<CanvasBoard> {
+  return request<CanvasBoard>(`/canvas/boards/${encodeURIComponent(boardId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })
+}
+
+export async function duplicateCanvasBoard(boardId: string, title?: string): Promise<CanvasBoard> {
+  return request<CanvasBoard>(`/canvas/boards/${encodeURIComponent(boardId)}/duplicate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(title ? { title } : {}),
+  })
+}
+
+export async function deleteCanvasBoard(boardId: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/canvas/boards/${encodeURIComponent(boardId)}`, {
+    method: 'DELETE',
+  })
+}

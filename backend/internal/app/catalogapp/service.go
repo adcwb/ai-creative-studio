@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -424,6 +425,7 @@ type SyncProviderModelsResult struct {
 	ProviderName string          `json:"provider_name"`
 	Total        int             `json:"total"`
 	Created      int             `json:"created"`
+	Updated      int             `json:"updated"`
 	Skipped      int             `json:"skipped"`
 	Models       []catalog.Model `json:"models"`
 }
@@ -463,17 +465,50 @@ func (s *Service) SyncProviderModels(ctx context.Context, actor iam.SubjectConte
 	if err != nil {
 		return nil, err
 	}
-	existingCodes := make(map[string]struct{}, len(existingModels))
+	existingByCode := make(map[string]catalog.Model, len(existingModels))
 	for _, m := range existingModels {
 		if m.ProviderID == rec.ID {
-			existingCodes[m.ModelCode] = struct{}{}
+			existingByCode[m.ModelCode] = m
 		}
 	}
 
 	createdModels := make([]catalog.Model, 0)
+	updated := 0
 	skipped := 0
 	for _, item := range upstream {
-		if _, exists := existingCodes[item.ID]; exists {
+		if existing, exists := existingByCode[item.ID]; exists {
+			capModality, capSpec := inferDefaultCapability(rec.Protocol, item.ID)
+			var matchedCap *catalog.ModelCapability
+			for i := range existing.Capabilities {
+				if existing.Capabilities[i].Modality == capModality {
+					matchedCap = &existing.Capabilities[i]
+					break
+				}
+			}
+			if matchedCap != nil && reflect.DeepEqual(matchedCap.Spec, capSpec) {
+				skipped++
+				continue
+			}
+			capID := ""
+			if matchedCap != nil {
+				capID = matchedCap.ID
+			} else if newCapID, capIDErr := s.newID("cap_"); capIDErr == nil {
+				capID = newCapID
+			}
+			if capID != "" {
+				if _, capErr := s.store.UpsertCapability(ctx, catalog.ModelCapability{
+					ID:        capID,
+					ModelID:   existing.ID,
+					Modality:  capModality,
+					Spec:      capSpec,
+					Enabled:   true,
+					CreatedAt: now,
+					UpdatedAt: now,
+				}); capErr == nil {
+					updated++
+					continue
+				}
+			}
 			skipped++
 			continue
 		}
@@ -499,12 +534,12 @@ func (s *Service) SyncProviderModels(ctx context.Context, actor iam.SubjectConte
 			var catErr *catalog.Error
 			if errors.As(createErr, &catErr) && catErr.HTTPStatus == 409 {
 				skipped++
-				existingCodes[item.ID] = struct{}{}
+				existingByCode[item.ID] = catalog.Model{ModelCode: item.ID}
 				continue
 			}
 			return nil, createErr
 		}
-		existingCodes[item.ID] = struct{}{}
+		existingByCode[item.ID] = *created
 
 		capModality, capSpec := inferDefaultCapability(rec.Protocol, item.ID)
 		if capID, capIDErr := s.newID("cap_"); capIDErr == nil {
@@ -528,12 +563,14 @@ func (s *Service) SyncProviderModels(ctx context.Context, actor iam.SubjectConte
 		ProviderName: rec.DisplayName,
 		Total:        len(upstream),
 		Created:      len(createdModels),
+		Updated:      updated,
 		Skipped:      skipped,
 		Models:       createdModels,
 	}
 	s.recordAudit(ctx, actor, "catalog.provider.sync_models", "ai_provider", rec.ID, map[string]any{
 		"total":   result.Total,
 		"created": result.Created,
+		"updated": result.Updated,
 		"skipped": result.Skipped,
 	})
 	return result, nil
@@ -612,16 +649,17 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 	case strings.HasPrefix(lower, "qwen-image-3.0"):
 		return catalog.ModalityImageGeneration, catalog.CapabilitySpec{
 			Modality: catalog.ModalityImageGeneration, AspectRatios: []string{"1:1", "16:9", "9:16", "4:3", "3:4", "2:3"},
-			Resolutions: []string{"1K", "2K"}, MaxReferenceImages: 4, MaxPromptChars: 4000,
+			Resolutions: []string{"1K", "2K"}, MaxReferenceImages: 4, SupportsInpaintMask: true, MaxPromptChars: 4000,
 		}
 	case proto == catalog.ProtocolComfyUIHTTP || proto == catalog.ProtocolArkVisual ||
 		containsAny("image", "flux", "wanx", "dall-e", "imagen", "sdxl", "sd_", "seedream", "midjourney", "qwen-image", ".safetensors"):
 		return catalog.ModalityImageGeneration, catalog.CapabilitySpec{
-			Modality:           catalog.ModalityImageGeneration,
-			AspectRatios:       []string{"1:1", "16:9", "9:16", "4:3", "3:4", "2:3"},
-			Resolutions:        []string{"1K", "2K"},
-			MaxReferenceImages: 4,
-			MaxPromptChars:     4000,
+			Modality:            catalog.ModalityImageGeneration,
+			AspectRatios:        []string{"1:1", "16:9", "9:16", "4:3", "3:4", "2:3"},
+			Resolutions:         []string{"1K", "2K"},
+			MaxReferenceImages:  4,
+			SupportsInpaintMask: true,
+			MaxPromptChars:      4000,
 		}
 	case containsAny("tts", "cosyvoice", "speech", "voice", "realtime"):
 		return catalog.ModalityAudioTTS, catalog.CapabilitySpec{
@@ -1108,6 +1146,7 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		return nil, nil, in.Params, err
 	}
 
+	effectiveSpec := capObj.Spec
 	if in.SlotCode == "canvas.image_inpaint" {
 		model, err := s.store.GetModel(ctx, capObj.ModelID)
 		if err != nil {
@@ -1117,13 +1156,17 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		if lowerModel != "wanx2.1-imageedit" && !strings.HasPrefix(lowerModel, "qwen-image") && !strings.HasPrefix(lowerModel, "wan2.7-image") {
 			return nil, nil, in.Params, catalog.ErrCapabilityViolation("requires_inpaint_mask", "当前绑定模型未接入蒙版编辑协议，请将 canvas.image_inpaint 绑定到 wanx2.1-imageedit、qwen-image 或 wan2.7-image 模型")
 		}
+		effectiveSpec.SupportsInpaintMask = true
+		if effectiveSpec.MaxReferenceImages == 0 {
+			effectiveSpec.MaxReferenceImages = 4
+		}
 	}
 	if err := s.authorizeModelReferences(ctx, actor, in.WorkspaceID, in.Params.Extra); err != nil {
 		return nil, nil, in.Params, err
 	}
 	params := in.Params
 	if minimum, ok := params.Extra["min_duration_seconds"].(int); in.SlotCode == "drama.shot_video" && ok && params.DurationSeconds == minimum {
-		for _, duration := range capObj.Spec.Durations {
+		for _, duration := range effectiveSpec.Durations {
 			if duration >= minimum && (params.DurationSeconds == minimum || duration < params.DurationSeconds) {
 				params.DurationSeconds = duration
 				if duration == minimum {
@@ -1132,10 +1175,10 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 			}
 		}
 	}
-	if canonicalRes, ok := catalog.CanonicalizeResolution(capObj.Spec, params.Resolution); ok {
+	if canonicalRes, ok := catalog.CanonicalizeResolution(effectiveSpec, params.Resolution); ok {
 		params.Resolution = canonicalRes
 	}
-	if err := catalog.ValidateRequestAgainstSpec(capObj.Spec, params); err != nil {
+	if err := catalog.ValidateRequestAgainstSpec(effectiveSpec, params); err != nil {
 		return nil, nil, params, err
 	}
 

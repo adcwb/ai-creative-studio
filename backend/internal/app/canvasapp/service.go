@@ -156,6 +156,129 @@ func (s *Service) CreateBoard(ctx context.Context, actor iam.SubjectContext, in 
 	})
 }
 
+func (s *Service) RenameBoard(ctx context.Context, actor iam.SubjectContext, boardID, rawTitle string) (*canvas.Board, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	if _, err := s.checkBoardAccess(ctx, actor, boardID); err != nil {
+		return nil, err
+	}
+	title, err := canvas.ValidateBoardTitle(rawTitle)
+	if err != nil {
+		return nil, err
+	}
+	lifecycle, ok := s.store.(BoardLifecycleStore)
+	if !ok {
+		return nil, canvas.NewError(501, "unsupported", "当前画板存储不支持重命名操作")
+	}
+	return lifecycle.UpdateBoardTitle(ctx, boardID, title, s.now())
+}
+
+func (s *Service) DuplicateBoard(ctx context.Context, actor iam.SubjectContext, boardID, rawTitle string) (*canvas.Board, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	if _, err := s.checkBoardAccess(ctx, actor, boardID); err != nil {
+		return nil, err
+	}
+	snap, err := s.store.GetBoardSnapshot(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	title := strings.TrimSpace(rawTitle)
+	if title == "" {
+		title = snap.Board.Title + " (副本)"
+	}
+	validatedTitle, err := canvas.ValidateBoardTitle(title)
+	if err != nil {
+		return nil, err
+	}
+	newBoardID, err := s.newID("brd_")
+	if err != nil {
+		return nil, err
+	}
+	deptID := actor.PrimaryDeptID
+	if deptID == "" {
+		deptID = snap.Board.DeptID
+	}
+	if deptID == "" {
+		deptID = iam.PendingDepartmentID
+	}
+	now := s.now()
+	created, err := s.store.CreateBoard(ctx, canvas.Board{
+		ID:          newBoardID,
+		WorkspaceID: snap.Board.WorkspaceID,
+		OwnerUserID: actor.UserID,
+		DeptID:      deptID,
+		GroupID:     snap.Board.GroupID,
+		Title:       validatedTitle,
+		Viewport:    snap.Board.Viewport,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	nodeMap := make(map[string]string, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		nid, idErr := s.newID("cnd_")
+		if idErr != nil {
+			continue
+		}
+		nodeMap[n.ID] = nid
+		_, _ = s.store.CreateNode(ctx, canvas.Node{
+			ID:        nid,
+			BoardID:   created.ID,
+			NodeType:  n.NodeType,
+			Title:     n.Title,
+			PosX:      n.PosX,
+			PosY:      n.PosY,
+			Width:     n.Width,
+			Height:    n.Height,
+			Data:      n.Data,
+			Locked:    n.Locked,
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+	}
+	for _, e := range snap.Edges {
+		srcID, okSrc := nodeMap[e.SourceNodeID]
+		dstID, okDst := nodeMap[e.TargetNodeID]
+		if !okSrc || !okDst {
+			continue
+		}
+		eid, idErr := s.newID("ced_")
+		if idErr != nil {
+			continue
+		}
+		_, _ = s.store.CreateEdge(ctx, canvas.Edge{
+			ID:           eid,
+			BoardID:      created.ID,
+			SourceNodeID: srcID,
+			TargetNodeID: dstID,
+			EdgeKind:     e.EdgeKind,
+			Label:        e.Label,
+			CreatedAt:    now,
+		})
+	}
+	return created, nil
+}
+
+func (s *Service) DeleteBoard(ctx context.Context, actor iam.SubjectContext, boardID string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	if _, err := s.checkBoardAccess(ctx, actor, boardID); err != nil {
+		return err
+	}
+	lifecycle, ok := s.store.(BoardLifecycleStore)
+	if !ok {
+		return canvas.NewError(501, "unsupported", "当前画板存储不支持删除操作")
+	}
+	return lifecycle.DeleteBoard(ctx, boardID)
+}
+
 func firstNonEmptyString(data map[string]any, keys ...string) string {
 	if data == nil {
 		return ""

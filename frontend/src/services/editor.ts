@@ -1,4 +1,4 @@
-import { baseURL, request } from '../api'
+import { ApiError, baseURL, request } from '../api'
 
 export type TrackKind = 'video' | 'voice' | 'bgm' | 'subtitle'
 
@@ -139,7 +139,20 @@ export async function exportJianYingDraft(projectId: string): Promise<Blob> {
     { credentials: 'include' },
   )
   if (!response.ok) {
-    throw new Error(`Jianying draft export failed (${response.status})`)
+    let message = `剪映草稿导出失败 (${response.status})`
+    let code: string | undefined
+    let field: string | undefined
+    try {
+      const data = (await response.json()) as {
+        error?: { code?: string; message?: string; field?: string }
+      }
+      if (data?.error?.message) message = data.error.message
+      code = data?.error?.code
+      field = data?.error?.field
+    } catch {
+      // keep HTTP fallback message
+    }
+    throw new ApiError(message, response.status, code, field)
   }
   return response.blob()
 }
