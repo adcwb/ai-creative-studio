@@ -66,9 +66,10 @@ func (t *writeGuardTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 	info := &schema.ToolInfo{Name: t.name, Desc: t.desc}
 	if t.generate != nil {
 		info.ParamsOneOf = schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-			"prompt":       {Type: schema.String, Required: true, Desc: "基于用户已确认的视觉需求写成可直接执行的生图提示词"},
-			"aspect_ratio": {Type: schema.String, Desc: "用户要求的画幅，例如 1:1、16:9、9:16"},
-			"count":        {Type: schema.Integer, Desc: "需要生成的数量，1 到 4，默认 1"},
+			"prompt":         {Type: schema.String, Required: true, Desc: "基于用户已确认的视觉需求写成可直接执行的生图提示词"},
+			"aspect_ratio":   {Type: schema.String, Desc: "用户要求的画幅，例如 1:1、16:9、9:16"},
+			"count":          {Type: schema.Integer, Desc: "需要生成的数量，1 到 4，默认 1"},
+			"reference_urls": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "可选参考图 URL 列表，用于图生图/风格参考"},
 		})
 	}
 	return info, nil
@@ -212,6 +213,7 @@ func buildBuiltinTools(
 				"aspect_ratio":    {Type: schema.String, Desc: "画幅比例，例如 1:1、16:9、9:16、2:3、3:4"},
 				"resolution":      {Type: schema.String, Desc: "清晰度档位，例如 1K 或 2K"},
 				"negative_prompt": {Type: schema.String, Desc: "反向提示词（可选）"},
+				"reference_urls":  {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "可选参考图地址列表（如用户上传的 /api/v1/media/... 原图地址），用于以图生图"},
 				"count":           {Type: schema.Integer, Desc: "生成张数 1 到 4，默认 1"},
 				"auto_submit":     {Type: schema.Boolean, Desc: "是否立即提交生成，默认 true"},
 			},

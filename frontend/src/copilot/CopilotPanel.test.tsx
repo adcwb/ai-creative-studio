@@ -345,4 +345,107 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
     expect(log.textContent).not.toContain('**用途/形式**')
     expect(log.textContent).not.toContain('| --- |')
   })
+
+  it('uploads image attachment, submits image-only copilot run, and renders thumbnail in user bubble', async () => {
+    useShellStore.setState({ selectedSkillSlug: null, pendingUiAction: null, autopilotStatus: null })
+    let sentBody: Record<string, unknown> | null = null
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/assets/uploads') && init?.method === 'POST') {
+        return Response.json({
+          session: {
+            id: 'upl_dir_1',
+            workspace_id: 'ws_img',
+            owner_user_id: 'usr_1',
+            scope_level: 1,
+            scope: 'self',
+            asset_kind: 'image',
+            asset_name: 'ref.png',
+            filename: 'ref.png',
+            content_type: 'image/png',
+            total_size: 8,
+            chunk_size: 5 * 1024 * 1024,
+            total_parts: 1,
+            storage_key: 'assets/ws_img/usr_1/ref.png',
+            status: 'pending',
+            created_at: '',
+            updated_at: '',
+          },
+          uploaded_parts: [],
+        })
+      }
+      if (url.includes('/assets/uploads/upl_dir_1/parts/1')) {
+        return Response.json({ upload_id: 'upl_dir_1', part_number: 1, size_bytes: 8 })
+      }
+      if (url.endsWith('/assets/uploads/upl_dir_1/complete')) {
+        return Response.json({
+          id: 'ast_dir_1',
+          workspace_id: 'ws_img',
+          name: 'ref.png',
+          kind: 'image',
+          scope: 'self',
+          media_url: '/api/v1/media/assets/ws_img/usr_1/ref.png',
+          locked_version: 1,
+        })
+      }
+      if (url.endsWith('/copilot/runs') && init?.method === 'POST') {
+        sentBody = JSON.parse(String(init.body)) as Record<string, unknown>
+        return Response.json({
+          id: 'run_img_1',
+          user_id: 'usr_1',
+          dept_id: 'dept_1',
+          workspace_id: 'ws_img',
+          studio_domain: 'image',
+          prompt: sentBody.prompt,
+          inputs_json: { images: sentBody.images },
+          status: 'completed',
+          events_json: [],
+          output_text: '已看到参考图主体结构，建议以 9:16 竖版构图重绘。',
+          created_at: '',
+          updated_at: '',
+        })
+      }
+      return Response.json({ items: [] })
+    })
+
+    render(
+      <StudioTheme>
+        <CopilotPanel studioDomain="image" workspaceId="ws_img" />
+      </StudioTheme>,
+    )
+
+    const fileInput = screen.getByTestId('copilot-image-input') as HTMLInputElement
+    const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'ref.png', {
+      type: 'image/png',
+    })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    const previewStrip = await screen.findByTestId('copilot-attachments')
+    await waitFor(() =>
+      expect(previewStrip.querySelector('img')?.getAttribute('src')).toContain(
+        '/api/v1/media/assets/ws_img/usr_1/ref.png',
+      ),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '发送给 AI 导演' }))
+
+    const log = await screen.findByTestId('copilot-output-log')
+    await waitFor(() =>
+      expect(log.textContent).toContain('已看到参考图主体结构，建议以 9:16 竖版构图重绘。'),
+    )
+    expect(sentBody).toMatchObject({
+      prompt: '请分析这些图片并给出创作建议',
+      images: [
+        {
+          url: '/api/v1/media/assets/ws_img/usr_1/ref.png',
+          name: 'ref.png',
+          mime_type: 'image/png',
+        },
+      ],
+    })
+    expect(log.querySelector('.studio-director-bubble-user img')?.getAttribute('src')).toContain(
+      '/api/v1/media/assets/ws_img/usr_1/ref.png',
+    )
+  })
 })

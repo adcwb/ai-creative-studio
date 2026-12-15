@@ -1,5 +1,7 @@
 import { Alert } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { resolveMediaUrl } from '../api'
+import { STUDIO_ASSET_DRAG_MIME, type StudioAssetItem } from '../asset-drawer/AssetDrawer'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioCard } from '../design-system/components/StudioCard'
 import { StudioError } from '../design-system/components/StudioError'
@@ -16,10 +18,12 @@ import {
   resumeCopilotRun,
   startCopilotRun,
   type CopilotEvent,
+  type CopilotImageAttachment,
   type CopilotRun,
   type MCPServerItem,
   type SkillItem,
 } from '../services/agent'
+import { uploadFileChunked } from '../services/uploads'
 import { useShellStore, type StudioUIAction, type StudioUIActionKind } from '../stores/shell'
 import { DirectorMarkdown } from './DirectorMarkdown'
 
@@ -37,6 +41,23 @@ const QUICK_STARTERS = [
   '跳到漫剧工坊写一集 3 镜赛博茶馆短剧',
   '打开剪辑合成台',
 ] as const
+
+const MAX_COPILOT_IMAGES = 4
+const MAX_COPILOT_IMAGE_BYTES = 16 * 1024 * 1024
+const IMAGE_NAME_RE = /\.(png|jpe?g|webp|gif|bmp)$/i
+
+function extractRunImages(run: CopilotRun): CopilotImageAttachment[] {
+  const raw = run.inputs_json?.images
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      url: typeof item.url === 'string' ? item.url.trim() : '',
+      name: typeof item.name === 'string' ? item.name.trim() : undefined,
+      mime_type: typeof item.mime_type === 'string' ? item.mime_type.trim() : undefined,
+    }))
+    .filter((item) => item.url !== '')
+}
 
 function extractUiAction(ev: CopilotEvent): Omit<StudioUIAction, 'id' | 'createdAt'> | null {
   if (ev.type !== 'tool_result' || !ev.tool_result) return null
@@ -76,11 +97,19 @@ export function CopilotPanel({
   const [mcps, setMcps] = useState<MCPServerItem[]>([])
   const [prompt, setPrompt] = useState('')
   const [inputs, setInputs] = useState<Record<string, string>>({})
+  const [attachments, setAttachments] = useState<CopilotImageAttachment[]>([])
+  const [uploadingImages, setUploadingImages] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+  const [pendingTurn, setPendingTurn] = useState<{
+    prompt: string
+    images: CopilotImageAttachment[]
+  } | null>(null)
   const [running, setRunning] = useState(false)
   const [streamEvents, setStreamEvents] = useState<CopilotEvent[]>([])
   const [runs, setRuns] = useState<CopilotRun[]>([])
   const activeRun = runs.at(-1)
   const logEnd = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const userPickedSkillRef = useRef(false)
   const bannerTimerRef = useRef<number | null>(null)
   const storageKey = `studio:director:${userId}:${workspaceId}`
@@ -195,11 +224,85 @@ export function CopilotPanel({
     setInputs({})
   }
 
+  const addImageFiles = useCallback(
+    async (rawFiles: FileList | File[]) => {
+      const files = Array.from(rawFiles)
+      if (files.length === 0) return
+      const imageFiles = files.filter(
+        (file) => file.type.startsWith('image/') || IMAGE_NAME_RE.test(file.name),
+      )
+      if (imageFiles.length === 0) {
+        setError(new Error(t('仅支持上传图片文件（PNG/JPG/WebP/GIF）')))
+        return
+      }
+      const remaining = MAX_COPILOT_IMAGES - attachments.length
+      if (remaining <= 0) {
+        setError(new Error(t('单次对话最多附带 4 张图片')))
+        return
+      }
+      const queue = imageFiles.slice(0, remaining)
+      if (imageFiles.length > remaining) {
+        setError(new Error(t('单次对话最多附带 4 张图片')))
+      } else {
+        setError(undefined)
+      }
+      setUploadingImages(true)
+      try {
+        const uploaded: CopilotImageAttachment[] = []
+        for (const file of queue) {
+          if (file.size > MAX_COPILOT_IMAGE_BYTES) {
+            throw new Error(t('单张图片大小不能超过 16 MiB'))
+          }
+          const { asset } = await uploadFileChunked({
+            file,
+            workspaceId: workspaceId || 'ws_default',
+            kind: 'image',
+            scope: 'self',
+            name: file.name || 'director-image.png',
+          })
+          if (asset.media_url) {
+            uploaded.push({
+              url: asset.media_url,
+              name: asset.name || file.name,
+              mime_type: file.type || undefined,
+            })
+          }
+        }
+        if (uploaded.length > 0) {
+          setAttachments((prev) => {
+            const next = [...prev]
+            for (const item of uploaded) {
+              if (next.length >= MAX_COPILOT_IMAGES) break
+              if (!next.some((existing) => existing.url === item.url)) {
+                next.push(item)
+              }
+            }
+            return next
+          })
+        }
+      } catch (err) {
+        setError(err)
+      } finally {
+        setUploadingImages(false)
+      }
+    },
+    [attachments.length, t, workspaceId],
+  )
+
   async function onSend(overridePrompt?: string) {
     const draft = (overridePrompt ?? prompt).trim()
-    if (running || activeRun?.pending_interrupt || (!draft && (!selectedSkillSlug || runs.length))) {
+    const currentImages = overridePrompt ? [] : attachments
+    if (
+      running ||
+      uploadingImages ||
+      activeRun?.pending_interrupt ||
+      (!draft && currentImages.length === 0 && (!selectedSkillSlug || runs.length > 0))
+    ) {
       return
     }
+    const requestPrompt =
+      draft || (currentImages.length > 0 ? t('请分析这些图片并给出创作建议') : activeSkill?.description || '')
+    setPendingTurn({ prompt: requestPrompt, images: currentImages })
     setRunning(true)
     setError(undefined)
     setStreamEvents([])
@@ -210,8 +313,9 @@ export function CopilotPanel({
           workspace_id: workspaceId || 'ws_default',
           studio_domain: studioDomain || 'home',
           skill_slug: selectedSkillSlug ?? undefined,
-          prompt: draft || activeSkill?.description || '',
+          prompt: requestPrompt,
           inputs_json: inputs,
+          images: currentImages.length > 0 ? currentImages : undefined,
           history_run_ids: runs
             .filter((run) => run.status === 'completed' || run.status === 'rejected')
             .slice(-8)
@@ -227,10 +331,14 @@ export function CopilotPanel({
         },
       )
       recordRun(run, streamedActionCount)
-      if (!overridePrompt) setPrompt('')
+      if (!overridePrompt) {
+        setPrompt('')
+        setAttachments([])
+      }
     } catch (err) {
       setError(err)
     } finally {
+      setPendingTurn(null)
       setRunning(false)
     }
   }
@@ -308,6 +416,8 @@ export function CopilotPanel({
                 sessionStorage.removeItem(storageKey)
                 setRuns([])
                 setPrompt('')
+                setAttachments([])
+                setPendingTurn(null)
                 setStreamEvents([])
                 setError(undefined)
               }}
@@ -380,9 +490,31 @@ export function CopilotPanel({
               const runActions = (run.events_json ?? [])
                 .map(extractUiAction)
                 .filter((act): act is NonNullable<typeof act> => act !== null)
+              const runImages = extractRunImages(run)
               return (
                 <div className="studio-director-turn" key={run.id}>
-                  <div className="studio-director-bubble-user">{run.prompt}</div>
+                  <div className="studio-director-bubble-user">
+                    {runImages.length > 0 && (
+                      <div className="studio-director-bubble-images">
+                        {runImages.map((img, idx) => (
+                          <a
+                            key={`${run.id}-img-${idx}`}
+                            href={resolveMediaUrl(img.url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={img.name || t('附带图片')}
+                          >
+                            <img
+                              className="studio-director-bubble-img"
+                              src={resolveMediaUrl(img.url)}
+                              alt={img.name || t('附带图片')}
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {run.prompt && <div>{run.prompt}</div>}
+                  </div>
                   {(run.output_text || runActions.length > 0 || run.status === 'rejected') && (
                     <div className="studio-director-bubble-ai">
                       <div className="studio-director-role">{t('AI 导演')}</div>
@@ -402,6 +534,25 @@ export function CopilotPanel({
                 </div>
               )
             })}
+            {pendingTurn && (
+              <div className="studio-director-turn">
+                <div className="studio-director-bubble-user">
+                  {pendingTurn.images.length > 0 && (
+                    <div className="studio-director-bubble-images">
+                      {pendingTurn.images.map((img, idx) => (
+                        <img
+                          key={`pending-img-${idx}`}
+                          className="studio-director-bubble-img"
+                          src={resolveMediaUrl(img.url)}
+                          alt={img.name || t('附带图片')}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {pendingTurn.prompt && <div>{pendingTurn.prompt}</div>}
+                </div>
+              </div>
+            )}
             {(running || streamEvents.length > 0) && (
               <div className="studio-director-turn">
                 <div className="studio-director-bubble-ai">
@@ -460,14 +611,97 @@ export function CopilotPanel({
       {error !== undefined && <StudioError error={error} />}
 
       <div
-        className="studio-director-composer"
+        className={dragActive ? 'studio-director-composer studio-director-composer-drag' : 'studio-director-composer'}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             void onSend()
           }
         }}
+        onPaste={(e) => {
+          const files = e.clipboardData?.files
+          if (files && files.length > 0) {
+            const hasImage = Array.from(files).some(
+              (f) => f.type.startsWith('image/') || IMAGE_NAME_RE.test(f.name),
+            )
+            if (hasImage) {
+              e.preventDefault()
+              void addImageFiles(files)
+            }
+          }
+        }}
+        onDragOver={(e) => {
+          const types = e.dataTransfer?.types
+          if (types && (Array.from(types).includes('Files') || Array.from(types).includes(STUDIO_ASSET_DRAG_MIME))) {
+            e.preventDefault()
+            setDragActive(true)
+          }
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDragActive(false)
+          const rawAsset = e.dataTransfer?.getData(STUDIO_ASSET_DRAG_MIME)
+          if (rawAsset) {
+            try {
+              const asset = JSON.parse(rawAsset) as StudioAssetItem
+              if (asset?.media_url) {
+                if (attachments.length >= MAX_COPILOT_IMAGES) {
+                  setError(new Error(t('单次对话最多附带 4 张图片')))
+                  return
+                }
+                setAttachments((prev) =>
+                  prev.some((item) => item.url === asset.media_url)
+                    ? prev
+                    : [...prev, { url: asset.media_url, name: asset.name }],
+                )
+              }
+            } catch {
+              /* ignore malformed dragged asset payload */
+            }
+            return
+          }
+          if (e.dataTransfer?.files?.length) {
+            void addImageFiles(e.dataTransfer.files)
+          }
+        }}
       >
+        <input
+          ref={fileInputRef}
+          data-testid="copilot-image-input"
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void addImageFiles(e.target.files)
+            }
+            e.currentTarget.value = ''
+          }}
+        />
+        {(attachments.length > 0 || uploadingImages) && (
+          <div className="studio-director-attachments" data-testid="copilot-attachments">
+            {attachments.map((img, idx) => (
+              <div className="studio-director-attach-item" key={img.url}>
+                <img src={resolveMediaUrl(img.url)} alt={img.name || t('附带图片')} />
+                <button
+                  type="button"
+                  className="studio-director-attach-remove"
+                  aria-label={t('移除图片')}
+                  onClick={() =>
+                    setAttachments((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            {uploadingImages && (
+              <span className="studio-director-thinking">{t('上传图片中…')}</span>
+            )}
+          </div>
+        )}
         <StudioField label={runs.length ? t('回复 AI 导演') : t('导演指令')}>
           {(p) => (
             <StudioTextArea
@@ -482,11 +716,21 @@ export function CopilotPanel({
 
         <div className="studio-director-actions">
           <StudioButton
+            size="small"
+            disabled={running || uploadingImages || attachments.length >= MAX_COPILOT_IMAGES}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {attachments.length > 0
+              ? `${t('上传图片')} (${attachments.length}/${MAX_COPILOT_IMAGES})`
+              : t('上传图片')}
+          </StudioButton>
+          <StudioButton
             variant="primary"
             disabled={
               running ||
+              uploadingImages ||
               !!activeRun?.pending_interrupt ||
-              (!prompt.trim() && (!selectedSkillSlug || runs.length > 0))
+              (!prompt.trim() && attachments.length === 0 && (!selectedSkillSlug || runs.length > 0))
             }
             onClick={() => void onSend()}
           >

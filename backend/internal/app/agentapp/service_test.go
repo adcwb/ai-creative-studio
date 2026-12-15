@@ -2,6 +2,7 @@ package agentapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -316,5 +317,52 @@ func TestAgentService_SkillInterruptResumeAndReject(t *testing.T) {
 	visibleMCPs, err := svc.ListMCPServers(ctx, deniedActor, false, []string{"designer"})
 	if err != nil || len(visibleMCPs) != 0 {
 		t.Fatalf("expected denied MCP server to be filtered out, got %#v err=%v", visibleMCPs, err)
+	}
+}
+
+func TestCopilotImageAttachmentsValidationAndPersistence(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(newFakeAgentStore(), fakeAgentCipher{}, nil, fakeRuntime{}, &seqAgentID{})
+
+	designer := iam.SubjectContext{
+		UserID:        "usr_img_1",
+		PrimaryDeptID: "dept_design",
+		Access:        iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionSkillExecute: true}},
+	}
+
+	// Image-only submission is accepted and persisted inside inputs_json.images
+	run, err := svc.StartCopilotRun(ctx, designer, StartCopilotRunInput{
+		WorkspaceID:  "ws_img",
+		StudioDomain: "image",
+		Images: []agentic.CopilotImageAttachment{
+			{URL: "/api/v1/media/assets/ws_img/sample.png", Name: "sample.png", MimeType: "image/png"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("image-only StartCopilotRun failed: %v", err)
+	}
+	if run.Prompt == "" {
+		t.Fatal("expected default prompt when submitting images with empty prompt")
+	}
+	persisted := agentic.ExtractCopilotImages(run.Inputs)
+	if len(persisted) != 1 || persisted[0].URL != "/api/v1/media/assets/ws_img/sample.png" {
+		t.Fatalf("expected persisted images in run.Inputs, got %+v", persisted)
+	}
+
+	// Reject > 4 images
+	_, err = svc.StartCopilotRun(ctx, designer, StartCopilotRunInput{
+		WorkspaceID: "ws_img",
+		Prompt:      "analyze",
+		Images: []agentic.CopilotImageAttachment{
+			{URL: "https://example.com/1.png"},
+			{URL: "https://example.com/2.png"},
+			{URL: "https://example.com/3.png"},
+			{URL: "https://example.com/4.png"},
+			{URL: "https://example.com/5.png"},
+		},
+	}, nil)
+	var agErr *agentic.Error
+	if !errors.As(err, &agErr) || agErr.HTTPStatus != 400 {
+		t.Fatalf("expected 400 validation error for >4 images, got %v", err)
 	}
 }

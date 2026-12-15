@@ -2,11 +2,17 @@ package einort
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
+	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -140,5 +146,97 @@ func TestSanitizeToolCalls(t *testing.T) {
 	}
 	if sanitizeToolCalls(emptyOnlyUnknown, bound) {
 		t.Fatal("expected message with only unknown tool call and empty text to return false")
+	}
+}
+
+func TestEinoRuntime_MultimodalImagesAndResolver(t *testing.T) {
+	var capturedImageURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		for _, m := range body.Messages {
+			if m.Role != "user" {
+				continue
+			}
+			var parts []struct {
+				Type     string `json:"type"`
+				ImageURL struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			}
+			if json.Unmarshal(m.Content, &parts) == nil {
+				for _, p := range parts {
+					if p.Type == "image_url" && p.ImageURL.URL != "" {
+						capturedImageURL = p.ImageURL.URL
+					}
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "画面主体清晰，建议微调高光并采用 9:16 竖版构图。",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	rt := NewRuntime(stubSlotResolver{
+		slot: &catalogapp.ResolvedSlotExecution{
+			SlotCode: "copilot.planner",
+			Provider: catalog.Provider{
+				ProviderCode: "test-vision",
+				Protocol:     catalog.ProtocolOpenAIChat,
+				BaseURL:      srv.URL + "/v1/chat/completions",
+			},
+			APIKey: "sk-test",
+			Model:  catalog.Model{ModelCode: "qwen3.8-max"},
+		},
+	}, nil)
+
+	resolvedDataURI := "data:image/png;base64,iVBORw0KGgo="
+	rt.SetImageResolver(func(_ context.Context, _ iam.SubjectContext, wsID, rawURL string) (string, string, error) {
+		if wsID != "ws_1" || rawURL != "/api/v1/media/assets/ws_1/img_1.png" {
+			t.Fatalf("unexpected resolver args wsID=%q rawURL=%q", wsID, rawURL)
+		}
+		return resolvedDataURI, "image/png", nil
+	})
+
+	spec := agentapp.RunExecutionSpec{
+		Run: agentic.CopilotRun{
+			ID:           "run_mm_1",
+			WorkspaceID:  "ws_1",
+			StudioDomain: "image",
+			Prompt:       "分析这张图片",
+			Inputs: map[string]any{
+				"images": []any{
+					map[string]any{"url": "/api/v1/media/assets/ws_1/img_1.png", "name": "ref.png"},
+				},
+			},
+		},
+		Actor: iam.SubjectContext{UserID: "usr_1"},
+	}
+
+	outcome, err := rt.Execute(context.Background(), spec, func(agentic.CopilotEvent) error { return nil })
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if outcome.Status != agentic.RunCompleted || !strings.Contains(outcome.OutputText, "竖版构图") {
+		t.Fatalf("unexpected outcome: %+v", outcome)
+	}
+	if capturedImageURL != resolvedDataURI {
+		t.Fatalf("expected resolved data URI %q, got %q", resolvedDataURI, capturedImageURL)
 	}
 }

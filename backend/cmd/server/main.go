@@ -226,6 +226,7 @@ func run(parent context.Context) (resultErr error) {
 		assetService = assetapp.NewService(postgres.NewAssetRepo(pool), cryptoTokenGenerator{})
 		assetService.SetWorkspaceChecker(wsChecker)
 		catalogService.SetAssetMediaAuthorizer(assetService.AuthorizeMediaKey)
+		einoRuntime.SetImageResolver(directorImageResolver(blobStore, assetService, catalogService))
 		if blobStore != nil {
 			assetService.SetBlobTransfer(assetBlobAdapter{store: blobStore})
 			mirrorClient := &http.Client{

@@ -893,6 +893,14 @@ const messages: Record<string, string> = {
     'Supports browser microphone speech input and text chat with workspace reasoning and speech output',
   '创作者': 'Creator',
   'AI 语音助手': 'AI Voice Assistant',
+  '仅支持上传图片文件（PNG/JPG/WebP/GIF）': 'Only image files (PNG/JPG/WebP/GIF) are supported',
+  '单次对话最多附带 4 张图片': 'Up to 4 images can be attached per message',
+  '单张图片大小不能超过 16 MiB': 'Each image must be 16 MiB or smaller',
+  '请分析这些图片并给出创作建议': 'Please analyze these images and provide creative suggestions',
+  '附带图片': 'Attached image',
+  '移除图片': 'Remove image',
+  '上传图片中…': 'Uploading images…',
+  '上传图片': 'Upload Image',
 }
 
 export default messages

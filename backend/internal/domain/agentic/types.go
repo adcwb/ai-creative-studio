@@ -1,6 +1,9 @@
 package agentic
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type VisibilityScope string
 
@@ -135,6 +138,64 @@ type InterruptProposal struct {
 	DecisionNote string          `json:"decision_note,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	DecidedAt    *time.Time      `json:"decided_at,omitempty"`
+}
+
+// CopilotImageAttachment stores one user-attached image on a Copilot turn.
+type CopilotImageAttachment struct {
+	URL      string `json:"url"`
+	Name     string `json:"name,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+}
+
+// ExtractCopilotImages reads persisted image attachments from CopilotRun.Inputs.
+func ExtractCopilotImages(inputs map[string]any) []CopilotImageAttachment {
+	if len(inputs) == 0 {
+		return nil
+	}
+	raw, ok := inputs["images"]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []CopilotImageAttachment:
+		out := make([]CopilotImageAttachment, 0, len(v))
+		for _, item := range v {
+			if u := strings.TrimSpace(item.URL); u != "" {
+				item.URL = u
+				item.Name = strings.TrimSpace(item.Name)
+				item.MimeType = strings.TrimSpace(item.MimeType)
+				out = append(out, item)
+			}
+		}
+		return out
+	case []any:
+		out := make([]CopilotImageAttachment, 0, len(v))
+		for _, entry := range v {
+			switch m := entry.(type) {
+			case map[string]any:
+				u, _ := m["url"].(string)
+				u = strings.TrimSpace(u)
+				if u == "" {
+					continue
+				}
+				name, _ := m["name"].(string)
+				mimeType, _ := m["mime_type"].(string)
+				out = append(out, CopilotImageAttachment{
+					URL:      u,
+					Name:     strings.TrimSpace(name),
+					MimeType: strings.TrimSpace(mimeType),
+				})
+			case CopilotImageAttachment:
+				if u := strings.TrimSpace(m.URL); u != "" {
+					m.URL = u
+					out = append(out, m)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // CopilotRun records one full execution trace of the Right AI Copilot.

@@ -99,46 +99,54 @@ func invokeChatCompletion(
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var (
-		rawBody []byte
-		err     error
-	)
 	isAnthropic := slot.Provider.Protocol == catalog.ProtocolAnthropicMessages
-	if isAnthropic {
-		rawBody, err = buildAnthropicRequestBody(slot.Model.ModelCode, input, tools, maxTokens)
-	} else {
-		disableThinking := shouldDisableCopilotThinking(slot.Model.ModelCode, slot.Provider.BaseURL)
-		rawBody, err = buildOpenAIRequestBodyWithOptions(slot.Model.ModelCode, input, tools, maxTokens, disableThinking)
+	doRequest := func(disableThinking bool) (int, []byte, error) {
+		var (
+			rawBody []byte
+			err     error
+		)
+		if isAnthropic {
+			rawBody, err = buildAnthropicRequestBody(slot.Model.ModelCode, input, tools, maxTokens)
+		} else {
+			rawBody, err = buildOpenAIRequestBodyWithOptions(slot.Model.ModelCode, input, tools, maxTokens, disableThinking)
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		if isAnthropic {
+			req.Header.Set("x-api-key", slot.APIKey)
+			req.Header.Set("anthropic-version", "2023-06-01")
+		} else {
+			req.Header.Set("Authorization", "Bearer "+slot.APIKey)
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+
+		rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxLLMResponseBytes))
+		return resp.StatusCode, rawResp, err
+	}
+
+	disableThinking := !isAnthropic && shouldDisableCopilotThinking(slot.Model.ModelCode, slot.Provider.BaseURL)
+	statusCode, rawResp, err := doRequest(disableThinking)
+	if err == nil && !isAnthropic && disableThinking && statusCode == http.StatusBadRequest && strings.Contains(string(rawResp), "enable_thinking") {
+		statusCode, rawResp, err = doRequest(false)
 	}
 	if err != nil {
 		return nil, err
 	}
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if isAnthropic {
-		req.Header.Set("x-api-key", slot.APIKey)
-		req.Header.Set("anthropic-version", "2023-06-01")
-	} else {
-		req.Header.Set("Authorization", "Bearer "+slot.APIKey)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxLLMResponseBytes))
-	if err != nil {
-		return nil, fmt.Errorf("read upstream response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream LLM HTTP %d: %s", resp.StatusCode, sanitizeErrorSnippet(rawResp))
+	if statusCode < 200 || statusCode >= 300 {
+		return nil, fmt.Errorf("upstream LLM HTTP %d: %s", statusCode, sanitizeErrorSnippet(rawResp))
 	}
 
 	if isAnthropic {
@@ -220,6 +228,43 @@ func buildOpenAIRequestBody(modelCode string, input []*schema.Message, tools []*
 	return buildOpenAIRequestBodyWithOptions(modelCode, input, tools, 0, false)
 }
 
+func resolvePartImageURL(img *schema.MessageInputImage) string {
+	if img == nil {
+		return ""
+	}
+	if img.URL != nil && strings.TrimSpace(*img.URL) != "" {
+		return strings.TrimSpace(*img.URL)
+	}
+	if img.Base64Data != nil && strings.TrimSpace(*img.Base64Data) != "" {
+		mimeType := strings.TrimSpace(img.MIMEType)
+		if mimeType == "" {
+			mimeType = "image/png"
+		}
+		return "data:" + mimeType + ";base64," + strings.TrimSpace(*img.Base64Data)
+	}
+	return ""
+}
+
+func parseDataURI(raw string) (string, string, bool) {
+	if !strings.HasPrefix(strings.ToLower(raw), "data:") {
+		return "", "", false
+	}
+	comma := strings.IndexByte(raw, ',')
+	if comma < 0 {
+		return "", "", false
+	}
+	meta := raw[len("data:"):comma]
+	b64 := strings.TrimSpace(raw[comma+1:])
+	if b64 == "" || !strings.Contains(strings.ToLower(meta), ";base64") {
+		return "", "", false
+	}
+	mediaType := strings.TrimSpace(strings.Split(meta, ";")[0])
+	if mediaType == "" {
+		mediaType = "image/png"
+	}
+	return mediaType, b64, true
+}
+
 func buildOpenAIRequestBodyWithOptions(modelCode string, input []*schema.Message, tools []*schema.ToolInfo, maxTokens int, disableThinking bool) ([]byte, error) {
 	type openAIToolCall struct {
 		ID       string `json:"id"`
@@ -231,7 +276,7 @@ func buildOpenAIRequestBodyWithOptions(modelCode string, input []*schema.Message
 	}
 	type openAIMsg struct {
 		Role       string           `json:"role"`
-		Content    string           `json:"content,omitempty"`
+		Content    any              `json:"content,omitempty"`
 		ToolCallID string           `json:"tool_call_id,omitempty"`
 		ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
 	}
@@ -240,9 +285,34 @@ func buildOpenAIRequestBodyWithOptions(modelCode string, input []*schema.Message
 		if msg == nil {
 			continue
 		}
+		var content any = msg.Content
+		if len(msg.UserInputMultiContent) > 0 {
+			parts := make([]map[string]any, 0, len(msg.UserInputMultiContent))
+			for _, part := range msg.UserInputMultiContent {
+				switch part.Type {
+				case schema.ChatMessagePartTypeText:
+					if part.Text != "" {
+						parts = append(parts, map[string]any{
+							"type": "text",
+							"text": part.Text,
+						})
+					}
+				case schema.ChatMessagePartTypeImageURL:
+					if imgURL := resolvePartImageURL(part.Image); imgURL != "" {
+						parts = append(parts, map[string]any{
+							"type":      "image_url",
+							"image_url": map[string]any{"url": imgURL},
+						})
+					}
+				}
+			}
+			if len(parts) > 0 {
+				content = parts
+			}
+		}
 		item := openAIMsg{
 			Role:       string(msg.Role),
-			Content:    msg.Content,
+			Content:    content,
 			ToolCallID: msg.ToolCallID,
 		}
 		for _, tc := range msg.ToolCalls {
@@ -383,6 +453,50 @@ func buildAnthropicRequestBody(modelCode string, input []*schema.Message, tools 
 				})
 			}
 		default:
+			if len(msg.UserInputMultiContent) > 0 {
+				blocks := make([]map[string]any, 0, len(msg.UserInputMultiContent))
+				for _, part := range msg.UserInputMultiContent {
+					switch part.Type {
+					case schema.ChatMessagePartTypeText:
+						if part.Text != "" {
+							blocks = append(blocks, map[string]any{
+								"type": "text",
+								"text": part.Text,
+							})
+						}
+					case schema.ChatMessagePartTypeImageURL:
+						imgURL := resolvePartImageURL(part.Image)
+						if imgURL == "" {
+							continue
+						}
+						if mediaType, b64, ok := parseDataURI(imgURL); ok {
+							blocks = append(blocks, map[string]any{
+								"type": "image",
+								"source": map[string]any{
+									"type":       "base64",
+									"media_type": mediaType,
+									"data":       b64,
+								},
+							})
+						} else {
+							blocks = append(blocks, map[string]any{
+								"type": "image",
+								"source": map[string]any{
+									"type": "url",
+									"url":  imgURL,
+								},
+							})
+						}
+					}
+				}
+				if len(blocks) > 0 {
+					messages = append(messages, map[string]any{
+						"role":    "user",
+						"content": blocks,
+					})
+					continue
+				}
+			}
 			messages = append(messages, map[string]any{
 				"role":    "user",
 				"content": msg.Content,

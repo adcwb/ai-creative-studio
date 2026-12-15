@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/mcpgw"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/adk/middlewares/skill"
@@ -71,11 +73,15 @@ func (b *memorySkillBackend) Get(_ context.Context, name string) (skill.Skill, e
 	return skill.Skill{}, fmt.Errorf("skill %s not found", name)
 }
 
+// ImageResolver resolves workspace media URLs (e.g. /api/v1/media/...) into data URIs for Vision LLMs.
+type ImageResolver func(ctx context.Context, actor iam.SubjectContext, workspaceID, rawURL string) (dataURI string, mimeType string, err error)
+
 // Runtime implements agentapp.CopilotRuntime using CloudWeGo Eino ADK.
 type Runtime struct {
 	slotResolver     SlotResolver
 	mcpClient        *mcpgw.Client
 	checkpoints      adk.CheckPointStore
+	imageResolver    ImageResolver
 	generateImages   func(context.Context, agentapp.RunExecutionSpec, string) (string, error)
 	douyinInvoker    func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 	connectorInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
@@ -94,6 +100,10 @@ func NewRuntime(resolver SlotResolver, mcpClient *mcpgw.Client, cpStore ...adk.C
 		mcpClient:    mcpClient,
 		checkpoints:  store,
 	}
+}
+
+func (r *Runtime) SetImageResolver(resolver ImageResolver) {
+	r.imageResolver = resolver
 }
 
 func (r *Runtime) SetImageGenerator(generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error)) {
@@ -115,7 +125,7 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}
 
-	instruction := "你是映创 Studio v2 的企业级 AI 导演。请始终使用自然、直白、简洁的对话口吻回答（尽量少用过宽的 Markdown 表格，多用清晰的短句和分点说明）。当用户希望跳转工作台或直接生成图片、画布对比、漫剧分镜、剪辑渲染或 BGM 音效时，优先调用 studio_navigate / studio_create_image / studio_canvas_generate / studio_create_drama / studio_editor_action / studio_audio_generate 工具联动页面自动操作，对话窗口会持续保留。只有工具返回任务编号后才能报告已提交。"
+	instruction := "你是映创 Studio v2 的企业级 AI 导演。请始终使用自然、直白、简洁的对话口吻回答（尽量少用过宽的 Markdown 表格，多用清晰的短句和分点说明）。当用户附带图片发起对话时，请直接结合图片画面内容进行视觉分析与创作建议；如果用户希望以图生图或参考原图继续创作，可将用户消息中附带的 `/api/v1/media/...` 原图地址填入 `studio_create_image` 的 `reference_urls` 参数。当用户希望跳转工作台或直接生成图片、画布对比、漫剧分镜、剪辑渲染或 BGM 音效时，优先调用 studio_navigate / studio_create_image / studio_canvas_generate / studio_create_drama / studio_editor_action / studio_audio_generate 工具联动页面自动操作，对话窗口会持续保留。只有工具返回任务编号后才能报告已提交。"
 	if spec.Skill != nil && spec.SkillMarkdown != "" {
 		instruction += "\n\n当前激活技能规范（" + spec.Skill.Slug + "）：\n" + spec.SkillMarkdown
 	}
@@ -155,6 +165,78 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 	}), nil
 }
 
+func (r *Runtime) buildUserMessage(
+	ctx context.Context,
+	spec agentapp.RunExecutionSpec,
+	prompt string,
+	inputs map[string]any,
+	includeImages bool,
+	strictImages bool,
+) (*schema.Message, error) {
+	textContent := prompt
+	images := agentic.ExtractCopilotImages(inputs)
+	if len(inputs) > 0 {
+		nonImageInputs := maps.Clone(inputs)
+		delete(nonImageInputs, "images")
+		if len(nonImageInputs) > 0 {
+			rawIn, _ := json.Marshal(nonImageInputs)
+			textContent += "\n\n结构化参数：\n" + string(rawIn)
+		}
+	}
+	if len(images) > 0 {
+		refURLs := make([]string, 0, len(images))
+		for _, img := range images {
+			if strings.HasPrefix(img.URL, "/api/v1/media/") || strings.HasPrefix(img.URL, "http://") || strings.HasPrefix(img.URL, "https://") {
+				refURLs = append(refURLs, img.URL)
+			}
+		}
+		if len(refURLs) > 0 {
+			textContent += "\n\n[用户附带图片数量: " + fmt.Sprintf("%d", len(images)) + "；如需以图生图，可将以下地址传入 reference_urls: " + strings.Join(refURLs, ", ") + "]"
+		}
+	}
+	if !includeImages || len(images) == 0 {
+		return schema.UserMessage(textContent), nil
+	}
+
+	parts := []schema.MessageInputPart{{
+		Type: schema.ChatMessagePartTypeText,
+		Text: textContent,
+	}}
+	for _, img := range images {
+		resolvedURL := img.URL
+		mimeType := img.MimeType
+		if r.imageResolver != nil {
+			u, mt, err := r.imageResolver(ctx, spec.Actor, spec.Run.WorkspaceID, img.URL)
+			if err != nil {
+				if strictImages {
+					return nil, err
+				}
+				continue
+			}
+			resolvedURL = u
+			if mt != "" {
+				mimeType = mt
+			}
+		}
+		urlCopy := resolvedURL
+		parts = append(parts, schema.MessageInputPart{
+			Type: schema.ChatMessagePartTypeImageURL,
+			Image: &schema.MessageInputImage{
+				MessagePartCommon: schema.MessagePartCommon{
+					URL:      &urlCopy,
+					MIMEType: mimeType,
+				},
+				Detail: schema.ImageURLDetailAuto,
+			},
+		})
+	}
+	return &schema.Message{
+		Role:                  schema.User,
+		Content:               textContent,
+		UserInputMultiContent: parts,
+	}, nil
+}
+
 func (r *Runtime) Execute(ctx context.Context, spec agentapp.RunExecutionSpec, emit func(agentic.CopilotEvent) error) (agentapp.RunOutcome, error) {
 	runner, err := r.buildRunner(ctx, spec, false)
 	if err != nil {
@@ -167,21 +249,25 @@ func (r *Runtime) Execute(ctx context.Context, spec agentapp.RunExecutionSpec, e
 	})
 
 	chkID := "chk_" + spec.Run.ID
-	userContent := spec.Run.Prompt
-	if len(spec.Run.Inputs) > 0 {
-		rawIn, _ := json.Marshal(spec.Run.Inputs)
-		userContent += "\n\n结构化参数：\n" + string(rawIn)
-	}
 	messages := make([]adk.Message, 0, len(spec.History)*2+1)
-	for _, prior := range spec.History {
-		messages = append(messages, schema.UserMessage(prior.Prompt))
+	for i, prior := range spec.History {
+		includeHistImages := i >= len(spec.History)-2
+		priorMsg, msgErr := r.buildUserMessage(ctx, spec, prior.Prompt, prior.Inputs, includeHistImages, false)
+		if msgErr != nil {
+			priorMsg = schema.UserMessage(prior.Prompt)
+		}
+		messages = append(messages, priorMsg)
 		reply := prior.OutputText
 		if prior.Status == agentic.RunRejected {
 			reply += "\n用户已拒绝执行该轮提出的操作。"
 		}
 		messages = append(messages, schema.AssistantMessage(reply, nil))
 	}
-	messages = append(messages, schema.UserMessage(userContent))
+	currentMsg, err := r.buildUserMessage(ctx, spec, spec.Run.Prompt, spec.Run.Inputs, true, true)
+	if err != nil {
+		return agentapp.RunOutcome{}, err
+	}
+	messages = append(messages, currentMsg)
 	iter := runner.Run(ctx, messages, adk.WithCheckPointID(chkID))
 	return r.drainIterator(iter, chkID, emit)
 }

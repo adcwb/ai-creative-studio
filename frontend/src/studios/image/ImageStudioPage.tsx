@@ -589,11 +589,13 @@ export function ImageStudioPage() {
       negPrompt: string
       count: number
       seedText: string
+      referenceUrls?: string[]
     }) => {
       if (!opts.promptText.trim() || !slotCode || !opts.ratio || !opts.res) return
       const submitSeq = workspaceSeqRef.current
       const submitWs = workspaceId
       const safeCount = Math.min(4, Math.max(1, opts.count || 1))
+      const effectiveRefs = opts.referenceUrls ?? refImages.map((r) => r.url)
       setBusy(true)
       setError(null)
       try {
@@ -609,14 +611,16 @@ export function ImageStudioPage() {
               prompt: opts.promptText.trim(),
               aspect_ratio: opts.ratio,
               resolution: opts.res,
-              reference_image_count: refImages.length,
+              reference_image_count: effectiveRefs.length,
               extra: {
                 negative_prompt: opts.negPrompt.trim() || undefined,
                 seed: baseSeed !== undefined && !Number.isNaN(baseSeed) ? baseSeed + i : undefined,
-                reference_urls: refImages.map((r) => r.url),
-                reference_versions: refImages
-                  .map((r) => r.version)
-                  .filter((v): v is number => typeof v === 'number'),
+                reference_urls: effectiveRefs,
+                reference_versions: opts.referenceUrls
+                  ? []
+                  : refImages
+                      .map((r) => r.version)
+                      .filter((v): v is number => typeof v === 'number'),
               },
             },
           })
@@ -661,11 +665,20 @@ export function ImageStudioPage() {
     const nextRes = matchedRes || resolution || allowedResolutions[0] || '1K'
     const nextNeg = String(p.negative_prompt ?? '').trim()
     const nextCount = Math.min(4, Math.max(1, Number(p.count) || 1))
+    const nextRefs = Array.isArray(p.reference_urls)
+      ? p.reference_urls
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean)
+          .slice(0, maxRefImages)
+      : []
     if (reqPrompt) setPrompt(reqPrompt)
     setNegativePrompt(nextNeg)
     setAspectRatio(nextRatio)
     setResolution(nextRes)
     setBatchCount(String(nextCount))
+    if (nextRefs.length > 0) {
+      setRefImages(nextRefs.map((url, idx) => ({ id: `copilot_ref_${idx}`, name: `参考图 ${idx + 1}`, url })))
+    }
     setNotice(t('AI 导演已自动填入参数并开始图像生成'))
     if (reqPrompt && p.auto_submit !== false) {
       void submitGeneration({
@@ -675,6 +688,7 @@ export function ImageStudioPage() {
         negPrompt: nextNeg,
         count: nextCount,
         seedText: seed,
+        referenceUrls: nextRefs.length > 0 ? nextRefs : undefined,
       })
     }
   }, [
@@ -682,6 +696,7 @@ export function ImageStudioPage() {
     allowedResolutions,
     aspectRatio,
     consumeUiAction,
+    maxRefImages,
     pendingUiAction,
     resolution,
     seed,

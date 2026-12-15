@@ -64,13 +64,14 @@ type UpdateMCPServerInput struct {
 }
 
 type StartCopilotRunInput struct {
-	WorkspaceID   string         `json:"workspace_id"`
-	StudioDomain  string         `json:"studio_domain,omitempty"`
-	SkillSlug     string         `json:"skill_slug,omitempty"`
-	Prompt        string         `json:"prompt"`
-	Inputs        map[string]any `json:"inputs_json,omitempty"`
-	HistoryRunIDs []string       `json:"history_run_ids,omitempty"`
-	RoleCodes     []string       `json:"-"`
+	WorkspaceID   string                           `json:"workspace_id"`
+	StudioDomain  string                           `json:"studio_domain,omitempty"`
+	SkillSlug     string                           `json:"skill_slug,omitempty"`
+	Prompt        string                           `json:"prompt"`
+	Inputs        map[string]any                   `json:"inputs_json,omitempty"`
+	Images        []agentic.CopilotImageAttachment `json:"images,omitempty"`
+	HistoryRunIDs []string                         `json:"history_run_ids,omitempty"`
+	RoleCodes     []string                         `json:"-"`
 }
 
 type ResumeCopilotRunInput struct {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -574,6 +576,44 @@ func (s *Service) ListCopilotRuns(ctx context.Context, actor iam.SubjectContext,
 	return s.store.ListCopilotRuns(ctx, actor.UserID, limit)
 }
 
+func sanitizeCopilotImages(raw []agentic.CopilotImageAttachment) ([]agentic.CopilotImageAttachment, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if len(raw) > 4 {
+		return nil, agentic.NewFieldError(400, "invalid_input", "单次对话最多附带 4 张图片", "images")
+	}
+	const maxDataURILen = 16 << 20
+	out := make([]agentic.CopilotImageAttachment, 0, len(raw))
+	for _, img := range raw {
+		u := strings.TrimSpace(img.URL)
+		if u == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(u, "/api/v1/media/"):
+			key := strings.TrimPrefix(u, "/api/v1/media/")
+			if key != path.Clean(key) || strings.ContainsAny(key, "\\?#") ||
+				(!strings.HasPrefix(key, "assets/") && !strings.HasPrefix(key, "outputs/")) {
+				return nil, agentic.NewFieldError(400, "invalid_input", "图片地址无效", "images")
+			}
+		case strings.HasPrefix(strings.ToLower(u), "data:image/"):
+			if len(u) > maxDataURILen {
+				return nil, agentic.NewFieldError(400, "invalid_input", "内联图片数据过大，请改用图片上传", "images")
+			}
+		case strings.HasPrefix(strings.ToLower(u), "https://") || strings.HasPrefix(strings.ToLower(u), "http://"):
+		default:
+			return nil, agentic.NewFieldError(400, "invalid_input", "仅支持上传图片文件或 HTTP(S) 图片链接", "images")
+		}
+		out = append(out, agentic.CopilotImageAttachment{
+			URL:      u,
+			Name:     strings.TrimSpace(img.Name),
+			MimeType: strings.TrimSpace(img.MimeType),
+		})
+	}
+	return out, nil
+}
+
 func (s *Service) StartCopilotRun(
 	ctx context.Context,
 	actor iam.SubjectContext,
@@ -583,8 +623,20 @@ func (s *Service) StartCopilotRun(
 	if err := requireCopilotExecute(actor); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(in.Prompt) == "" && strings.TrimSpace(in.SkillSlug) == "" {
-		return nil, agentic.NewFieldError(400, "invalid_input", "请输入指令或选择一个 @Skill", "prompt")
+	rawImages := in.Images
+	if len(rawImages) == 0 {
+		rawImages = agentic.ExtractCopilotImages(in.Inputs)
+	}
+	images, err := sanitizeCopilotImages(rawImages)
+	if err != nil {
+		return nil, err
+	}
+	promptText := strings.TrimSpace(in.Prompt)
+	if promptText == "" && strings.TrimSpace(in.SkillSlug) == "" && len(images) == 0 {
+		return nil, agentic.NewFieldError(400, "invalid_input", "请输入指令、上传图片或选择一个 @Skill", "prompt")
+	}
+	if promptText == "" && len(images) > 0 {
+		promptText = "请分析这些图片并给出创作建议"
 	}
 	if strings.TrimSpace(in.StudioDomain) == "avatar" && !iam.CanAccessAvatar(actor.Access) {
 		return nil, iam.NewError(403, "avatar_admin_required", "数字人演播厅 AI 导演操作仅限超级管理员")
@@ -643,9 +695,12 @@ func (s *Service) StartCopilotRun(
 	if deptID == "" {
 		deptID = iam.PendingDepartmentID
 	}
-	inputs := in.Inputs
-	if inputs == nil {
-		inputs = map[string]any{}
+	inputs := make(map[string]any, len(in.Inputs)+1)
+	if in.Inputs != nil {
+		maps.Copy(inputs, in.Inputs)
+	}
+	if len(images) > 0 {
+		inputs["images"] = images
 	}
 
 	run := agentic.CopilotRun{
@@ -655,7 +710,7 @@ func (s *Service) StartCopilotRun(
 		WorkspaceID:  wsID,
 		StudioDomain: dom,
 		SkillSlug:    strings.TrimSpace(in.SkillSlug),
-		Prompt:       strings.TrimSpace(in.Prompt),
+		Prompt:       promptText,
 		Inputs:       inputs,
 		Status:       agentic.RunRunning,
 		Events:       []agentic.CopilotEvent{},

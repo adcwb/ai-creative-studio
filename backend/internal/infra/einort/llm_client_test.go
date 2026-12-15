@@ -294,3 +294,79 @@ func TestEnhanceImagePrompt(t *testing.T) {
 		t.Fatalf("EnhanceImagePrompt = %q, want %q", got, want)
 	}
 }
+
+func TestMultimodalRequestBodies(t *testing.T) {
+	b64 := "iVBORw0KGgo="
+	msg := &schema.Message{
+		Role:    schema.User,
+		Content: "分析这张参考图",
+		UserInputMultiContent: []schema.MessageInputPart{
+			{Type: schema.ChatMessagePartTypeText, Text: "分析这张参考图"},
+			{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &b64,
+						MIMEType:   "image/png",
+					},
+				},
+			},
+		},
+	}
+
+	openAIRaw, err := buildOpenAIRequestBodyWithOptions("qwen3.8-max", []*schema.Message{msg}, nil, 1024, true)
+	if err != nil {
+		t.Fatalf("buildOpenAIRequestBodyWithOptions failed: %v", err)
+	}
+	var openAIReq struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				ImageURL struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(openAIRaw, &openAIReq); err != nil {
+		t.Fatalf("unmarshal openai request failed: %v", err)
+	}
+	if len(openAIReq.Messages) != 1 || len(openAIReq.Messages[0].Content) != 2 {
+		t.Fatalf("unexpected openai multimodal content: %+v", openAIReq.Messages)
+	}
+	if openAIReq.Messages[0].Content[1].Type != "image_url" ||
+		openAIReq.Messages[0].Content[1].ImageURL.URL != "data:image/png;base64,iVBORw0KGgo=" {
+		t.Fatalf("unexpected openai image_url part: %+v", openAIReq.Messages[0].Content[1])
+	}
+
+	anthropicRaw, err := buildAnthropicRequestBody("claude-sonnet", []*schema.Message{msg}, nil, 1024)
+	if err != nil {
+		t.Fatalf("buildAnthropicRequestBody failed: %v", err)
+	}
+	var anthropicReq struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type   string `json:"type"`
+				Text   string `json:"text"`
+				Source struct {
+					Type      string `json:"type"`
+					MediaType string `json:"media_type"`
+					Data      string `json:"data"`
+				} `json:"source"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(anthropicRaw, &anthropicReq); err != nil {
+		t.Fatalf("unmarshal anthropic request failed: %v", err)
+	}
+	if len(anthropicReq.Messages) != 1 || len(anthropicReq.Messages[0].Content) != 2 {
+		t.Fatalf("unexpected anthropic multimodal content: %+v", anthropicReq.Messages)
+	}
+	imgPart := anthropicReq.Messages[0].Content[1]
+	if imgPart.Type != "image" || imgPart.Source.Type != "base64" || imgPart.Source.MediaType != "image/png" || imgPart.Source.Data != "iVBORw0KGgo=" {
+		t.Fatalf("unexpected anthropic image part: %+v", imgPart)
+	}
+}

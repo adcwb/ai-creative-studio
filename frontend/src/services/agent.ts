@@ -87,6 +87,12 @@ export interface CopilotEvent {
   error_message?: string
 }
 
+export interface CopilotImageAttachment {
+  url: string
+  name?: string
+  mime_type?: string
+}
+
 export interface CopilotRun {
   id: string
   user_id: string
@@ -234,6 +240,7 @@ export async function startCopilotRun(
     skill_slug?: string
     prompt: string
     inputs_json?: Record<string, unknown>
+    images?: CopilotImageAttachment[]
     history_run_ids?: string[]
   },
   onEvent?: (eventType: string, data: unknown) => void,
