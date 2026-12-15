@@ -34,6 +34,7 @@ type ImageGenResult struct {
 	MediaURL      string
 	RevisedPrompt string
 	Mode          string
+	Usage         *UpstreamUsage
 }
 
 func resolveImageDimensions(aspectRatio, resolution string) (int, int) {
@@ -272,16 +273,19 @@ func parseOpenAIImageResponse(body []byte) (*ImageGenResult, error) {
 			B64JSON       string `json:"b64_json"`
 			RevisedPrompt string `json:"revised_prompt"`
 		} `json:"data"`
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		return nil, fmt.Errorf("parse openai image response: %w", err)
 	}
+	usage := ParseUpstreamUsage(decoded.Usage)
 	for _, item := range decoded.Data {
 		if u := strings.TrimSpace(item.URL); u != "" {
 			return &ImageGenResult{
 				MediaURL:      u,
 				RevisedPrompt: strings.TrimSpace(item.RevisedPrompt),
 				Mode:          "live_openai_images",
+				Usage:         usage,
 			}, nil
 		}
 		if b64 := strings.TrimSpace(item.B64JSON); b64 != "" {
@@ -289,6 +293,7 @@ func parseOpenAIImageResponse(body []byte) (*ImageGenResult, error) {
 				MediaURL:      "data:image/png;base64," + b64,
 				RevisedPrompt: strings.TrimSpace(item.RevisedPrompt),
 				Mode:          "live_openai_images",
+				Usage:         usage,
 			}, nil
 		}
 	}
@@ -309,16 +314,19 @@ func parseDashScopeImageResponse(body []byte) (*ImageGenResult, error) {
 				URL string `json:"url"`
 			} `json:"results"`
 		} `json:"output"`
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		return nil, fmt.Errorf("parse dashscope image response: %w", err)
 	}
+	usage := ParseUpstreamUsage(decoded.Usage)
 	for _, ch := range decoded.Output.Choices {
 		for _, part := range ch.Message.Content {
 			if img := strings.TrimSpace(part.Image); img != "" {
 				return &ImageGenResult{
 					MediaURL: img,
 					Mode:     "live_dashscope_multimodal",
+					Usage:    usage,
 				}, nil
 			}
 		}
@@ -328,6 +336,7 @@ func parseDashScopeImageResponse(body []byte) (*ImageGenResult, error) {
 			return &ImageGenResult{
 				MediaURL: u,
 				Mode:     "live_dashscope_multimodal",
+				Usage:    usage,
 			}, nil
 		}
 	}

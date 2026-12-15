@@ -31,6 +31,12 @@ import {
   type TaskItem,
 } from '../../services/catalog'
 import { useShellStore } from '../../stores/shell'
+import {
+  extractTaskLatencyMs,
+  extractTaskUsage,
+  formatLatency,
+  formatTaskUsageSummary,
+} from '../../utils/taskUsage'
 import './image.css'
 
 function extractTaskMediaUrl(task: TaskItem): string {
@@ -1709,6 +1715,22 @@ export function ImageStudioPage() {
                             <dd className="studio-tabular">{`${previewTask.attempt} / ${previewTask.max_attempts}`}</dd>
                           </div>
                           <div className="studio-detail-kv-item" style={{ gridColumn: 'span 2' }}>
+                            <dt>{t('Token / 用量')}</dt>
+                            <dd className="studio-tabular" data-testid="image-detail-usage">
+                              {formatTaskUsageSummary(
+                                extractTaskUsage(previewTask.result_json),
+                                t,
+                                previewTask.status,
+                              )}
+                            </dd>
+                          </div>
+                          <div className="studio-detail-kv-item">
+                            <dt>{t('执行耗时')}</dt>
+                            <dd className="studio-tabular" data-testid="image-detail-latency">
+                              {formatLatency(extractTaskLatencyMs(previewTask.result_json))}
+                            </dd>
+                          </div>
+                          <div className="studio-detail-kv-item">
                             <dt>{t('创建时间')}</dt>
                             <dd className="studio-tabular">
                               {previewTask.created_at ? formatDate(previewTask.created_at) : '—'}

@@ -370,3 +370,35 @@ func TestMultimodalRequestBodies(t *testing.T) {
 		t.Fatalf("unexpected anthropic image part: %+v", imgPart)
 	}
 }
+
+func TestParseResponseTokenUsage(t *testing.T) {
+	openAIResp := []byte(`{
+		"choices":[{"message":{"content":"已完成"}}],
+		"usage":{"prompt_tokens":88,"completion_tokens":32,"total_tokens":120}
+	}`)
+	msgOpenAI, err := parseOpenAIResponse(openAIResp)
+	if err != nil {
+		t.Fatalf("parseOpenAIResponse failed: %v", err)
+	}
+	if msgOpenAI.ResponseMeta == nil || msgOpenAI.ResponseMeta.Usage == nil ||
+		msgOpenAI.ResponseMeta.Usage.PromptTokens != 88 ||
+		msgOpenAI.ResponseMeta.Usage.CompletionTokens != 32 ||
+		msgOpenAI.ResponseMeta.Usage.TotalTokens != 120 {
+		t.Fatalf("unexpected OpenAI ResponseMeta.Usage: %+v", msgOpenAI.ResponseMeta)
+	}
+
+	anthropicResp := []byte(`{
+		"content":[{"type":"text","text":"已完成"}],
+		"usage":{"input_tokens":60,"output_tokens":40}
+	}`)
+	msgAnthropic, err := parseAnthropicResponse(anthropicResp)
+	if err != nil {
+		t.Fatalf("parseAnthropicResponse failed: %v", err)
+	}
+	if msgAnthropic.ResponseMeta == nil || msgAnthropic.ResponseMeta.Usage == nil ||
+		msgAnthropic.ResponseMeta.Usage.PromptTokens != 60 ||
+		msgAnthropic.ResponseMeta.Usage.CompletionTokens != 40 ||
+		msgAnthropic.ResponseMeta.Usage.TotalTokens != 100 {
+		t.Fatalf("unexpected Anthropic ResponseMeta.Usage: %+v", msgAnthropic.ResponseMeta)
+	}
+}

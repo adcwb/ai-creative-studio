@@ -15,6 +15,12 @@ import {
   type TaskItem,
   type UsageSummaryItem,
 } from '../services/catalog'
+import {
+  extractTaskLatencyMs,
+  extractTaskUsage,
+  formatLatency,
+  formatTaskUsageSummary,
+} from '../utils/taskUsage'
 
 function normalizeTagStatus(st: TaskItem['status']): StudioTaskStatus {
   return st === 'leased' ? 'running' : st
@@ -236,6 +242,22 @@ export function TasksPage() {
                 <div className="studio-detail-kv-item">
                   <dt>{t('异常码')}</dt>
                   <dd className="studio-mono">{detailTask.error_code || '—'}</dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('Token / 用量')}</dt>
+                  <dd className="studio-tabular">
+                    {formatTaskUsageSummary(
+                      extractTaskUsage(detailTask.result_json),
+                      t,
+                      detailTask.status,
+                    )}
+                  </dd>
+                </div>
+                <div className="studio-detail-kv-item">
+                  <dt>{t('执行耗时')}</dt>
+                  <dd className="studio-tabular">
+                    {formatLatency(extractTaskLatencyMs(detailTask.result_json))}
+                  </dd>
                 </div>
               </dl>
               {(detailTask.error_message || detailTask.error_code) && (

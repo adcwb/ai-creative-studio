@@ -787,6 +787,7 @@ func (s *Service) StartCopilotRun(
 			Type:      "done",
 			Timestamp: s.now(),
 			Text:      outcome.OutputText,
+			Usage:     outcome.Usage,
 		})
 	}
 	run.Events = events
@@ -878,6 +879,7 @@ func (s *Service) ResumeCopilotRun(
 		Type:      "done",
 		Timestamp: s.now(),
 		Text:      finalOutput,
+		Usage:     outcome.Usage,
 	})
 	run.Status = agentic.RunCompleted
 	run.Events = events

@@ -476,3 +476,30 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkerRecordsRealUsageMetricsInLedger(t *testing.T) {
+	store := &fakeWorkerStore{
+		queued: []*catalog.Task{
+			{ID: "tsk_usage_1", WorkspaceID: "ws_1", SlotCode: "canvas.image_fast"},
+		},
+	}
+	exec := func(_ context.Context, _ *catalog.Task) (map[string]any, int, error) {
+		return map[string]any{
+			"media_url": "/api/v1/media/outputs/ws_1/tsk_usage_1.png",
+			"usage": map[string]any{
+				"input_tokens":     150,
+				"output_tokens":    320,
+				"total_tokens":     470,
+				"duration_seconds": 4.5,
+			},
+		}, 1234, nil
+	}
+	worked, err := processNextTaskWithExecutor(context.Background(), store, exec, time.Now().UTC())
+	if err != nil || !worked || len(store.completed) != 1 {
+		t.Fatalf("expected completed task, worked=%v err=%v completed=%+v", worked, err, store.completed)
+	}
+	u := store.completed[0].Usage
+	if u.InputTokens != 150 || u.OutputTokens != 320 || u.MediaSeconds != 4.5 || u.LatencyMS != 1234 {
+		t.Fatalf("unexpected UsageRecord: %+v", u)
+	}
+}

@@ -373,6 +373,13 @@ func parseOpenAIResponse(rawResp []byte) (*schema.Message, error) {
 				} `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+			InputTokens      int `json:"input_tokens"`
+			OutputTokens     int `json:"output_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(rawResp, &decoded); err != nil || len(decoded.Choices) == 0 {
 		return nil, fmt.Errorf("invalid openai chat completion payload")
@@ -381,6 +388,27 @@ func parseOpenAIResponse(rawResp []byte) (*schema.Message, error) {
 	out := &schema.Message{
 		Role:    schema.Assistant,
 		Content: ch.Content,
+	}
+	inTok := decoded.Usage.PromptTokens
+	if inTok <= 0 {
+		inTok = decoded.Usage.InputTokens
+	}
+	outTok := decoded.Usage.CompletionTokens
+	if outTok <= 0 {
+		outTok = decoded.Usage.OutputTokens
+	}
+	totTok := decoded.Usage.TotalTokens
+	if totTok <= 0 && (inTok > 0 || outTok > 0) {
+		totTok = inTok + outTok
+	}
+	if inTok > 0 || outTok > 0 || totTok > 0 {
+		out.ResponseMeta = &schema.ResponseMeta{
+			Usage: &schema.TokenUsage{
+				PromptTokens:     inTok,
+				CompletionTokens: outTok,
+				TotalTokens:      totTok,
+			},
+		}
 	}
 	for _, tc := range ch.ToolCalls {
 		out.ToolCalls = append(out.ToolCalls, schema.ToolCall{
@@ -543,12 +571,25 @@ func parseAnthropicResponse(rawResp []byte) (*schema.Message, error) {
 			Name  string          `json:"name"`
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
+		Usage struct {
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(rawResp, &decoded); err != nil || len(decoded.Content) == 0 {
 		return nil, fmt.Errorf("invalid anthropic messages payload")
 	}
 	out := &schema.Message{
 		Role: schema.Assistant,
+	}
+	if decoded.Usage.InputTokens > 0 || decoded.Usage.OutputTokens > 0 {
+		out.ResponseMeta = &schema.ResponseMeta{
+			Usage: &schema.TokenUsage{
+				PromptTokens:     decoded.Usage.InputTokens,
+				CompletionTokens: decoded.Usage.OutputTokens,
+				TotalTokens:      decoded.Usage.InputTokens + decoded.Usage.OutputTokens,
+			},
+		}
 	}
 	var textParts []string
 	for _, block := range decoded.Content {
@@ -597,9 +638,20 @@ func EnhanceImagePrompt(
 	slot *catalogapp.ResolvedSlotExecution,
 	rawPrompt string,
 ) (string, error) {
+	enhanced, _, err := EnhanceImagePromptWithUsage(ctx, client, slot, rawPrompt)
+	return enhanced, err
+}
+
+// EnhanceImagePromptWithUsage expands a brief prompt and returns upstream token usage if available.
+func EnhanceImagePromptWithUsage(
+	ctx context.Context,
+	client *http.Client,
+	slot *catalogapp.ResolvedSlotExecution,
+	rawPrompt string,
+) (string, *schema.TokenUsage, error) {
 	trimmed := strings.TrimSpace(rawPrompt)
 	if trimmed == "" {
-		return "", fmt.Errorf("prompt cannot be empty")
+		return "", nil, fmt.Errorf("prompt cannot be empty")
 	}
 	systemPrompt := strings.Join([]string{
 		"你是一位资深商业摄影与视觉美术指导（Prompt Engineer）。",
@@ -622,13 +674,17 @@ func EnhanceImagePrompt(
 		1024,
 	)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	cleaned := cleanEnhancedPrompt(msg.Content)
 	if cleaned == "" {
-		return "", fmt.Errorf("LLM returned empty enhanced prompt")
+		return "", nil, fmt.Errorf("LLM returned empty enhanced prompt")
 	}
-	return cleaned, nil
+	var usage *schema.TokenUsage
+	if msg.ResponseMeta != nil {
+		usage = msg.ResponseMeta.Usage
+	}
+	return cleaned, usage, nil
 }
 
 func cleanEnhancedPrompt(raw string) string {

@@ -19,8 +19,9 @@ import (
 )
 
 type dashScopeResponse struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string          `json:"code"`
+	Message string          `json:"message"`
+	Usage   json.RawMessage `json:"usage"`
 	Output  struct {
 		TaskID   string `json:"task_id"`
 		Status   string `json:"task_status"`
@@ -34,6 +35,12 @@ type dashScopeResponse struct {
 			URL string `json:"url"`
 		} `json:"results"`
 	} `json:"output"`
+}
+
+// MediaGenResult holds generated video or voice output alongside upstream usage metrics.
+type MediaGenResult struct {
+	MediaURL string
+	Usage    *UpstreamUsage
 }
 
 type dashScopeHTTPError struct {
@@ -233,7 +240,11 @@ func GenerateMaskedImage(ctx context.Context, client *http.Client, provider cata
 	if len(out.Output.Results) == 0 || out.Output.Results[0].URL == "" {
 		return nil, errors.New("蒙版编辑未返回图像")
 	}
-	return &ImageGenResult{MediaURL: out.Output.Results[0].URL, Mode: "dashscope_masked_edit"}, nil
+	return &ImageGenResult{
+		MediaURL: out.Output.Results[0].URL,
+		Mode:     "dashscope_masked_edit",
+		Usage:    ParseUpstreamUsage(out.Usage),
+	}, nil
 }
 
 func isSupportedVideoModel(model string) bool {
@@ -244,8 +255,16 @@ func isSupportedVideoModel(model string) bool {
 }
 
 func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, seconds int, firstFrame bool) (string, error) {
+	res, err := GenerateShotVideoWithUsage(ctx, client, provider, key, model, req, seconds, firstFrame)
+	if err != nil {
+		return "", err
+	}
+	return res.MediaURL, nil
+}
+
+func GenerateShotVideoWithUsage(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, seconds int, firstFrame bool) (*MediaGenResult, error) {
 	if !isSupportedVideoModel(model) {
-		return "", fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型", model)
+		return nil, fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型", model)
 	}
 	input := map[string]any{"prompt": req.Prompt}
 	media := make([]map[string]string, 0, len(req.ReferenceURLs))
@@ -273,12 +292,15 @@ func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalo
 		"model": model, "input": input, "parameters": params,
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if out.Output.VideoURL == "" {
-		return "", errors.New("视频生成未返回产物")
+		return nil, errors.New("视频生成未返回产物")
 	}
-	return out.Output.VideoURL, nil
+	return &MediaGenResult{
+		MediaURL: out.Output.VideoURL,
+		Usage:    ParseUpstreamUsage(out.Usage),
+	}, nil
 }
 
 func normalizeDashScopeVoice(raw string) string {
@@ -382,6 +404,14 @@ func dashScopeCompatibleSpeech(ctx context.Context, client *http.Client, provide
 }
 
 func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (string, error) {
+	res, err := GenerateShotVoiceWithUsage(ctx, client, provider, key, model, text, voice)
+	if err != nil {
+		return "", err
+	}
+	return res.MediaURL, nil
+}
+
+func GenerateShotVoiceWithUsage(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (*MediaGenResult, error) {
 	resolvedVoice := normalizeDashScopeVoice(voice)
 	endpoint := "services/audio/tts/SpeechSynthesizer"
 	isQwenAudioTTS := strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-")
@@ -396,12 +426,12 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 			}
 			out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, false)
 			if err == nil && out.Output.Audio.URL != "" {
-				return out.Output.Audio.URL, nil
+				return &MediaGenResult{MediaURL: out.Output.Audio.URL, Usage: ParseUpstreamUsage(out.Usage)}, nil
 			}
 			if err != nil {
 				lastErr = err
 				if isDashScopeAuthError(err) || ctx.Err() != nil {
-					return "", err
+					return nil, err
 				}
 			}
 		}
@@ -411,24 +441,24 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 		}
 		for _, candidate := range candidates[:limit] {
 			if dataURI, speechErr := dashScopeCompatibleSpeech(ctx, client, provider, key, model, text, candidate); speechErr == nil && dataURI != "" {
-				return dataURI, nil
+				return &MediaGenResult{MediaURL: dataURI}, nil
 			} else if speechErr != nil {
 				lastErr = speechErr
 				if isDashScopeAuthError(speechErr) || ctx.Err() != nil {
-					return "", speechErr
+					return nil, speechErr
 				}
 			}
 		}
 		fallbackInput := map[string]any{"text": text, "voice": candidates[0], "language_type": "Auto"}
 		if fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false); fbErr == nil && fbOut.Output.Audio.URL != "" {
-			return fbOut.Output.Audio.URL, nil
+			return &MediaGenResult{MediaURL: fbOut.Output.Audio.URL, Usage: ParseUpstreamUsage(fbOut.Usage)}, nil
 		} else if fbErr != nil && lastErr == nil {
 			lastErr = fbErr
 		}
 		if lastErr != nil {
-			return "", lastErr
+			return nil, lastErr
 		}
-		return "", errors.New("配音未返回音频")
+		return nil, errors.New("配音未返回音频")
 	}
 	input := map[string]any{"text": text, "voice": resolvedVoice, "format": "mp3"}
 	switch {
@@ -436,14 +466,17 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 		endpoint = "services/aigc/multimodal-generation/generation"
 		delete(input, "format")
 	default:
-		return "", fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
+		return nil, fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
 	}
 	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, map[string]any{"model": model, "input": input}, false)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if out.Output.Audio.URL == "" {
-		return "", errors.New("配音未返回音频")
+		return nil, errors.New("配音未返回音频")
 	}
-	return out.Output.Audio.URL, nil
+	return &MediaGenResult{
+		MediaURL: out.Output.Audio.URL,
+		Usage:    ParseUpstreamUsage(out.Usage),
+	}, nil
 }

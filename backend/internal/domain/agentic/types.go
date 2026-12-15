@@ -110,6 +110,13 @@ type MCPServer struct {
 	UpdatedAt       time.Time           `json:"updated_at"`
 }
 
+// TokenUsage records normalized token consumption emitted on Copilot completion events.
+type TokenUsage struct {
+	InputTokens  int `json:"input_tokens,omitempty"`
+	OutputTokens int `json:"output_tokens,omitempty"`
+	TotalTokens  int `json:"total_tokens,omitempty"`
+}
+
 // CopilotEvent represents one SSE event emitted by the Eino ADK runtime.
 type CopilotEvent struct {
 	Type         string             `json:"type"` // status | token | tool_call | tool_result | interrupt | done | error
@@ -120,6 +127,7 @@ type CopilotEvent struct {
 	ToolArgs     map[string]any     `json:"tool_args,omitempty"`
 	ToolResult   map[string]any     `json:"tool_result,omitempty"`
 	Interrupt    *InterruptProposal `json:"interrupt,omitempty"`
+	Usage        *TokenUsage        `json:"usage,omitempty"`
 	ErrorCode    string             `json:"error_code,omitempty"`
 	ErrorMessage string             `json:"error_message,omitempty"`
 }

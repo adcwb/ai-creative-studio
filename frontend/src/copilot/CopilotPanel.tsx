@@ -20,6 +20,7 @@ import {
   type CopilotEvent,
   type CopilotImageAttachment,
   type CopilotRun,
+  type CopilotTokenUsage,
   type MCPServerItem,
   type SkillItem,
 } from '../services/agent'
@@ -57,6 +58,17 @@ function extractRunImages(run: CopilotRun): CopilotImageAttachment[] {
       mime_type: typeof item.mime_type === 'string' ? item.mime_type.trim() : undefined,
     }))
     .filter((item) => item.url !== '')
+}
+
+function extractRunTokenUsage(run: CopilotRun): CopilotTokenUsage | null {
+  const events = Array.isArray(run.events_json) ? run.events_json : []
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const u = events[i]?.usage
+    if (u && ((u.input_tokens ?? 0) > 0 || (u.output_tokens ?? 0) > 0 || (u.total_tokens ?? 0) > 0)) {
+      return u
+    }
+  }
+  return null
 }
 
 function extractUiAction(ev: CopilotEvent): Omit<StudioUIAction, 'id' | 'createdAt'> | null {
@@ -491,6 +503,10 @@ export function CopilotPanel({
                 .map(extractUiAction)
                 .filter((act): act is NonNullable<typeof act> => act !== null)
               const runImages = extractRunImages(run)
+              const runUsage = extractRunTokenUsage(run)
+              const runTotalTokens =
+                runUsage?.total_tokens ??
+                ((runUsage?.input_tokens ?? 0) + (runUsage?.output_tokens ?? 0))
               return (
                 <div className="studio-director-turn" key={run.id}>
                   <div className="studio-director-bubble-user">
@@ -529,6 +545,11 @@ export function CopilotPanel({
                       )}
                       {run.output_text && <DirectorMarkdown text={run.output_text} />}
                       {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
+                      {runUsage && (
+                        <div className="studio-director-usage-meta studio-tabular">
+                          {`Token: ${t('输入')} ${runUsage.input_tokens ?? 0} / ${t('输出')} ${runUsage.output_tokens ?? 0}（${t('合计')} ${runTotalTokens}）`}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

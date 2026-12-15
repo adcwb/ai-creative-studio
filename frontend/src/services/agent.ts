@@ -74,6 +74,12 @@ export interface InterruptProposal {
   decided_at?: string | null
 }
 
+export interface CopilotTokenUsage {
+  input_tokens?: number
+  output_tokens?: number
+  total_tokens?: number
+}
+
 export interface CopilotEvent {
   type: 'status' | 'token' | 'tool_call' | 'tool_result' | 'interrupt' | 'done' | 'error'
   timestamp: string
@@ -83,6 +89,7 @@ export interface CopilotEvent {
   tool_args?: Record<string, unknown>
   tool_result?: Record<string, unknown>
   interrupt?: InterruptProposal
+  usage?: CopilotTokenUsage
   error_code?: string
   error_message?: string
 }

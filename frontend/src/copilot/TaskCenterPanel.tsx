@@ -11,6 +11,12 @@ import { StudioStatusTag, StudioTag, type StudioTaskStatus } from '../design-sys
 import { useLoad } from '../hooks/useLoad'
 import { useI18n } from '../i18n'
 import { cancelTask, listOwnTasks, type TaskItem } from '../services/catalog'
+import {
+  extractTaskLatencyMs,
+  extractTaskUsage,
+  formatLatency,
+  formatTaskUsageSummary,
+} from '../utils/taskUsage'
 
 function mapStatus(st: TaskItem['status']): StudioTaskStatus {
   return st === 'leased' ? 'running' : st
@@ -152,6 +158,17 @@ export function TaskCenterPanel() {
               render: (val: TaskItem['status']) => <StudioStatusTag status={mapStatus(val)} />,
             },
             {
+              title: t('Token / 用量'),
+              key: 'usage',
+              width: 180,
+              ellipsis: true,
+              render: (_, r) => (
+                <span className="studio-tabular">
+                  {formatTaskUsageSummary(extractTaskUsage(r.result_json), t, r.status)}
+                </span>
+              ),
+            },
+            {
               title: t('创建时间'),
               dataIndex: 'created_at',
               width: 150,
@@ -219,6 +236,22 @@ export function TaskCenterPanel() {
                       <dd className="studio-mono">{detailTask.id}</dd>
                     </div>
                     <div className="studio-detail-kv-item">
+                      <dt>{t('执行耗时')}</dt>
+                      <dd className="studio-tabular">
+                        {formatLatency(extractTaskLatencyMs(detailTask.result_json))}
+                      </dd>
+                    </div>
+                    <div className="studio-detail-kv-item" style={{ gridColumn: 'span 2' }}>
+                      <dt>{t('Token / 用量')}</dt>
+                      <dd className="studio-tabular">
+                        {formatTaskUsageSummary(
+                          extractTaskUsage(detailTask.result_json),
+                          t,
+                          detailTask.status,
+                        )}
+                      </dd>
+                    </div>
+                    <div className="studio-detail-kv-item" style={{ gridColumn: 'span 2' }}>
                       <dt>{t('创建时间')}</dt>
                       <dd className="studio-tabular">{detailTask.created_at ? formatDate(detailTask.created_at) : '—'}</dd>
                     </div>

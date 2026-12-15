@@ -1484,6 +1484,14 @@
   display: block;
 }
 
+.studio-director-usage-meta {
+  font-size: 11px;
+  color: var(--studio-muted);
+  border-top: 1px dashed var(--studio-hairline);
+  padding-top: 4px;
+  margin-top: 2px;
+}
+
 .admin-topbar-breadcrumb {
   display: inline-flex;
   align-items: center;

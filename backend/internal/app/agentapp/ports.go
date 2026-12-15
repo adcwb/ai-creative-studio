@@ -108,6 +108,7 @@ type RunOutcome struct {
 	Status     agentic.RunStatus
 	OutputText string
 	Interrupt  *agentic.InterruptProposal
+	Usage      *agentic.TokenUsage
 	ErrorCode  string
 }
 

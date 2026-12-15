@@ -129,6 +129,7 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 			return true, completeErr
 		}
 		if res != nil {
+			inTokens, outTokens, mediaSeconds := extractUsageMetrics(res)
 			completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 				TaskID:     task.ID,
 				LeaseToken: leaseToken,
@@ -138,8 +139,9 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 					ID:           "usg_" + task.ID,
 					ModelID:      modelID,
 					LatencyMS:    latencyMS,
-					OutputTokens: 1,
-					MediaSeconds: 1.0,
+					InputTokens:  inTokens,
+					OutputTokens: outTokens,
+					MediaSeconds: mediaSeconds,
 				},
 			}, now.Add(time.Duration(latencyMS)*time.Millisecond))
 			return true, completeErr
@@ -456,7 +458,7 @@ func buildLiveTaskExecutorWithDeps(
 				return nil, 1, errors.New("画面提示词不能为空")
 			}
 			started := time.Now()
-			enhanced, enhErr := einort.EnhanceImagePrompt(ctx, httpClient, execSlot, req.Prompt)
+			enhanced, enhUsage, enhErr := einort.EnhanceImagePromptWithUsage(ctx, httpClient, execSlot, req.Prompt)
 			latencyMS := int(time.Since(started).Milliseconds())
 			if latencyMS <= 0 {
 				latencyMS = 1
@@ -464,14 +466,27 @@ func buildLiveTaskExecutorWithDeps(
 			if enhErr != nil {
 				return nil, latencyMS, enhErr
 			}
-			return map[string]any{
+			resMap := map[string]any{
 				"enhanced_prompt": enhanced,
 				"prompt":          enhanced,
 				"original_prompt": req.Prompt,
 				"slot_code":       task.SlotCode,
 				"model_code":      execSlot.Model.ModelCode,
 				"mode":            "live_prompt_enhance",
-			}, latencyMS, nil
+				"latency_ms":      latencyMS,
+			}
+			if enhUsage != nil && (enhUsage.PromptTokens > 0 || enhUsage.CompletionTokens > 0 || enhUsage.TotalTokens > 0) {
+				total := enhUsage.TotalTokens
+				if total <= 0 {
+					total = enhUsage.PromptTokens + enhUsage.CompletionTokens
+				}
+				resMap["usage"] = map[string]any{
+					"input_tokens":  enhUsage.PromptTokens,
+					"output_tokens": enhUsage.CompletionTokens,
+					"total_tokens":  total,
+				}
+			}
+			return resMap, latencyMS, nil
 		}
 
 		slotLooksLikeImage := isImageGenerationSlotCode(task.SlotCode)
@@ -543,7 +558,7 @@ func buildLiveTaskExecutorWithDeps(
 				return nil, 1, errors.New("保存漫剧素材需要对象存储")
 			}
 			kind := "video"
-			var mediaURL string
+			var mediaRes *providers.MediaGenResult
 			var err error
 			if shotVoice {
 				kind = "audio"
@@ -551,7 +566,7 @@ func buildLiveTaskExecutorWithDeps(
 				if voice == "" {
 					voice = "Cherry"
 				}
-				mediaURL, err = providers.GenerateShotVoice(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
+				mediaRes, err = providers.GenerateShotVoiceWithUsage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
 			} else {
 				params, _ := task.Payload["params"].(map[string]any)
 				if params == nil {
@@ -559,12 +574,12 @@ func buildLiveTaskExecutorWithDeps(
 				}
 				seconds, _ := params["duration_seconds"].(float64)
 				firstFrame, _ := extra["first_frame"].(bool)
-				mediaURL, err = providers.GenerateShotVideo(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req, int(seconds), firstFrame)
+				mediaRes, err = providers.GenerateShotVideoWithUsage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req, int(seconds), firstFrame)
 			}
 			if err != nil {
 				return nil, int(time.Since(started).Milliseconds()), err
 			}
-			media, err := persistGeneratedMedia(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, mediaURL, kind)
+			media, err := persistGeneratedMedia(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, mediaRes.MediaURL, kind)
 			if err != nil {
 				return nil, int(time.Since(started).Milliseconds()), err
 			}
@@ -590,7 +605,22 @@ func buildLiveTaskExecutorWithDeps(
 					}
 				}
 			}
-			return map[string]any{"media_url": storedURL, "output_url": storedURL, "model_code": execSlot.Model.ModelCode, "storage_key": media.Key, "storage_backend": blobBackend}, int(time.Since(started).Milliseconds()), nil
+			latencyMS := int(time.Since(started).Milliseconds())
+			if latencyMS <= 0 {
+				latencyMS = 1
+			}
+			outMap := map[string]any{
+				"media_url":       storedURL,
+				"output_url":      storedURL,
+				"model_code":      execSlot.Model.ModelCode,
+				"storage_key":     media.Key,
+				"storage_backend": blobBackend,
+				"latency_ms":      latencyMS,
+			}
+			if usageMap := mediaRes.Usage.ToResultMap(); usageMap != nil {
+				outMap["usage"] = usageMap
+			}
+			return outMap, latencyMS, nil
 		}
 		var res *providers.ImageGenResult
 		var genErr error
@@ -623,6 +653,10 @@ func buildLiveTaskExecutorWithDeps(
 			"slot_code":  task.SlotCode,
 			"model_code": execSlot.Model.ModelCode,
 			"mode":       res.Mode,
+			"latency_ms": latencyMS,
+		}
+		if usageMap := res.Usage.ToResultMap(); usageMap != nil {
+			result["usage"] = usageMap
 		}
 		if blobStore != nil {
 			persisted, persistErr := persistGeneratedImage(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, res.MediaURL)
@@ -643,6 +677,74 @@ func buildLiveTaskExecutorWithDeps(
 		}
 		return result, latencyMS, nil
 	}
+}
+
+func toIntValue(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int32:
+		return int(n)
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	case float32:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+func toFloatValue(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return 0
+	}
+}
+
+func extractUsageMetrics(res map[string]any) (inputTokens, outputTokens int, mediaSeconds float64) {
+	if len(res) == 0 {
+		return 0, 0, 0
+	}
+	rawUsage, ok := res["usage"]
+	if !ok || rawUsage == nil {
+		return 0, 0, 0
+	}
+	switch u := rawUsage.(type) {
+	case *providers.UpstreamUsage:
+		if u != nil {
+			return u.InputTokens, u.OutputTokens, u.DurationSeconds
+		}
+	case providers.UpstreamUsage:
+		return u.InputTokens, u.OutputTokens, u.DurationSeconds
+	case map[string]any:
+		inTok := toIntValue(u["input_tokens"])
+		if inTok <= 0 {
+			inTok = toIntValue(u["prompt_tokens"])
+		}
+		outTok := toIntValue(u["output_tokens"])
+		if outTok <= 0 {
+			outTok = toIntValue(u["completion_tokens"])
+		}
+		dur := toFloatValue(u["duration_seconds"])
+		if dur <= 0 {
+			dur = toFloatValue(u["video_duration"])
+		}
+		if dur <= 0 {
+			dur = toFloatValue(u["duration"])
+		}
+		return max(0, inTok), max(0, outTok), max(0, dur)
+	}
+	return 0, 0, 0
 }
 
 const maxDownloadImageBytes = 32 << 20

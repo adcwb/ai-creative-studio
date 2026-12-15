@@ -901,6 +901,14 @@ const messages: Record<string, string> = {
   '移除图片': 'Remove image',
   '上传图片中…': 'Uploading images…',
   '上传图片': 'Upload Image',
+  'Token / 用量': 'Token / Usage',
+  '执行耗时': 'Latency',
+  '上游未返回': 'Not reported upstream',
+  '生成完成后统计': 'Pending completion',
+  '输入': 'In',
+  '输出': 'Out',
+  '合计': 'Total',
+  '字': 'chars',
 }
 
 export default messages

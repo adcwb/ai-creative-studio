@@ -292,13 +292,40 @@ func (r *Runtime) Resume(ctx context.Context, spec agentapp.RunExecutionSpec, pr
 
 func (r *Runtime) drainIterator(iter *adk.AsyncIterator[*adk.AgentEvent], chkID string, emit func(agentic.CopilotEvent) error) (agentapp.RunOutcome, error) {
 	var finalText strings.Builder
+	var totalIn, totalOut, totalSum int
+	accumulateUsage := func(msg *schema.Message) {
+		if msg == nil || msg.ResponseMeta == nil || msg.ResponseMeta.Usage == nil {
+			return
+		}
+		u := msg.ResponseMeta.Usage
+		totalIn += max(0, u.PromptTokens)
+		totalOut += max(0, u.CompletionTokens)
+		if u.TotalTokens > 0 {
+			totalSum += u.TotalTokens
+		} else {
+			totalSum += max(0, u.PromptTokens) + max(0, u.CompletionTokens)
+		}
+	}
+	buildUsage := func() *agentic.TokenUsage {
+		if totalIn <= 0 && totalOut <= 0 && totalSum <= 0 {
+			return nil
+		}
+		if totalSum <= 0 {
+			totalSum = totalIn + totalOut
+		}
+		return &agentic.TokenUsage{
+			InputTokens:  totalIn,
+			OutputTokens: totalOut,
+			TotalTokens:  totalSum,
+		}
+	}
 	for {
 		ev, ok := iter.Next()
 		if !ok {
 			break
 		}
 		if ev.Err != nil {
-			return agentapp.RunOutcome{OutputText: finalText.String(), Status: agentic.RunFailed}, ev.Err
+			return agentapp.RunOutcome{OutputText: finalText.String(), Status: agentic.RunFailed, Usage: buildUsage()}, ev.Err
 		}
 		if ev.Action != nil && ev.Action.Interrupted != nil {
 			var info any = ev.Action.Interrupted.Data
@@ -318,6 +345,7 @@ func (r *Runtime) drainIterator(iter *adk.AsyncIterator[*adk.AgentEvent], chkID 
 				Status:     agentic.RunInterrupted,
 				OutputText: finalText.String(),
 				Interrupt:  prop,
+				Usage:      buildUsage(),
 			}, nil
 		}
 		if ev.Output != nil && ev.Output.MessageOutput != nil {
@@ -328,6 +356,9 @@ func (r *Runtime) drainIterator(iter *adk.AsyncIterator[*adk.AgentEvent], chkID 
 			}
 			if msg == nil {
 				continue
+			}
+			if msg.Role == schema.Assistant {
+				accumulateUsage(msg)
 			}
 			for _, tc := range msg.ToolCalls {
 				argsMap := map[string]any{}
@@ -360,5 +391,6 @@ func (r *Runtime) drainIterator(iter *adk.AsyncIterator[*adk.AgentEvent], chkID 
 	return agentapp.RunOutcome{
 		Status:     agentic.RunCompleted,
 		OutputText: finalText.String(),
+		Usage:      buildUsage(),
 	}, nil
 }
