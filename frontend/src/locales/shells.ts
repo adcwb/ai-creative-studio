@@ -319,7 +319,6 @@ const messages: Record<string, string> = {
   '上一节': 'Previous',
   '下一节': 'Next',
   '自动操盘开启': 'Autopilot ON',
-  '关闭': 'Close',
 }
 
 export default messages
