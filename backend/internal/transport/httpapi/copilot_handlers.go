@@ -11,6 +11,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/diagnostics"
 )
@@ -28,6 +29,13 @@ func safeSSEError(err error) map[string]any {
 		return map[string]any{
 			"error_code":    diagnostics.SafeCode(iamErr.Code),
 			"error_message": iamErr.Message,
+		}
+	}
+	var catErr *catalog.Error
+	if errors.As(err, &catErr) {
+		return map[string]any{
+			"error_code":    diagnostics.SafeCode(catErr.Code),
+			"error_message": catErr.Message,
 		}
 	}
 	return map[string]any{

@@ -319,6 +319,12 @@ const messages: Record<string, string> = {
   '上一节': 'Previous',
   '下一节': 'Next',
   '自动操盘开启': 'Autopilot ON',
+  '直接用自然语言告诉我你想做什么': 'Tell me what you want to create in plain language',
+  '我可以自动帮你跳转工作台、填入提示词并开始生成，跨页面对话始终保留。':
+    'I can navigate workspaces, fill prompts, and start generation automatically while keeping our conversation intact.',
+  '帮我画一张国风二十四节气竖版海报': 'Draw a vertical Chinese 24 Solar Terms poster',
+  '跳到漫剧工坊写一集 3 镜赛博茶馆短剧': 'Open Drama Studio and write a 3-shot cyber teahouse episode',
+  '打开剪辑合成台': 'Open Video Editor',
 }
 
 export default messages

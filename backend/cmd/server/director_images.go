@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
@@ -30,9 +31,41 @@ func directorImageGenerator(service *catalogapp.Service) func(context.Context, a
 		if req.Count < 1 || req.Count > 4 || strings.TrimSpace(req.Prompt) == "" {
 			return "", catalog.ErrInvalidInput("prompt", "生图请求需要提示词，数量须为 1 至 4")
 		}
+		slotCode := "canvas.image_fast"
+		var supportedRatios []string
+		for _, candidate := range []string{"image.hero_render", "canvas.image_fast", "canvas.image_hq"} {
+			if resolved, resErr := service.ResolveSlotExecution(ctx, candidate); resErr == nil && resolved != nil {
+				slotCode = candidate
+				supportedRatios = resolved.Capability.Spec.AspectRatios
+				break
+			}
+		}
+		ratio := strings.TrimSpace(req.AspectRatio)
+		if len(supportedRatios) > 0 && (ratio == "" || !slices.Contains(supportedRatios, ratio)) {
+			switch ratio {
+			case "3:4":
+				if slices.Contains(supportedRatios, "2:3") {
+					ratio = "2:3"
+				} else if slices.Contains(supportedRatios, "9:16") {
+					ratio = "9:16"
+				} else {
+					ratio = supportedRatios[0]
+				}
+			case "4:3":
+				if slices.Contains(supportedRatios, "3:2") {
+					ratio = "3:2"
+				} else if slices.Contains(supportedRatios, "16:9") {
+					ratio = "16:9"
+				} else {
+					ratio = supportedRatios[0]
+				}
+			default:
+				ratio = supportedRatios[0]
+			}
+		}
 		task := catalogapp.SubmitTaskInput{
-			WorkspaceID: spec.Run.WorkspaceID, SlotCode: "canvas.image_fast",
-			Params: catalog.TaskRequestParams{Prompt: req.Prompt, AspectRatio: req.AspectRatio},
+			WorkspaceID: spec.Run.WorkspaceID, SlotCode: slotCode,
+			Params: catalog.TaskRequestParams{Prompt: req.Prompt, AspectRatio: ratio},
 		}
 		ids := make([]string, 0, req.Count)
 		for i := 0; i < req.Count; i++ {

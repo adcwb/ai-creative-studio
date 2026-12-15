@@ -21,6 +21,7 @@ import {
   type SkillItem,
 } from '../services/agent'
 import { useShellStore, type StudioUIAction, type StudioUIActionKind } from '../stores/shell'
+import { DirectorMarkdown } from './DirectorMarkdown'
 
 const VALID_ACTION_KINDS = new Set<StudioUIActionKind>([
   'navigate',
@@ -30,6 +31,12 @@ const VALID_ACTION_KINDS = new Set<StudioUIActionKind>([
   'editor_action',
   'audio_generate',
 ])
+
+const QUICK_STARTERS = [
+  '帮我画一张国风二十四节气竖版海报',
+  '跳到漫剧工坊写一集 3 镜赛博茶馆短剧',
+  '打开剪辑合成台',
+] as const
 
 function extractUiAction(ev: CopilotEvent): Omit<StudioUIAction, 'id' | 'createdAt'> | null {
   if (ev.type !== 'tool_result' || !ev.tool_result) return null
@@ -82,14 +89,18 @@ export function CopilotPanel({
     const ids = sessionStorage.getItem(storageKey)?.split(',')
     if (!ids) return
     let mounted = true
-    void listCopilotRuns().then((items) => {
-      if (!mounted) return
-      const saved = ids.flatMap((id) => items.filter((run) =>
-        run.id === id && run.workspace_id === workspaceId,
-      ))
-      setRuns((current) => current.length ? current : saved)
-    }).catch(() => {})
-    return () => { mounted = false }
+    void listCopilotRuns()
+      .then((items) => {
+        if (!mounted) return
+        const saved = ids.flatMap((id) =>
+          items.filter((run) => run.id === id && run.workspace_id === workspaceId),
+        )
+        setRuns((current) => (current.length ? current : saved))
+      })
+      .catch(() => {})
+    return () => {
+      mounted = false
+    }
   }, [storageKey, workspaceId])
 
   useEffect(() => {
@@ -184,8 +195,11 @@ export function CopilotPanel({
     setInputs({})
   }
 
-  async function onSend() {
-    if (running || activeRun?.pending_interrupt || (!prompt.trim() && (!selectedSkillSlug || runs.length))) return
+  async function onSend(overridePrompt?: string) {
+    const draft = (overridePrompt ?? prompt).trim()
+    if (running || activeRun?.pending_interrupt || (!draft && (!selectedSkillSlug || runs.length))) {
+      return
+    }
     setRunning(true)
     setError(undefined)
     setStreamEvents([])
@@ -196,10 +210,12 @@ export function CopilotPanel({
           workspace_id: workspaceId || 'ws_default',
           studio_domain: studioDomain || 'home',
           skill_slug: selectedSkillSlug ?? undefined,
-          prompt: prompt.trim() || activeSkill?.description || '',
+          prompt: draft || activeSkill?.description || '',
           inputs_json: inputs,
-          history_run_ids: runs.filter((run) => run.status === 'completed' || run.status === 'rejected')
-            .slice(-8).map((run) => run.id),
+          history_run_ids: runs
+            .filter((run) => run.status === 'completed' || run.status === 'rejected')
+            .slice(-8)
+            .map((run) => run.id),
         },
         (eventType, data) => {
           const ev = { ...(data as CopilotEvent), type: eventType as CopilotEvent['type'] }
@@ -211,7 +227,7 @@ export function CopilotPanel({
         },
       )
       recordRun(run, streamedActionCount)
-      setPrompt('')
+      if (!overridePrompt) setPrompt('')
     } catch (err) {
       setError(err)
     } finally {
@@ -265,114 +281,152 @@ export function CopilotPanel({
     }
   }
 
+  const streamText = streamEvents
+    .filter((ev) => ev.type === 'token')
+    .map((ev) => ev.text ?? '')
+    .join('')
+  const streamActions = streamEvents
+    .map(extractUiAction)
+    .filter((act): act is NonNullable<typeof act> => act !== null)
+
   return (
-    <div className="studio-form-stack" data-testid="ai-copilot-panel">
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-        <StudioTag tone="success">{t('AI 导演就绪')}</StudioTag>
-        {selectedSkillSlug === 'studio-autopilot' && (
-          <StudioTag tone="success">{t('自动操盘开启')}</StudioTag>
-        )}
-        {mcps.map((m) => (
-          <StudioTag key={m.id}>MCP: {m.server_code}</StudioTag>
+    <div className="studio-director-shell" data-testid="ai-copilot-panel">
+      <div className="studio-director-top">
+        <div className="studio-director-badges">
+          <StudioTag tone="success">{t('AI 导演就绪')}</StudioTag>
+          {selectedSkillSlug === 'studio-autopilot' && (
+            <StudioTag tone="success">{t('自动操盘开启')}</StudioTag>
+          )}
+          {mcps.map((m) => (
+            <StudioTag key={m.id}>MCP: {m.server_code}</StudioTag>
+          ))}
+          {runs.length > 0 && (
+            <StudioButton
+              size="small"
+              disabled={running || !!activeRun?.pending_interrupt}
+              onClick={() => {
+                sessionStorage.removeItem(storageKey)
+                setRuns([])
+                setPrompt('')
+                setStreamEvents([])
+                setError(undefined)
+              }}
+            >
+              {t('新对话')}
+            </StudioButton>
+          )}
+        </div>
+
+        <StudioField label={t('调用 @Skill 技能')}>
+          {(p) => (
+            <StudioSelect
+              {...p}
+              aria-label={t('调用 @Skill 技能')}
+              value={selectedSkillSlug ?? ''}
+              onChange={onSelectSkill}
+              options={[
+                { value: '', label: t('自由导演对话（不使用特定 Skill）') },
+                ...orderedSkills.map((s) => ({ value: s.slug, label: `@${s.slug} · ${s.name}` })),
+              ]}
+            />
+          )}
+        </StudioField>
+
+        {schemaFields.map((field) => (
+          <StudioField key={field.key} label={field.label}>
+            {(p) => (
+              <StudioInput
+                {...p}
+                value={inputs[field.key] ?? ''}
+                onChange={(val) => setInputs((prev) => ({ ...prev, [field.key]: val }))}
+              />
+            )}
+          </StudioField>
         ))}
       </div>
 
-      <StudioField label={t('调用 @Skill 技能')}>
-        {(p) => (
-          <StudioSelect
-            {...p}
-            aria-label={t('调用 @Skill 技能')}
-            value={selectedSkillSlug ?? ''}
-            onChange={onSelectSkill}
-            options={[
-              { value: '', label: t('自由导演对话（不使用特定 Skill）') },
-              ...orderedSkills.map((s) => ({ value: s.slug, label: `@${s.slug} · ${s.name}` })),
-            ]}
-          />
-        )}
-      </StudioField>
-
-      {schemaFields.map((field) => (
-        <StudioField key={field.key} label={field.label}>
-          {(p) => (
-            <StudioInput
-              {...p}
-              value={inputs[field.key] ?? ''}
-              onChange={(val) => setInputs((prev) => ({ ...prev, [field.key]: val }))}
-            />
-          )}
-        </StudioField>
-      ))}
-
-      {(runs.length > 0 || streamEvents.length > 0) && (
-        <div className="studio-form-stack studio-scroll-panel studio-director-log"
-          data-testid="copilot-output-log" role="log" aria-label={t('AI 导演')} tabIndex={0}>
-          {runs.map((run) => {
-            const runActions = (run.events_json ?? [])
-              .map(extractUiAction)
-              .filter((act): act is NonNullable<typeof act> => act !== null)
-            return (
-              <div className="studio-form-stack studio-director-turn" key={run.id}>
-                <div className="studio-director-user">{run.prompt}</div>
-                {runActions.map((act, idx) => (
-                  <StudioTag key={`${run.id}-act-${idx}`} tone="success">
-                    {act.label}
-                  </StudioTag>
-                ))}
-                {run.output_text && <div className="studio-director-reply">{run.output_text}</div>}
-                {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
-              </div>
-            )
-          })}
-          {streamEvents.length > 0 && (
-            <div className="studio-form-stack">
-              {streamEvents
+      <div
+        className="studio-scroll-panel studio-director-log"
+        data-testid="copilot-output-log"
+        role="log"
+        aria-label={t('AI 导演')}
+        tabIndex={0}
+      >
+        {runs.length === 0 && streamEvents.length === 0 ? (
+          <div className="studio-director-welcome">
+            <div className="studio-director-welcome-title">
+              {t('直接用自然语言告诉我你想做什么')}
+            </div>
+            <div className="studio-director-welcome-desc">
+              {t('我可以自动帮你跳转工作台、填入提示词并开始生成，跨页面对话始终保留。')}
+            </div>
+            <div className="studio-director-starters">
+              {QUICK_STARTERS.map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  className="studio-director-starter-btn"
+                  disabled={running}
+                  onClick={() => void onSend(starter)}
+                >
+                  {t(starter)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="studio-director-messages">
+            {runs.map((run) => {
+              const runActions = (run.events_json ?? [])
                 .map(extractUiAction)
                 .filter((act): act is NonNullable<typeof act> => act !== null)
-                .map((act, idx) => (
-                  <StudioTag key={`stream-act-${idx}`} tone="success">
-                    {act.label}
-                  </StudioTag>
-                ))}
-              {streamEvents.some((ev) => ev.type === 'token') && (
-                <div className="studio-director-reply">
-                  {streamEvents.filter((ev) => ev.type === 'token').map((ev) => ev.text).join('')}
+              return (
+                <div className="studio-director-turn" key={run.id}>
+                  <div className="studio-director-bubble-user">{run.prompt}</div>
+                  {(run.output_text || runActions.length > 0 || run.status === 'rejected') && (
+                    <div className="studio-director-bubble-ai">
+                      <div className="studio-director-role">{t('AI 导演')}</div>
+                      {runActions.length > 0 && (
+                        <div className="studio-director-action-chips">
+                          {runActions.map((act, idx) => (
+                            <StudioTag key={`${run.id}-act-${idx}`} tone="success">
+                              {act.label}
+                            </StudioTag>
+                          ))}
+                        </div>
+                      )}
+                      {run.output_text && <DirectorMarkdown text={run.output_text} />}
+                      {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
-          <div ref={logEnd} />
-        </div>
-      )}
-
-      <div className="studio-director-composer">
-        <StudioField label={runs.length ? t('回复 AI 导演') : t('导演指令')}>
-          {(p) => (
-            <StudioTextArea
-              {...p}
-              value={prompt}
-              onChange={setPrompt}
-              rows={3}
-              placeholder={t('输入创作要求、分镜拆解指令或批量修改要求…')}
-            />
-          )}
-        </StudioField>
-
-        <div className="studio-director-actions">
-          <StudioButton variant="primary" disabled={running || !!activeRun?.pending_interrupt || (!prompt.trim() && (!selectedSkillSlug || runs.length > 0))} onClick={() => void onSend()}>
-            {running ? t('AI 导演思考中…') : t('发送给 AI 导演')}
-          </StudioButton>
-          {runs.length > 0 && <StudioButton disabled={running || !!activeRun?.pending_interrupt} onClick={() => {
-            sessionStorage.removeItem(storageKey)
-            setRuns([])
-            setPrompt('')
-            setStreamEvents([])
-            setError(undefined)
-          }}>{t('新对话')}</StudioButton>}
-        </div>
+              )
+            })}
+            {(running || streamEvents.length > 0) && (
+              <div className="studio-director-turn">
+                <div className="studio-director-bubble-ai">
+                  <div className="studio-director-role">{t('AI 导演')}</div>
+                  {streamActions.length > 0 && (
+                    <div className="studio-director-action-chips">
+                      {streamActions.map((act, idx) => (
+                        <StudioTag key={`stream-act-${idx}`} tone="success">
+                          {act.label}
+                        </StudioTag>
+                      ))}
+                    </div>
+                  )}
+                  {streamText ? (
+                    <DirectorMarkdown text={streamText} />
+                  ) : (
+                    <span className="studio-director-thinking">{t('AI 导演思考中…')}</span>
+                  )}
+                </div>
+              </div>
+            )}
+            <div ref={logEnd} />
+          </div>
+        )}
       </div>
-
-      {error !== undefined && <StudioError error={error} />}
 
       {activeRun?.pending_interrupt && (
         <StudioCard
@@ -403,6 +457,43 @@ export function CopilotPanel({
         </StudioCard>
       )}
 
+      {error !== undefined && <StudioError error={error} />}
+
+      <div
+        className="studio-director-composer"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void onSend()
+          }
+        }}
+      >
+        <StudioField label={runs.length ? t('回复 AI 导演') : t('导演指令')}>
+          {(p) => (
+            <StudioTextArea
+              {...p}
+              value={prompt}
+              onChange={setPrompt}
+              rows={2}
+              placeholder={t('输入创作要求、分镜拆解指令或批量修改要求…')}
+            />
+          )}
+        </StudioField>
+
+        <div className="studio-director-actions">
+          <StudioButton
+            variant="primary"
+            disabled={
+              running ||
+              !!activeRun?.pending_interrupt ||
+              (!prompt.trim() && (!selectedSkillSlug || runs.length > 0))
+            }
+            onClick={() => void onSend()}
+          >
+            {running ? t('AI 导演思考中…') : t('发送给 AI 导演')}
+          </StudioButton>
+        </div>
+      </div>
     </div>
   )
 }

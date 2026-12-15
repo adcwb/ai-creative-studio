@@ -304,4 +304,45 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
     })
     expect(useShellStore.getState().autopilotStatus).toBe('AI 导演已跳转「图像创作」并开始生图')
   })
+
+  it('renders Markdown headings, bold emphasis, ordered lists, and tables cleanly instead of raw tokens', async () => {
+    useShellStore.setState({ selectedSkillSlug: null, pendingUiAction: null, autopilotStatus: null })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/copilot/runs')) return Response.json({ items: [] })
+      const body = JSON.parse(String(init?.body))
+      return Response.json({
+        id: 'run_md_1',
+        workspace_id: 'ws_md',
+        studio_domain: 'home',
+        prompt: body.prompt,
+        status: 'completed',
+        output_text: [
+          '### 确认 3 件事',
+          '',
+          '1. **用途/形式**：竖版海报',
+          '2. **画幅**：`9:16`',
+          '',
+          '| 风格 | 视觉特点 |',
+          '| --- | --- |',
+          '| 国风水墨 | 留白意境 |',
+        ].join('\n'),
+      })
+    })
+
+    render(
+      <StudioTheme>
+        <CopilotPanel studioDomain="home" workspaceId="ws_md" />
+      </StudioTheme>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '帮我画一张国风二十四节气竖版海报' }))
+
+    const log = await screen.findByTestId('copilot-output-log')
+    await waitFor(() => expect(log.querySelector('strong')?.textContent).toBe('用途/形式'))
+    expect(log.querySelector('ol li')?.textContent).toContain('竖版海报')
+    expect(log.querySelector('table thead th')?.textContent).toBe('风格')
+    expect(log.querySelector('table tbody td')?.textContent).toBe('国风水墨')
+    expect(log.textContent).not.toContain('**用途/形式**')
+    expect(log.textContent).not.toContain('| --- |')
+  })
 })

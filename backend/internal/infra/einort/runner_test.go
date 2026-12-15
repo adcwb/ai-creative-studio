@@ -7,6 +7,7 @@ import (
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/agentapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/agentic"
+	"github.com/cloudwego/eino/schema"
 )
 
 func TestEinoRuntime_SkillInterruptAndResume(t *testing.T) {
@@ -113,5 +114,31 @@ func TestEinoRuntime_StudioAutopilotDispatchesUIAction(t *testing.T) {
 	}
 	if !foundAction {
 		t.Fatalf("expected studio_create_image tool_result with ui_action=/studio/image, got events=%#v", events)
+	}
+}
+
+func TestSanitizeToolCalls(t *testing.T) {
+	bound := []*schema.ToolInfo{{Name: "studio_create_image"}}
+	msg := &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{
+			{ID: "", Function: schema.FunctionCall{Name: "hallucinated_tool", Arguments: "{}"}},
+			{ID: "", Function: schema.FunctionCall{Name: "studio_create_image", Arguments: "not-json"}},
+		},
+	}
+	if !sanitizeToolCalls(msg, bound) {
+		t.Fatal("expected sanitized message with valid tool call to remain usable")
+	}
+	if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].Function.Name != "studio_create_image" ||
+		msg.ToolCalls[0].ID == "" || msg.ToolCalls[0].Function.Arguments != "{}" {
+		t.Fatalf("unexpected sanitized tool calls: %+v", msg.ToolCalls)
+	}
+
+	emptyOnlyUnknown := &schema.Message{
+		Role:      schema.Assistant,
+		ToolCalls: []schema.ToolCall{{ID: "c1", Function: schema.FunctionCall{Name: "unknown"}}},
+	}
+	if sanitizeToolCalls(emptyOnlyUnknown, bound) {
+		t.Fatal("expected message with only unknown tool call and empty text to return false")
 	}
 }

@@ -107,7 +107,8 @@ func invokeChatCompletion(
 	if isAnthropic {
 		rawBody, err = buildAnthropicRequestBody(slot.Model.ModelCode, input, tools, maxTokens)
 	} else {
-		rawBody, err = buildOpenAIRequestBodyWithOptions(slot.Model.ModelCode, input, tools, maxTokens, false)
+		disableThinking := shouldDisableCopilotThinking(slot.Model.ModelCode, slot.Provider.BaseURL)
+		rawBody, err = buildOpenAIRequestBodyWithOptions(slot.Model.ModelCode, input, tools, maxTokens, disableThinking)
 	}
 	if err != nil {
 		return nil, err
@@ -204,6 +205,15 @@ func invokeOpenAIJSONFast(
 		return "", err
 	}
 	return msg.Content, nil
+}
+
+func shouldDisableCopilotThinking(modelCode, baseURL string) bool {
+	lowerModel := strings.ToLower(strings.TrimSpace(modelCode))
+	lowerURL := strings.ToLower(strings.TrimSpace(baseURL))
+	return strings.Contains(lowerURL, "aliyuncs.com") ||
+		strings.HasPrefix(lowerModel, "qwen") ||
+		strings.HasPrefix(lowerModel, "glm") ||
+		strings.HasPrefix(lowerModel, "deepseek")
 }
 
 func buildOpenAIRequestBody(modelCode string, input []*schema.Message, tools []*schema.ToolInfo) ([]byte, error) {

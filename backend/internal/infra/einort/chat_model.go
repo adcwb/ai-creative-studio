@@ -78,16 +78,20 @@ func (m *routedChatModel) Generate(ctx context.Context, input []*schema.Message,
 		if execSlot, err := m.resolver.ResolveSlotExecution(ctx, "copilot.planner"); err == nil && execSlot != nil && execSlot.Provider.BaseURL != "" && execSlot.APIKey != "" {
 			msg, err := m.callLiveModel(ctx, execSlot, input)
 			if err == nil {
-				return msg, nil
+				if sanitizeToolCalls(msg, m.boundTools) {
+					return msg, nil
+				}
+				slog.Warn("live copilot returned empty/invalid tool calls; falling back to builtin planner", "slot_code", "copilot.planner")
+			} else {
+				slog.Warn(
+					"live copilot LLM call failed; falling back to builtin Eino planner",
+					"slot_code", "copilot.planner",
+					"provider_code", execSlot.Provider.ProviderCode,
+					"protocol", execSlot.Provider.Protocol,
+					"model_code", execSlot.Model.ModelCode,
+					"error", err,
+				)
 			}
-			slog.Warn(
-				"live copilot LLM call failed; falling back to builtin Eino planner",
-				"slot_code", "copilot.planner",
-				"provider_code", execSlot.Provider.ProviderCode,
-				"protocol", execSlot.Provider.Protocol,
-				"model_code", execSlot.Model.ModelCode,
-				"error", err,
-			)
 		}
 	}
 
@@ -289,6 +293,40 @@ func (m *routedChatModel) pickAutopilotTool() (string, string) {
 		return "studio_create_image", string(b)
 	}
 	return "", ""
+}
+
+func sanitizeToolCalls(msg *schema.Message, boundTools []*schema.ToolInfo) bool {
+	if msg == nil {
+		return false
+	}
+	if len(msg.ToolCalls) > 0 {
+		allowed := make(map[string]struct{}, len(boundTools))
+		for _, ti := range boundTools {
+			if ti != nil && ti.Name != "" {
+				allowed[ti.Name] = struct{}{}
+			}
+		}
+		valid := make([]schema.ToolCall, 0, len(msg.ToolCalls))
+		for i, tc := range msg.ToolCalls {
+			name := strings.TrimSpace(tc.Function.Name)
+			if _, ok := allowed[name]; !ok {
+				continue
+			}
+			tc.Function.Name = name
+			if strings.TrimSpace(tc.ID) == "" {
+				tc.ID = fmt.Sprintf("call_%d", i+1)
+			}
+			args := strings.TrimSpace(tc.Function.Arguments)
+			if args == "" || !json.Valid([]byte(args)) {
+				tc.Function.Arguments = "{}"
+			} else {
+				tc.Function.Arguments = args
+			}
+			valid = append(valid, tc)
+		}
+		msg.ToolCalls = valid
+	}
+	return strings.TrimSpace(msg.Content) != "" || len(msg.ToolCalls) > 0
 }
 
 func fallbackText(v, def string) string {

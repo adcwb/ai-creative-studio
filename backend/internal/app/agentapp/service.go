@@ -3,6 +3,7 @@ package agentapp
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -693,6 +694,7 @@ func (s *Service) StartCopilotRun(
 	}
 	outcome, execErr := s.runtime.Execute(ctx, spec, emit)
 	if execErr != nil {
+		slog.Error("copilot run execution failed", "run_id", run.ID, "skill_slug", run.SkillSlug, "studio_domain", run.StudioDomain, "error", execErr)
 		_ = s.store.UpdateCopilotRunState(ctx, run.ID, agentic.RunFailed, events, outcome.OutputText, "provider_error", s.now())
 		return nil, execErr
 	}
@@ -810,6 +812,7 @@ func (s *Service) ResumeCopilotRun(
 		IsSuperAdmin:  actor.Access.IsSuperAdmin,
 	}, *prop, strings.TrimSpace(in.Note), emit)
 	if execErr != nil {
+		slog.Error("copilot resume execution failed", "run_id", run.ID, "skill_slug", run.SkillSlug, "checkpoint_id", prop.CheckpointID, "error", execErr)
 		_ = s.store.UpdateCopilotRunState(ctx, run.ID, agentic.RunFailed, events, outcome.OutputText, "provider_error", s.now())
 		return nil, execErr
 	}
