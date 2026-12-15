@@ -130,6 +130,31 @@
   gap: 10px;
 }
 
+.landing-icon-link {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--brand-border-strong);
+  background: var(--brand-surface-1);
+  color: var(--brand-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  transition:
+    color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.landing-icon-link:hover,
+.landing-icon-link:focus-visible {
+  color: var(--brand-ink);
+  border-color: var(--brand-accent-ink);
+  background: var(--brand-surface-2);
+  outline: none;
+}
+
 .landing-main {
   position: relative;
   z-index: 1;
@@ -165,6 +190,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 /* Interactive Center-Stage Workbench Simulator */

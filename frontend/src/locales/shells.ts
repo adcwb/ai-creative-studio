@@ -296,6 +296,24 @@ const messages: Record<string, string> = {
   '企业级私有与安全': 'Enterprise Privacy & Control',
   '多空间精细权限守护核心商业资产，全链路创作成果始终掌握在企业手中。':
     'Granular workspace permissions safeguard commercial IP so every creative asset remains under enterprise ownership.',
+  '使用文档': 'Docs',
+  '阅读使用文档': 'Read User Guide',
+  '功能使用文档': 'User Documentation',
+  '访问 GitHub 仓库': 'Visit GitHub Repository',
+  '查看 GitHub 仓库': 'View GitHub Repository',
+  '官网首页': 'Home',
+  '产品使用文档': 'Product Documentation',
+  '映创 Studio v2 功能使用指南': 'Yingchuang Studio v2 User Guide',
+  '覆盖从模型供应商接入、图像创作、无限画布、漫剧分镜与动态视频、多轨剪辑合成、声音实验室到生态连接器与私有化治理的全流程操作指引。':
+    'End-to-end walkthrough covering model setup, Image Studio, Infinite Canvas, Drama Studio, Video Editor, Audio Lab, connectors, and self-hosted governance.',
+  '目录导航': 'Contents',
+  '筛选文档章节…': 'Filter documentation…',
+  '完整创作工作流': 'End-to-End Creative Workflow',
+  '适用页面': 'Route',
+  '操作步骤': 'Step-by-Step Guide',
+  '实用建议': 'Tips',
+  '未找到匹配的文档章节': 'No matching documentation sections found',
+  '清除筛选': 'Clear Filter',
 }
 
 export default messages

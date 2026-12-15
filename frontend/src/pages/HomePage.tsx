@@ -8,6 +8,8 @@ import { useI18n } from '../i18n'
 import { LanguagePicker } from '../i18n/LanguagePicker'
 import { canOpenAdminConsole } from '../permissions'
 import { useSessionStore } from '../stores/session'
+import { GITHUB_REPO_URL } from './docsContent'
+import { GitHubRepoLink } from './GitHubRepoLink'
 import { LandingStageVisual } from './LandingStageVisual'
 import './landing.css'
 
@@ -219,9 +221,11 @@ export function HomePage() {
             <a href="#workbenches">{t('创作工作台')}</a>
             <a href="#architecture">{t('算力与治理')}</a>
             <a href="#deployment">{t('私有化部署')}</a>
+            <Link to="/docs">{t('使用文档')}</Link>
           </nav>
 
           <div className="landing-header-actions">
+            <GitHubRepoLink />
             <ThemeToggle />
             <LanguagePicker />
             {authenticated ? (
@@ -274,6 +278,9 @@ export function HomePage() {
               <StudioButton size="large" variant="primary">
                 {t('进入创作工作台')}
               </StudioButton>
+            </Link>
+            <Link to="/docs">
+              <StudioButton size="large">{t('阅读使用文档')}</StudioButton>
             </Link>
           </div>
 
@@ -628,6 +635,10 @@ export function HomePage() {
           </div>
           <div className="landing-footer-col">
             <h4>{t('快速入口')}</h4>
+            <Link to="/docs">{t('功能使用文档')}</Link>
+            <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer">
+              GitHub
+            </a>
             {authenticated ? (
               <Link to="/studio">{t('进入创作端')}</Link>
             ) : (

@@ -19,6 +19,7 @@ import { StudioSkeleton } from './design-system/components/StudioSkeleton'
 import { StudioTheme } from './design-system/StudioTheme'
 import { useI18n } from './i18n'
 import { AuthPage } from './pages/AuthPage'
+import { DocsPage } from './pages/DocsPage'
 import { HomePage } from './pages/HomePage'
 import { AdminShell } from './shells/AdminShell'
 import { StudioRouteGuard } from './shells/StudioRouteGuard'
@@ -92,6 +93,7 @@ const router = createBrowserRouter([
     element: <RootSessionLoader />,
     children: [
       { index: true, element: <HomePage /> },
+      { path: '/docs', element: <DocsPage /> },
       { path: '/login', element: <AuthPage initialMode="login" /> },
       { path: '/register', element: <AuthPage initialMode="register" /> },
       { path: '/auth', element: <Navigate to="/login" replace /> },

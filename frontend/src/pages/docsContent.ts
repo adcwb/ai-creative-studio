@@ -1,0 +1,388 @@
+import type { IconName } from '../design-system/components/Icon'
+
+export const GITHUB_REPO_URL = 'https://github.com/adcwb/ai-creative-studio'
+
+export interface BilingualText {
+  zh: string
+  en: string
+}
+
+export interface DocStep {
+  title: BilingualText
+  detail: BilingualText
+}
+
+export interface DocHighlight {
+  label: BilingualText
+  value: BilingualText
+}
+
+export interface DocSection {
+  id: string
+  icon: IconName
+  route?: string
+  badge: BilingualText
+  title: BilingualText
+  summary: BilingualText
+  steps: readonly DocStep[]
+  tips: readonly BilingualText[]
+  highlights?: readonly DocHighlight[]
+}
+
+export const DOC_WORKFLOW_STEPS: readonly BilingualText[] = [
+  { zh: '1. 模型接入与槽位绑定', en: '1. Provider & Slot Binding' },
+  { zh: '2. 图像创作 / 无限画布', en: '2. Image & Infinite Canvas' },
+  { zh: '3. 漫剧分镜与动态视频', en: '3. Drama Storyboard & Video' },
+  { zh: '4. 多轨剪辑与配音成片', en: '4. Multi-Track Cut & Dubbing' },
+  { zh: '5. 导出交付与生态连接器', en: '5. Export & Connectors' },
+]
+
+export const DOC_SECTIONS: readonly DocSection[] = [
+  {
+    id: 'quickstart',
+    icon: 'spark',
+    route: '/admin/catalog/providers',
+    badge: { zh: '快速上手', en: 'Quickstart' },
+    title: { zh: '快速上手与模型能力配置', en: 'Quickstart & Model Capability Setup' },
+    summary: {
+      zh: '首次使用建议先在管理台接入云端模型供应商（如阿里云百炼 DashScope、OpenAI 兼容网关等）并一键同步/绑定能力槽位，随后在任意工作空间即可直接生图、制剧与合成配音。',
+      en: 'Connect a model provider in the Admin Console (e.g., Alibaba Bailian DashScope or an OpenAI-compatible gateway), sync model specs, bind capability slots, and start creating across workspaces.',
+    },
+    steps: [
+      {
+        title: { zh: '登录或创建工作空间', en: 'Sign In & Select Workspace' },
+        detail: {
+          zh: '点击官网「进入创作工作台」完成登录，在顶部空间切换器选择个人空间、部门空间或项目组空间，所有作品与素材权限严格按空间隔离。',
+          en: 'Sign in via "Open Creative Workspace" and choose your personal, department, or group workspace from the topbar switcher.',
+        },
+      },
+      {
+        title: { zh: '配置供应商与一键同步模型', en: 'Configure Providers & Sync Models' },
+        detail: {
+          zh: '管理员点击右上角「切至管理台」进入「供应商密钥」与「模型目录」，填写 Base URL 与 API Key，点击「一键同步模型」与「刷新模型规格」，即可自动载入文本、图像、视频、语音模型及能力契约（capability_spec）。',
+          en: 'Open Admin Console -> Providers & Model Catalog, enter your Base URL and API Key, then run Sync Models and Refresh Specs to populate models and capability_spec schemas.',
+        },
+      },
+      {
+        title: { zh: '核对能力槽位绑定', en: 'Verify Slot Bindings' },
+        detail: {
+          zh: '在「能力槽位」确认各创作场景对应的默认主模型与容灾回退模型，例如 image.hero_render、canvas.image_hq、drama.storyboard_llm、drama.shot_image、drama.shot_video 与 audio.tts_clone。',
+          en: 'Inspect Slot Bindings to verify primary and fallback models for image.hero_render, canvas.image_hq, drama.storyboard_llm, drama.shot_image, drama.shot_video, and audio.tts_clone.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '右侧「参数检查器」实时展示当前页面槽位的画幅白名单、支持时长与参考图数量上限。',
+        en: 'Use the right-hand Inspector tab anytime to view active slot aspect ratios, durations, and reference-image limits.',
+      },
+      {
+        zh: '使用快捷键 ⌘K（或 Ctrl+K）可随时全局跳转工作台、唤起操作指令或 @Skill。',
+        en: 'Press ⌘K (or Ctrl+K) anywhere to jump between studios, trigger actions, or invoke @Skills.',
+      },
+    ],
+    highlights: [
+      { label: { zh: '图像默认推荐', en: 'Recommended Image' }, value: { zh: 'qwen-image-3.0-pro / wan2.7-image-pro', en: 'qwen-image-3.0-pro / wan2.7-image-pro' } },
+      { label: { zh: '视频默认推荐', en: 'Recommended Video' }, value: { zh: 'wan3.0-video / happywan', en: 'wan3.0-video / happywan' } },
+      { label: { zh: '配音默认推荐', en: 'Recommended Voice' }, value: { zh: 'qwen-audio-3.0-tts-plus', en: 'qwen-audio-3.0-tts-plus' } },
+    ],
+  },
+  {
+    id: 'image',
+    icon: 'image',
+    route: '/studio/image',
+    badge: { zh: '视觉生成', en: 'Visual Generation' },
+    title: { zh: '图像创作（文生图、参考垫图与蒙版重绘）', en: 'Image Studio (Txt2Img, Reference & Inpaint)' },
+    summary: {
+      zh: '面向海报设计、概念设定与商业视觉精修的工作台。支持 LLM 提示词增强、白名单画幅/分辨率校验、多参考图垫图与涂抹蒙版局部重绘。',
+      en: 'Built for posters, concept art, and commercial retouching with LLM prompt enhancement, contract-validated aspect ratios/resolutions, multi-reference input, and mask inpainting.',
+    },
+    steps: [
+      {
+        title: { zh: '填写提示词与选择画幅/分辨率', en: 'Prompt, Aspect Ratio & Resolution' },
+        detail: {
+          zh: '输入画面描述后，可点击「AI 增强提示词」补充光影、构图与质感细节；从下拉菜单选择模型白名单支持的画幅比例（如 1:1、16:9、9:16、2:3）及 1K/2K 清晰度。',
+          en: 'Describe your scene (optionally click AI Enhance Prompt), then select supported aspect ratios (1:1, 16:9, 9:16, 2:3) and 1K/2K resolution tiers.',
+        },
+      },
+      {
+        title: { zh: '上传参考图或蒙版局部重绘', en: 'Reference Images & Mask Inpainting' },
+        detail: {
+          zh: '可上传或从左侧「企业资产抽屉」一键插入参考图（自动校验数量上限）；若需改字或换装，打开蒙版画笔涂抹待替换区域并提交局部重绘。',
+          en: 'Attach uploaded images or workspace assets as references, or paint an inpaint mask directly on an image to regenerate targeted regions.',
+        },
+      },
+      {
+        title: { zh: '沉淀资产与一键送入画布', en: 'Save to Assets or Send to Canvas' },
+        detail: {
+          zh: '生成结果支持一键保存至企业五级资产库（仅本人 / 项目组 / 本部门 / 企业公开），或直接发送至「无限画布」继续多模型对比与二次编排。',
+          en: 'Save outputs into the 5-scope enterprise asset library or send them directly to Infinite Canvas for layout and comparison.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '从右侧资产抽屉点击「插入引用」或直接拖拽图片，可快速将已有资产填入当前参考图列表。',
+        en: 'Drag any saved asset or click Insert Reference in the asset drawer to attach it as a reference image.',
+      },
+    ],
+  },
+  {
+    id: 'canvas',
+    icon: 'grid',
+    route: '/studio/canvas',
+    badge: { zh: '协同白板', en: 'Collaborative Canvas' },
+    title: { zh: '无限设计画布（多模型并行与节点编排）', en: 'Infinite Canvas (Multi-Model & Node Graph)' },
+    summary: {
+      zh: '自由缩放与拖拽的无限节点工作区，支持用同一提示词同时向最多 4 个绑定模型发起并行对比生成，并管理多个设计画板。',
+      en: 'Zoomable node graph workspace supporting parallel multi-model comparisons (up to 4 models simultaneously), drag-and-drop assets, and multi-board lifecycle management.',
+    },
+    steps: [
+      {
+        title: { zh: '新建、重命名、复制或删除画板', en: 'Create, Rename, Duplicate & Delete Boards' },
+        detail: {
+          zh: '顶部工具栏支持新建多张画板、重命名画板标题、一键复制现有节点布局生成新版本，或清理废弃画板。',
+          en: 'Use the top toolbar to create new boards, rename titles, duplicate node layouts into variants, or delete unused boards.',
+        },
+      },
+      {
+        title: { zh: '多模型并行生成与对比', en: 'Parallel Multi-Model Comparison' },
+        detail: {
+          zh: '勾选 1~4 个目标图像模型并输入提示词，画布会自动为每个模型创建独立输出节点且不重叠排版，方便直观对比构图、色彩与文字渲染效果。',
+          en: 'Select 1 to 4 models with a shared prompt; the canvas automatically lays out non-overlapping output nodes for side-by-side comparison.',
+        },
+      },
+      {
+        title: { zh: '拖拽资产与分层导出', en: 'Asset Drag-and-Drop & Package Export' },
+        detail: {
+          zh: '直接从资产抽屉拖拽图片落入画布生成可连线节点，或导出画板海报分层 JSON / PNG 交付下游设计流程。',
+          en: 'Drag workspace assets onto the board to spawn reference nodes, or export structured poster layer JSON / PNG packages.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '开启「多模型对比」可同时测试 qwen-image-3.0-pro 与 wan2.7-image-pro 的出图差异，快速挑选最佳首帧。',
+        en: 'Compare qwen-image-3.0-pro and wan2.7-image-pro side by side before choosing keyframes for Drama Studio.',
+      },
+    ],
+  },
+  {
+    id: 'drama',
+    icon: 'clapper',
+    route: '/studio/drama',
+    badge: { zh: '漫剧生产', en: 'Drama Production' },
+    title: { zh: '漫剧工坊（Story Bible、十要素分镜与动态视频）', en: 'Drama Studio (Story Bible, Storyboard & Shot Video)' },
+    summary: {
+      zh: '从一句话创意自动拆解多集剧本、锁定角色与场景一致性档案（Story Bible）、生成纯净单帧电影感关键帧与动态视频，并一键推送多轨剪辑台。',
+      en: 'Turn a creative premise into structured episodes, lock character/scene Story Bible continuity, render single-frame keyframes and dynamic shot videos, and push to the Editor timeline.',
+    },
+    steps: [
+      {
+        title: { zh: '创建剧集与 Story Bible 锁定设定', en: 'Create Series & Lock Story Bible' },
+        detail: {
+          zh: '新建剧集后维护「世界观与视觉风格」以及右侧「角色与场景固定设定库」，可为每个角色绑定声音实验室音色 ID，确保全剧人设与音色统一。',
+          en: 'Configure world style and lock character/scene settings in the Story Bible, optionally binding Audio Lab voice IDs per character.',
+        },
+      },
+      {
+        title: { zh: 'LLM 一键生成剧本与全套分镜', en: 'Generate Script & Storyboard Shots' },
+        detail: {
+          zh: '输入故事创意或导入外部参考文案，点击「LLM 一键生成剧本与全套分镜」自动切分段落锚点与十要素分镜（景别、运镜、主体动作、对白、时长、画幅等）；支持 8 镜、12 镜或任意集数长度扩展。',
+          en: 'Enter a story idea to auto-generate anchored script paragraphs and 10-element storyboard shots (shot size, camera, action, dialogue, duration, ratio).',
+        },
+      },
+      {
+        title: { zh: '生成并选用单帧关键帧，再驱动动态分镜视频', en: 'Select Keyframes & Generate Shot Videos' },
+        detail: {
+          zh: '先点击「生成分镜图」，确认单帧电影感画面无误后点击「选用此候选」（出现「已选用」标记）；再点击「生成镜头视频」或「剧本生成分镜视频」，wan3.0-video 将以选定关键帧为首帧生成真实动态 MP4 分镜。',
+          en: 'Generate shot images first, inspect and click "Select Candidate" on each clean frame, then trigger wan3.0-video to synthesize real dynamic MP4 shot clips.',
+        },
+      },
+      {
+        title: { zh: '生成配音并一键推送至剪辑台', en: 'Synthesize Dubbing & Push to Editor' },
+        detail: {
+          zh: '可按镜头生成角色对白配音，全部视频与配音就绪后点击顶部「一键推送至剪辑台」，系统自动按顺序装配视频轨、配音轨与字幕轨。',
+          en: 'Optionally synthesize dialogue dubbing per shot, then click "Push to Editor" to assemble video, voice, and subtitle tracks automatically.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '单集总时长取决于「分镜数量 × 单镜时长」：例如 12 个分镜 × 5 秒 = 1 分钟完整剧集，或设单镜 10 秒获得更长连贯动作。',
+        en: 'Episode runtime equals shot count x shot duration (e.g., 12 shots x 5s = 60s, or 10s per shot for longer motion).',
+      },
+      {
+        zh: '分镜视频与关键帧均支持生成多组候选，只有标记「已选用」的动态视频候选才会被推送进剪辑台主视频轨。',
+        en: 'Always mark your preferred image/video candidate as selected before pushing to the Video Editor.',
+      },
+    ],
+  },
+  {
+    id: 'editor',
+    icon: 'timeline',
+    route: '/studio/editor',
+    badge: { zh: '后期剪辑', en: 'Post-Production' },
+    title: { zh: '剪辑合成（多轨 NLE、BGM 闪避、MP4 渲染与剪映导出）', en: 'Video Editor (NLE Timeline, Ducking, MP4 & Jianying Export)' },
+    summary: {
+      zh: '内置网页端多轨非线性剪辑工作台，提供毫秒级裁剪、分割与撤销重做、实时预监与人声闪避混音、云端 FFmpeg 分段渲染 MP4 及剪映草稿一键导出。',
+      en: 'Browser-based multi-track NLE supporting millisecond trimming, split/duplicate/undo-redo, live preview with voice-triggered BGM ducking, FFmpeg MP4 render, and Jianying draft export.',
+    },
+    steps: [
+      {
+        title: { zh: '切换/新建/删除工程与调整画幅', en: 'Manage Projects & Aspect Ratio' },
+        detail: {
+          zh: '顶部下拉框可切换任意剪辑工程（同步更新页面 URL），支持新建空白工程、一键切换 16:9 / 9:16 画幅，或点击「删除工程」经二次确认清理旧工程。',
+          en: 'Switch projects from the topbar dropdown, toggle 16:9 / 9:16 aspect ratios, create new projects, or delete obsolete projects safely.',
+        },
+      },
+      {
+        title: { zh: '多轨时间轴精细编辑与素材拖入', en: 'Multi-Track Editing & Asset Drop' },
+        detail: {
+          zh: '支持主视频轨、配音轨、BGM 轨与字幕轨：可拖入企业资产库视频/图片/音频，拖拽边缘裁剪入出点、在播放指针处「分割片段」、「复制片段」、「消除空隙」、锁定/独奏/静音轨道及撤销重做。',
+          en: 'Drag assets onto video, voice, BGM, or subtitle tracks; trim edges, split at playhead, duplicate, close gaps, mute/solo/lock tracks, and undo/redo.',
+        },
+      },
+      {
+        title: { zh: '实时预监与一键 AI 粗剪', en: 'Live Preview & AI Rough Cut' },
+        detail: {
+          zh: '点击「播放时间轴」实时观看视频画面与双语字幕，开启「人声闪避 BGM」可在对白出现时自动压低背景音乐；也可使用「一键 AI 剪辑」自动节奏裁剪。',
+          en: 'Play timeline with synced subtitles and automatic BGM ducking over dialogue, or run One-Click AI Rough Cut.',
+        },
+      },
+      {
+        title: { zh: '流式渲染 MP4 与导出剪映草稿包', en: 'Render MP4 & Export Jianying Draft' },
+        detail: {
+          zh: '点击「流式渲染 MP4」由后端 FFmpeg 合成完整带音轨成片并在页面直接播放/下载；点击「导出剪映草稿包」获取含本地化素材的 .zip 包在剪映专业版继续精修。',
+          en: 'Trigger Stream Render MP4 for a unified FFmpeg MP4 deliverable, or Export Jianying Draft (.zip) for desktop finishing in Jianying Pro.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '点击「抖音发布衔接」可直接针对当前工程生成抖音画质合规校验、话题排版文案并一键导出剪映草稿或渲染 MP4。',
+        en: 'Click "Douyin Publish Prep" in the topbar to validate aspect specs, format captions/hashtags, and package exports for publishing.',
+      },
+    ],
+  },
+  {
+    id: 'audio',
+    icon: 'wave',
+    route: '/studio/audio',
+    badge: { zh: '声库合成', en: 'Audio & Voice' },
+    title: { zh: '声音实验室（音色克隆、多角色配音、BGM 与听写）', en: 'Audio Lab (Voice Cloning, Dubbing, BGM/SFX & ASR)' },
+    summary: {
+      zh: '集零样本音色克隆、多角色分句台词合成、BGM 与音效生成、实时语音对话及智能音视频听写于一体的全栈音频工作室。',
+      en: 'All-in-one audio suite covering 5–15s zero-shot voice cloning, multi-character dubbing, BGM & SFX synthesis, realtime voice chat, and ASR subtitle export.',
+    },
+    steps: [
+      {
+        title: { zh: '5-15 秒零样本声音克隆', en: '5–15s Zero-Shot Voice Cloning' },
+        detail: {
+          zh: '在「音色工坊」上传 5~15 秒干净人声参考音频，设置共享范围（仅自己可用 / 部门 / 企业公开），即可生成可在漫剧与配音台复用的专属音色档案。',
+          en: 'Upload a 5–15s clean reference vocal clip in Voice Workshop with workspace scope permissions to mint reusable custom voice profiles.',
+        },
+      },
+      {
+        title: { zh: '多角色台词批量合成并推送剪辑台', en: 'Multi-Character Dubbing & Editor Push' },
+        detail: {
+          zh: '在「多角色台词合成台」新增配音工程与分句台词，为每行指定角色音色、情绪与语速并点击合成，试听满意后一键推送到剪辑台配音轨。',
+          en: 'Build multi-line dubbing scripts with per-line voice, emotion, and speed controls, audition results, and push directly to Editor voice tracks.',
+        },
+      },
+      {
+        title: { zh: 'BGM / 音效工坊与实时语音对话', en: 'BGM / SFX Studio & Realtime Voice Chat' },
+        detail: {
+          zh: '切换到「BGM / 音效工坊」生成可保存至素材库的氛围配乐与拟音；在「实时语音对话」与多模态语音模型交互；在「智能听写转录台」识别音视频导出 SRT/VTT 字幕。',
+          en: 'Generate background music/SFX in BGM / SFX Studio, test realtime voice conversation, or transcribe media into SRT/VTT subtitles.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '合成完成的台词、BGM 与听写字幕均可直接「保存至企业素材库」或「推送至剪辑台」，实现音画零门槛对齐。',
+        en: 'Save synthesized dialogue, BGM, or transcribed SRT/VTT files straight into your asset library or active editor project.',
+      },
+    ],
+  },
+  {
+    id: 'connectors-avatar',
+    icon: 'plug',
+    route: '/studio/connectors',
+    badge: { zh: '生态协同', en: 'Ecosystem & Avatar' },
+    title: { zh: '生态连接器、AI 导演与数字人演播厅', en: 'Connectors, AI Director & Digital Human Studio' },
+    summary: {
+      zh: '打通抖音开放平台、飞书文档与小红书 CLI 生态连接器，配合右侧 AI 导演 @Skill 协作成片，并为超级管理员提供低延迟数字人直播推流舞台。',
+      en: 'Bridge Douyin, Feishu/Lark, and Xiaohongshu connectors, collaborate with AI Director @Skills, and operate the admin-only Digital Human OBS Clean Stage.',
+    },
+    steps: [
+      {
+        title: { zh: '生态连接器账号授权与素材提取', en: 'Connector Auth & Content Import' },
+        detail: {
+          zh: '点击顶部「连接器」完成抖音扫码隔离授权、飞书知识库导入或小红书素材提取，在漫剧工坊或剪辑台一键引用外部文案脚本与复盘数据。',
+          en: 'Authorize Douyin (per-user isolated CLI directory), Feishu, or Xiaohongshu from the topbar Connectors modal to pull scripts and metrics.',
+        },
+      },
+      {
+        title: { zh: '呼出右侧 AI 导演与 @Skill', en: 'Collaborate with AI Director & @Skills' },
+        detail: {
+          zh: '工作台右侧常驻 AI 导演，自动感知当前画布节点或剪辑时间轴上下文，支持选择 @Skill 技能完成分镜润色、剪辑建议与平台逐字稿分析。',
+          en: 'Use the right-hand AI Director panel—context-aware of your canvas or timeline—with specialized @Skills for story, cut, and platform analysis.',
+        },
+      },
+      {
+        title: { zh: '数字人演播厅（ADM 专属）', en: 'Digital Human Studio (Super Admin Only)' },
+        detail: {
+          zh: '拥有 ADM 权限的超级管理员可创建数字人形象、配置 WebRTC 人工实时接管与唇形驱动，并打开 /obs/live/:sessionId 零 UI 污染的 OBS 洁净舞台进行推流。',
+          en: 'Super admins can manage digital human profiles, enable WebRTC human takeover, and open /obs/live/:sessionId as an OBS Clean Stage.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '官方 douyin-open-cli 当前提供扫码鉴权、作品拉取与逐字稿提取能力，成片发布通过「抖音发布衔接」生成校验方案与剪映草稿包完成闭环。',
+        en: 'Official douyin-open-cli provides isolated QR auth, listing, and transcript extraction; publishing uses Douyin Publish Prep + Jianying/MP4 handoff.',
+      },
+    ],
+  },
+  {
+    id: 'admin-deploy',
+    icon: 'shield',
+    route: '/admin/iam/departments',
+    badge: { zh: '企业治理', en: 'Governance & Ops' },
+    title: { zh: '企业治理、资产权限与私有化运维', en: 'Governance, Asset Scopes & Self-Hosting' },
+    summary: {
+      zh: '面向企业管理员的 RBAC 组织架构、五级资产隔离、异步任务排障中心与容器化私有部署运维说明。',
+      en: 'Enterprise RBAC hierarchy, 5-level asset isolation, async task diagnostics center, and self-hosted PostgreSQL + S3/MinIO + Worker deployment guide.',
+    },
+    steps: [
+      {
+        title: { zh: '五级数据范围隔离', en: 'Five-Scope Data Isolation' },
+        detail: {
+          zh: '所有资产、画板与音色均严格区分 scope 1（仅本人）、scope 2（项目组）、scope 3（本部门）、scope 4（部门树）与 scope 5（企业公开），防止核心视觉资产越权泄露。',
+          en: 'Assets, boards, and voices enforce scopes 1 (Personal), 2 (Group), 3 (Department), 4 (Department Tree), and 5 (Company Public).',
+        },
+      },
+      {
+        title: { zh: '异步任务中心与故障排查', en: 'Async Task Center & Diagnostics' },
+        detail: {
+          zh: '点击左下角「异步任务中心」或管理台「异步任务监控」，可查看图像、视频、配音与 FFmpeg 渲染任务的实时排队、耗时、重试次数与错误诊断。',
+          en: 'Inspect queued/running/failed media, TTS, and FFmpeg tasks alongside retry counts and diagnostic details in Task Center.',
+        },
+      },
+      {
+        title: { zh: '私有化部署与在线热配置', en: 'Private Stack & Live System Config' },
+        detail: {
+          zh: '支持 1Panel / Docker Compose 一键部署（Server + Worker + PostgreSQL 18 + MinIO/S3 + FFmpeg）；超级管理员可在「系统配置」后台热更新注册开关、加密密钥与存储参数。',
+          en: 'Deploy via Docker Compose or 1Panel (Server + Worker + PostgreSQL 18 + MinIO/S3 + FFmpeg) with live System Config overrides for super admins.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '若新增视频模型遇到「不支持参考图输入」，请进入「管理台 -> 模型目录」点击「刷新模型规格」或确认 capability_spec 包含 maxReferenceImages。',
+        en: 'If a newly added video model rejects reference frames, click Refresh Model Specs in Admin -> Model Catalog to populate maxReferenceImages.',
+      },
+    ],
+  },
+]
