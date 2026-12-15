@@ -17,6 +17,13 @@ export interface DocHighlight {
   value: BilingualText
 }
 
+export interface DocTerm {
+  term: BilingualText
+  enTag: string
+  definition: BilingualText
+  example?: BilingualText
+}
+
 export interface DocSection {
   id: string
   icon: IconName
@@ -27,6 +34,7 @@ export interface DocSection {
   steps: readonly DocStep[]
   tips: readonly BilingualText[]
   highlights?: readonly DocHighlight[]
+  terms?: readonly DocTerm[]
 }
 
 export const DOC_WORKFLOW_STEPS: readonly BilingualText[] = [
@@ -88,6 +96,117 @@ export const DOC_SECTIONS: readonly DocSection[] = [
     ],
   },
   {
+    id: 'glossary',
+    icon: 'script',
+    badge: { zh: '专业术语', en: 'Glossary' },
+    title: { zh: '核心专业术语百科（分镜、十要素与制作概念）', en: 'Core Filmmaking & Studio Glossary' },
+    summary: {
+      zh: '系统性梳理影视短剧创作、AIGC 多模态模型治理与非线性剪辑中的核心专业概念，帮助创作者与团队快速对齐标准语言。',
+      en: 'Plain-language guide to filmmaking terminology, AIGC model governance contracts, and NLE editing concepts used across the platform.',
+    },
+    terms: [
+      {
+        term: { zh: '分镜（镜头）', en: 'Storyboard / Shot' },
+        enTag: 'Storyboard / Shot',
+        definition: {
+          zh: '把连续剧本按画面调度拆解成的一个个独立拍摄/生成单元。每条分镜对应成片里的一段连续画面，包含景别、人物动作、对白和时长；多个分镜按顺序拼接即构成一集短剧。',
+          en: 'An atomic visual unit decomposed from a script. Each shot represents one continuous camera take with framing, action, dialogue, and duration.',
+        },
+        example: {
+          zh: '例如第 1 镜「雨夜踏入茶馆（5s）」+ 第 2 镜「义手特写倒茶（4s）」+ 第 3 镜「人物落座对话（5s）」。',
+          en: 'Shot #1 Entering tea house (5s) + Shot #2 Prosthetic hand pouring tea (4s) + Shot #3 Seated dialogue (5s).',
+        },
+      },
+      {
+        term: { zh: '十要素', en: 'Ten Elements' },
+        enTag: 'TenElements',
+        definition: {
+          zh: '本平台将影视分镜标准化拆解为 10 个结构化导演控制字段：1. 景别（shot_size，如特写/中景/全景）；2. 机位视角（camera_angle，如平视/俯拍/仰拍）；3. 运镜方式（camera_movement，如缓慢推进/摇镜/固定）；4. 主体动作与画面调度（subject_action）；5. 台词/旁白（dialogue）；6. 光线布光（lighting，如冷蓝雨夜配暖黄侧逆光）；7. 氛围情绪（atmosphere）；8. 环境音效（sound_fx）；9. 单镜时长（duration_sec）；10. 画幅比例（aspect_ratio，如 16:9 或 9:16）。',
+          en: 'Standardized 10 director controls per shot: shot_size, camera_angle, camera_movement, subject_action, dialogue, lighting, atmosphere, sound_fx, duration_sec, and aspect_ratio.',
+        },
+        example: {
+          zh: '规范填写十要素后，大模型与视频模型能稳定理解镜头语言，避免画面风格漂移或缺少动作描述。',
+          en: 'Structured Ten Elements keep image and video prompts consistent in framing, lighting, and motion.',
+        },
+      },
+      {
+        term: { zh: 'Story Bible（剧集设定集）', en: 'Story Bible' },
+        enTag: 'Story Bible',
+        definition: {
+          zh: '用于锁定整部剧集视觉连续性的总设定库，包括世界观风格描述、固定角色（外貌/服饰/三视图/绑定音色）与固定场景。锁定后，所有新生成分镜都会自动引用同一套设定，避免角色换脸或场景走样。',
+          en: 'Master continuity bible locking world style, character sheets, voice IDs, and recurring locations so characters and scenes stay consistent across episodes.',
+        },
+      },
+      {
+        term: { zh: '首帧 / 关键帧与图生视频', en: 'Keyframe (First Frame) & I2V' },
+        enTag: 'First Frame / I2V',
+        definition: {
+          zh: '在漫剧工坊中，先用图像模型生成静态高质量分镜图并点击「选用此候选」作为「首帧（First Frame）」，再交由视频模型以图生视频（Image-to-Video，简称 I2V）让首帧画面按运镜和动作指令动起来。',
+          en: 'Generating a clean static keyframe image first, selecting it as the First Frame, and animating it with an Image-to-Video (I2V) model.',
+        },
+        example: {
+          zh: '相比纯文生视频（T2V），先选定关键帧再跑 wan3.0-video 可精确控制人物服装、构图与场景细节。',
+          en: 'I2V via wan3.0-video preserves character design and framing far more reliably than pure text-to-video.',
+        },
+      },
+      {
+        term: { zh: '能力槽位与能力契约', en: 'Slot & Capability Spec' },
+        enTag: 'slot / capability_spec',
+        definition: {
+          zh: '「槽位（Slot）」指业务功能位（如 image.hero_render、drama.shot_video），用于把业务代码与具体模型解耦；「能力契约（capability_spec）」声明了该模型允许的画幅比例、分辨率、时长档位、最大提示词字数与参考图上限，入队前严格校验防止静默截断。',
+          en: 'Slots decouple studio features from specific models; capability_spec defines strict pre-flight limits (aspect ratios, resolutions, durations, maxPromptChars, maxReferenceImages).',
+        },
+      },
+      {
+        term: { zh: '参考图垫图与蒙版重绘', en: 'Reference Image & Inpaint Mask' },
+        enTag: 'Reference / Inpaint',
+        definition: {
+          zh: '「参考图（Reference Image）」把已有图片作为构图、风格或人物参照输入模型；「蒙版局部重绘（Inpaint Mask）」指只对图片上涂抹遮罩（Mask）的局部区域重新生成，其余背景像素保持不变。',
+          en: 'Reference images guide composition/style/identity, while an inpaint mask regenerates only the painted region while keeping surrounding pixels intact.',
+        },
+      },
+      {
+        term: { zh: '零样本音色克隆', en: 'Zero-Shot Voice Cloning' },
+        enTag: 'Zero-Shot TTS',
+        definition: {
+          zh: '无需对模型进行耗时的微调训练，仅提供一段 5~15 秒的干净人声参考样本，即可实时复刻说话人的音色、语调与节奏特征并用于多角色台词配音。',
+          en: 'Clones a speaker’s timbre and cadence from a short 5–15s clean audio clip without fine-tuning, ready for multi-character dubbing.',
+        },
+      },
+      {
+        term: { zh: 'NLE 非线性时间轴与入出点', en: 'NLE Timeline & Trim In / Out' },
+        enTag: 'NLE / Trim In-Out',
+        definition: {
+          zh: 'NLE（Non-Linear Editing，非线性编辑）允许在主视频轨、配音轨、BGM 轨和字幕轨上任意位置拖拽、分割与重排片段而不破坏原始文件；「入点（Trim In）/ 出点（Trim Out）」分别表示截取原素材的起始与结束毫秒位置。',
+          en: 'Non-Linear Editing manipulates clips non-destructively across multi-track timelines; Trim In/Out mark millisecond start and end offsets within source media.',
+        },
+      },
+      {
+        term: { zh: '人声闪避 BGM', en: 'BGM Audio Ducking' },
+        enTag: 'Audio Ducking',
+        definition: {
+          zh: '剪辑混音中的自动化音量压低技术：当配音轨检测到人物说话时，背景音乐（BGM）轨自动平滑衰减（如压低至 20% 增益），对白结束后再自然恢复音量，确保人声清晰不浑浊。',
+          en: 'Automatically lowers BGM volume while dialogue clips play on the voice track, then smoothly restores music gain afterward.',
+        },
+      },
+      {
+        term: { zh: '流式渲染 MP4 与五级资产域', en: 'FFmpeg MP4 Render & 5-Scope Assets' },
+        enTag: 'Render / Scope 1-5',
+        definition: {
+          zh: '「流式渲染 MP4」调用后端 FFmpeg 将时间轴所有视频、配音、BGM 与烧录字幕合成为单一标准 MP4 文件；「五级资产域（Scope 1~5）」控制资产可见范围，依次为 仅本人、项目组、本部门、部门树、全企业公开。',
+          en: 'FFmpeg Render mixes all tracks and subtitles into one MP4 deliverable; Scope 1–5 enforces Personal, Group, Department, Dept-Tree, and Company-Public asset boundaries.',
+        },
+      },
+    ],
+    steps: [],
+    tips: [
+      {
+        zh: '遇到未知技术词或参数约束时，也可以在右侧 AI 导演中直接提问，或查看「参数检查器」里的实时契约详情。',
+        en: 'Hover or inspect the right-hand Inspector tab for live contract schemas whenever a model parameter constraint appears.',
+      },
+    ],
+  },
+  {
     id: 'image',
     icon: 'image',
     route: '/studio/image',
@@ -97,6 +216,24 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       zh: '面向海报设计、概念设定与商业视觉精修的工作台。支持 LLM 提示词增强、白名单画幅/分辨率校验、多参考图垫图与涂抹蒙版局部重绘。',
       en: 'Built for posters, concept art, and commercial retouching with LLM prompt enhancement, contract-validated aspect ratios/resolutions, multi-reference input, and mask inpainting.',
     },
+    terms: [
+      {
+        term: { zh: '画幅白名单与 1K/2K 分辨率', en: 'Aspect Ratio Whitelist' },
+        enTag: 'capability_spec',
+        definition: {
+          zh: '页面提供的比例（如 1:1、16:9、9:16、2:3）均由当前绑定模型的 capability_spec 动态下发，提交前校验可避免模型静默裁剪。',
+          en: 'Available aspect ratios (1:1, 16:9, 9:16, 2:3) and 1K/2K tiers come straight from the bound model’s capability_spec.',
+        },
+      },
+      {
+        term: { zh: '蒙版局部重绘', en: 'Inpaint Mask' },
+        enTag: 'supportsInpaintMask',
+        definition: {
+          zh: '在原图上用画笔标出要修改的选区后输入新提示词，仅重绘被遮罩区域（如替换海报文字、更换人物道具）。',
+          en: 'Paint over the region to edit and describe the change; unaffected regions remain locked.',
+        },
+      },
+    ],
     steps: [
       {
         title: { zh: '填写提示词与选择画幅/分辨率', en: 'Prompt, Aspect Ratio & Resolution' },
@@ -177,6 +314,24 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       zh: '从一句话创意自动拆解多集剧本、锁定角色与场景一致性档案（Story Bible）、生成纯净单帧电影感关键帧与动态视频，并一键推送多轨剪辑台。',
       en: 'Turn a creative premise into structured episodes, lock character/scene Story Bible continuity, render single-frame keyframes and dynamic shot videos, and push to the Editor timeline.',
     },
+    terms: [
+      {
+        term: { zh: '十要素分镜', en: 'Ten-Element Storyboard' },
+        enTag: 'TenElements',
+        definition: {
+          zh: '每个镜头由「景别、视角、运镜、主体动作、台词、光线、氛围、音效、时长、画幅」10 项参数共同描述，决定关键帧与视频模型的动作表现。',
+          en: 'Every shot captures 10 structured fields (shot_size, camera_angle, camera_movement, subject_action, dialogue, lighting, atmosphere, sound_fx, duration_sec, aspect_ratio).',
+        },
+      },
+      {
+        term: { zh: '已选用候选（首帧绑定）', en: 'Selected Candidate / First Frame' },
+        enTag: 'first_frame',
+        definition: {
+          zh: '每个镜头可生成多组图片或视频候选；点击「选用此候选」标记为「已选用」后，生成镜头视频会自动将该单帧图片作为首帧输入，推送剪辑台时也会采用已选中的 MP4 视频。',
+          en: 'Selecting an image candidate designates it as the I2V First Frame; selecting a video candidate marks it as the final shot pushed to the Editor.',
+        },
+      },
+    ],
     steps: [
       {
         title: { zh: '创建剧集与 Story Bible 锁定设定', en: 'Create Series & Lock Story Bible' },
@@ -188,8 +343,8 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       {
         title: { zh: 'LLM 一键生成剧本与全套分镜', en: 'Generate Script & Storyboard Shots' },
         detail: {
-          zh: '输入故事创意或导入外部参考文案，点击「LLM 一键生成剧本与全套分镜」自动切分段落锚点与十要素分镜（景别、运镜、主体动作、对白、时长、画幅等）；支持 8 镜、12 镜或任意集数长度扩展。',
-          en: 'Enter a story idea to auto-generate anchored script paragraphs and 10-element storyboard shots (shot size, camera, action, dialogue, duration, ratio).',
+          zh: '输入故事创意或导入外部参考文案，点击「LLM 一键生成剧本与全套分镜」自动切分段落锚点与十要素分镜；支持 8 镜、12 镜或任意集数长度扩展。',
+          en: 'Enter a story idea to auto-generate anchored script paragraphs and 10-element storyboard shots across any desired shot count.',
         },
       },
       {
@@ -213,8 +368,8 @@ export const DOC_SECTIONS: readonly DocSection[] = [
         en: 'Episode runtime equals shot count x shot duration (e.g., 12 shots x 5s = 60s, or 10s per shot for longer motion).',
       },
       {
-        zh: '分镜视频与关键帧均支持生成多组候选，只有标记「已选用」的动态视频候选才会被推送进剪辑台主视频轨。',
-        en: 'Always mark your preferred image/video candidate as selected before pushing to the Video Editor.',
+        zh: '若对某几条镜头动作不满意，可单独调整其「十要素」中的运镜与主体动作后重新生成该镜，无需重做整集。',
+        en: 'You can tweak Ten Elements and regenerate individual shots without redoing the entire episode.',
       },
     ],
   },
@@ -228,6 +383,24 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       zh: '内置网页端多轨非线性剪辑工作台，提供毫秒级裁剪、分割与撤销重做、实时预监与人声闪避混音、云端 FFmpeg 分段渲染 MP4 及剪映草稿一键导出。',
       en: 'Browser-based multi-track NLE supporting millisecond trimming, split/duplicate/undo-redo, live preview with voice-triggered BGM ducking, FFmpeg MP4 render, and Jianying draft export.',
     },
+    terms: [
+      {
+        term: { zh: '人声闪避 BGM', en: 'Voice Ducking BGM' },
+        enTag: 'ducking_json',
+        definition: {
+          zh: '当配音轨有台词片段播放时自动降低背景音乐音量（如降至 20%），防止背景乐盖过对白人声。',
+          en: 'Automatically attenuates BGM track volume when dialogue plays on the voice track.',
+        },
+      },
+      {
+        term: { zh: '剪映草稿包', en: 'Jianying Draft ZIP' },
+        enTag: 'draft_content.json',
+        definition: {
+          zh: '导出的 .zip 压缩包包含标准 draft_content.json、草稿元信息与离线视频/音频文件，解压后可直接拖入剪映专业版继续加特效、转场或字幕。',
+          en: 'Self-contained ZIP with draft_content.json and localized media files ready to open directly in Jianying Pro desktop.',
+        },
+      },
+    ],
     steps: [
       {
         title: { zh: '切换/新建/删除工程与调整画幅', en: 'Manage Projects & Aspect Ratio' },
@@ -275,6 +448,16 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       zh: '集零样本音色克隆、多角色分句台词合成、BGM 与音效生成、实时语音对话及智能音视频听写于一体的全栈音频工作室。',
       en: 'All-in-one audio suite covering 5–15s zero-shot voice cloning, multi-character dubbing, BGM & SFX synthesis, realtime voice chat, and ASR subtitle export.',
     },
+    terms: [
+      {
+        term: { zh: '智能听写与 SRT / VTT 字幕', en: 'ASR & SRT / VTT Export' },
+        enTag: 'ASR / SRT / VTT',
+        definition: {
+          zh: '自动语音识别（ASR）可将上传音频或视频的人声转为带说话人分离与毫秒级时间戳的文本分段，并导出标准 SRT 或 WebVTT 字幕文件。',
+          en: 'Automatic Speech Recognition transcribes media into speaker-diarized timestamped segments exportable as SRT or VTT.',
+        },
+      },
+    ],
     steps: [
       {
         title: { zh: '5-15 秒零样本声音克隆', en: '5–15s Zero-Shot Voice Cloning' },

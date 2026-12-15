@@ -314,6 +314,10 @@ const messages: Record<string, string> = {
   '实用建议': 'Tips',
   '未找到匹配的文档章节': 'No matching documentation sections found',
   '清除筛选': 'Clear Filter',
+  '专业术语说明': 'Terminology Reference',
+  '示例': 'Example',
+  '上一节': 'Previous',
+  '下一节': 'Next',
 }
 
 export default messages

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { BrandMark } from '../design-system/components/BrandMark'
 import { Icon } from '../design-system/components/Icon'
 import { StudioButton } from '../design-system/components/StudioButton'
@@ -25,8 +25,8 @@ function pickLocale(locale: Locale, text: BilingualText): string {
 export function DocsPage() {
   const { locale, t } = useI18n()
   const session = useSessionStore((state) => state.session)
+  const [searchParams, setSearchParams] = useSearchParams()
   const [query, setQuery] = useState('')
-  const [activeId, setActiveId] = useState<string>(DOC_SECTIONS[0].id)
   const [headerScrolled, setHeaderScrolled] = useState(false)
 
   useEffect(() => {
@@ -50,12 +50,53 @@ export function DocsPage() {
         sec.summary.zh,
         sec.summary.en,
         sec.route ?? '',
+        ...(sec.terms ?? []).flatMap((term) => [
+          term.term.zh,
+          term.term.en,
+          term.enTag,
+          term.definition.zh,
+          term.definition.en,
+          term.example?.zh ?? '',
+          term.example?.en ?? '',
+        ]),
         ...sec.steps.flatMap((s) => [s.title.zh, s.title.en, s.detail.zh, s.detail.en]),
         ...sec.tips.flatMap((tip) => [tip.zh, tip.en]),
       ]
       return chunks.some((item) => item.toLowerCase().includes(needle))
     })
   }, [query])
+
+  const requestedSectionId = searchParams.get('section')
+  const activeSection = useMemo(() => {
+    if (filteredSections.length === 0) return null
+    return (
+      filteredSections.find((sec) => sec.id === requestedSectionId) ??
+      filteredSections[0]
+    )
+  }, [filteredSections, requestedSectionId])
+
+  const activeIdx = activeSection
+    ? filteredSections.findIndex((sec) => sec.id === activeSection.id)
+    : -1
+  const prevSection = activeIdx > 0 ? filteredSections[activeIdx - 1] : null
+  const nextSection =
+    activeIdx >= 0 && activeIdx < filteredSections.length - 1
+      ? filteredSections[activeIdx + 1]
+      : null
+
+  const selectSection = (sectionId: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('section', sectionId)
+        return next
+      },
+      { replace: true },
+    )
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
 
   const authenticated = Boolean(session?.authenticated)
   const showAdmin = canOpenAdminConsole(session)
@@ -132,127 +173,206 @@ export function DocsPage() {
             </div>
 
             <nav className="docs-toc">
-              {filteredSections.map((sec) => (
-                <a
-                  key={sec.id}
-                  href={`#${sec.id}`}
-                  className={`docs-toc-link${activeId === sec.id ? ' is-active' : ''}`}
-                  onClick={() => setActiveId(sec.id)}
-                >
-                  <Icon name={sec.icon} />
-                  <span>{pickLocale(locale, sec.badge)}</span>
-                </a>
-              ))}
+              {filteredSections.map((sec) => {
+                const isActive = activeSection?.id === sec.id
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`docs-toc-btn${isActive ? ' is-active' : ''}`}
+                    onClick={() => selectSection(sec.id)}
+                  >
+                    <Icon name={sec.icon} />
+                    <span>{pickLocale(locale, sec.badge)}</span>
+                  </button>
+                )
+              })}
             </nav>
           </aside>
 
           <div className="docs-content">
-            <section className="docs-hero-card">
-              <span className="docs-hero-kicker">{t('产品使用文档')}</span>
-              <h1 className="docs-hero-title">{t('映创 Studio v2 功能使用指南')}</h1>
-              <p className="docs-hero-desc">
-                {t(
-                  '覆盖从模型供应商接入、图像创作、无限画布、漫剧分镜与动态视频、多轨剪辑合成、声音实验室到生态连接器与私有化治理的全流程操作指引。',
-                )}
-              </p>
-
-              <div className="docs-hero-actions">
-                <Link to={authenticated ? '/studio' : '/login'}>
-                  <StudioButton size="large" variant="primary">
-                    {t('进入创作工作台')}
-                  </StudioButton>
-                </Link>
-                <a
-                  href={GITHUB_REPO_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="docs-github-btn"
-                >
-                  <GitHubMark size={16} />
-                  <span>{t('查看 GitHub 仓库')}</span>
-                </a>
-                <Link to="/">
-                  <StudioButton size="large">{t('返回官网首页')}</StudioButton>
-                </Link>
-              </div>
-
-              <div className="docs-workflow-strip">
-                <div className="docs-workflow-label">{t('完整创作工作流')}</div>
-                <div className="docs-workflow-chips">
-                  {DOC_WORKFLOW_STEPS.map((step, idx) => (
-                    <span key={idx} className="docs-workflow-chip">
-                      {pickLocale(locale, step)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            {filteredSections.length === 0 ? (
+            {activeSection === null ? (
               <div className="docs-empty-card">
                 <div>{t('未找到匹配的文档章节')}</div>
                 <StudioButton onClick={() => setQuery('')}>{t('清除筛选')}</StudioButton>
               </div>
             ) : (
-              filteredSections.map((sec) => (
-                <article key={sec.id} id={sec.id} className="docs-section-card">
+              <>
+                {activeSection.id === 'quickstart' && (
+                  <section className="docs-hero-card">
+                    <span className="docs-hero-kicker">{t('产品使用文档')}</span>
+                    <h1 className="docs-hero-title">{t('映创 Studio v2 功能使用指南')}</h1>
+                    <p className="docs-hero-desc">
+                      {t(
+                        '覆盖从模型供应商接入、图像创作、无限画布、漫剧分镜与动态视频、多轨剪辑合成、声音实验室到生态连接器与私有化治理的全流程操作指引。',
+                      )}
+                    </p>
+
+                    <div className="docs-hero-actions">
+                      <Link to={authenticated ? '/studio' : '/login'}>
+                        <StudioButton size="large" variant="primary">
+                          {t('进入创作工作台')}
+                        </StudioButton>
+                      </Link>
+                      <a
+                        href={GITHUB_REPO_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="docs-github-btn"
+                      >
+                        <GitHubMark size={16} />
+                        <span>{t('查看 GitHub 仓库')}</span>
+                      </a>
+                      <Link to="/">
+                        <StudioButton size="large">{t('返回官网首页')}</StudioButton>
+                      </Link>
+                    </div>
+
+                    <div className="docs-workflow-strip">
+                      <div className="docs-workflow-label">{t('完整创作工作流')}</div>
+                      <div className="docs-workflow-chips">
+                        {DOC_WORKFLOW_STEPS.map((step, idx) => (
+                          <span key={idx} className="docs-workflow-chip">
+                            {pickLocale(locale, step)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                <article key={activeSection.id} id={activeSection.id} className="docs-section-card">
                   <div className="docs-section-head">
                     <div className="docs-section-title-group">
                       <span className="docs-section-icon">
-                        <Icon name={sec.icon} />
+                        <Icon name={activeSection.icon} />
                       </span>
                       <div>
-                        <span className="docs-section-badge">{pickLocale(locale, sec.badge)}</span>
-                        <h2 className="docs-section-title">{pickLocale(locale, sec.title)}</h2>
+                        <span className="docs-section-badge">
+                          {pickLocale(locale, activeSection.badge)}
+                        </span>
+                        <h2 className="docs-section-title">
+                          {pickLocale(locale, activeSection.title)}
+                        </h2>
                       </div>
                     </div>
 
-                    {sec.route && (
+                    {activeSection.route && (
                       <div className="docs-route-chip">
                         <span>{t('适用页面')}</span>
-                        <code>{sec.route}</code>
+                        <code>{activeSection.route}</code>
                       </div>
                     )}
                   </div>
 
-                  <p className="docs-section-summary">{pickLocale(locale, sec.summary)}</p>
+                  <p className="docs-section-summary">
+                    {pickLocale(locale, activeSection.summary)}
+                  </p>
 
-                  {sec.highlights && sec.highlights.length > 0 && (
+                  {activeSection.highlights && activeSection.highlights.length > 0 && (
                     <div className="docs-highlights-grid">
-                      {sec.highlights.map((item, idx) => (
+                      {activeSection.highlights.map((item, idx) => (
                         <div key={idx} className="docs-highlight-item">
-                          <div className="docs-highlight-label">{pickLocale(locale, item.label)}</div>
-                          <div className="docs-highlight-value">{pickLocale(locale, item.value)}</div>
+                          <div className="docs-highlight-label">
+                            {pickLocale(locale, item.label)}
+                          </div>
+                          <div className="docs-highlight-value">
+                            {pickLocale(locale, item.value)}
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  <div className="docs-subhead">{t('操作步骤')}</div>
-                  <ol className="docs-steps-list">
-                    {sec.steps.map((step, idx) => (
-                      <li key={idx} className="docs-step-item">
-                        <span className="docs-step-num">{idx + 1}</span>
-                        <div>
-                          <div className="docs-step-title">{pickLocale(locale, step.title)}</div>
-                          <div className="docs-step-detail">{pickLocale(locale, step.detail)}</div>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
+                  {activeSection.terms && activeSection.terms.length > 0 && (
+                    <>
+                      <div className="docs-subhead">{t('专业术语说明')}</div>
+                      <div className="docs-terms-grid">
+                        {activeSection.terms.map((item, idx) => (
+                          <div key={idx} className="docs-term-card">
+                            <div className="docs-term-head">
+                              <span className="docs-term-name">{pickLocale(locale, item.term)}</span>
+                              <code className="docs-term-tag">{item.enTag}</code>
+                            </div>
+                            <p className="docs-term-def">{pickLocale(locale, item.definition)}</p>
+                            {item.example && (
+                              <div className="docs-term-example">
+                                <strong>{t('示例')}: </strong>
+                                {pickLocale(locale, item.example)}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
 
-                  {sec.tips.length > 0 && (
+                  {activeSection.steps.length > 0 && (
+                    <>
+                      <div className="docs-subhead">{t('操作步骤')}</div>
+                      <ol className="docs-steps-list">
+                        {activeSection.steps.map((step, idx) => (
+                          <li key={idx} className="docs-step-item">
+                            <span className="docs-step-num">{idx + 1}</span>
+                            <div>
+                              <div className="docs-step-title">
+                                {pickLocale(locale, step.title)}
+                              </div>
+                              <div className="docs-step-detail">
+                                {pickLocale(locale, step.detail)}
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  )}
+
+                  {activeSection.tips.length > 0 && (
                     <div className="docs-tips-box">
                       <div className="docs-tips-title">{t('实用建议')}</div>
                       <ul className="docs-tips-list">
-                        {sec.tips.map((tip, idx) => (
+                        {activeSection.tips.map((tip, idx) => (
                           <li key={idx}>{pickLocale(locale, tip)}</li>
                         ))}
                       </ul>
                     </div>
                   )}
+
+                  {(prevSection || nextSection) && (
+                    <div className="docs-pager">
+                      {prevSection ? (
+                        <button
+                          type="button"
+                          className="docs-pager-btn"
+                          onClick={() => selectSection(prevSection.id)}
+                        >
+                          <span className="docs-pager-label">{t('上一节')}</span>
+                          <span className="docs-pager-title">
+                            {pickLocale(locale, prevSection.badge)}
+                          </span>
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+
+                      {nextSection && (
+                        <button
+                          type="button"
+                          className="docs-pager-btn is-next"
+                          onClick={() => selectSection(nextSection.id)}
+                        >
+                          <span className="docs-pager-label">{t('下一节')}</span>
+                          <span className="docs-pager-title">
+                            {pickLocale(locale, nextSection.badge)}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </article>
-              ))
+              </>
             )}
           </div>
         </div>
