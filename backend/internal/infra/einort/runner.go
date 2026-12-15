@@ -115,7 +115,7 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}
 
-	instruction := "你是映创 Studio v2 的企业级 AI 导演。结合前文回答用户的追问。需要了解偏好时直接提问。用户明确要求生成时调用工具创建可操作的确认卡。只有工具返回任务编号后才能报告已提交。"
+	instruction := "你是映创 Studio v2 的企业级 AI 导演。结合前文回答用户的追问。当用户希望跳转工作台或直接生成图片、画布对比、漫剧分镜、剪辑渲染或 BGM 音效时，优先调用 studio_navigate / studio_create_image / studio_canvas_generate / studio_create_drama / studio_editor_action / studio_audio_generate 工具联动页面自动操作，对话窗口会持续保留。只有工具返回任务编号后才能报告已提交。"
 	if spec.Skill != nil && spec.SkillMarkdown != "" {
 		instruction += "\n\n当前激活技能规范（" + spec.Skill.Slug + "）：\n" + spec.SkillMarkdown
 	}

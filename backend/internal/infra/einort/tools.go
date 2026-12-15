@@ -129,6 +129,60 @@ func (t *douyinReadTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	return t.invoker(ctx, t.spec, t.name, argumentsInJSON)
 }
 
+type studioUIActionTool struct {
+	name   string
+	kind   string
+	route  string
+	label  string
+	desc   string
+	params map[string]*schema.ParameterInfo
+}
+
+func (t *studioUIActionTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	info := &schema.ToolInfo{Name: t.name, Desc: t.desc}
+	if len(t.params) > 0 {
+		info.ParamsOneOf = schema.NewParamsOneOfByParams(t.params)
+	}
+	return info, nil
+}
+
+func allowedStudioRoute(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "/studio", "/studio/image", "/studio/canvas", "/studio/drama", "/studio/editor", "/studio/audio", "/studio/connectors":
+		return trimmed
+	default:
+		return "/studio"
+	}
+}
+
+func (t *studioUIActionTool) InvokableRun(_ context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
+	args := map[string]any{}
+	if strings.TrimSpace(argumentsInJSON) != "" {
+		_ = json.Unmarshal([]byte(argumentsInJSON), &args)
+	}
+	route := t.route
+	if t.kind == "navigate" {
+		if r, ok := args["route"].(string); ok {
+			route = allowedStudioRoute(r)
+		}
+	}
+	label := t.label
+	if reason, ok := args["reason"].(string); ok && strings.TrimSpace(reason) != "" {
+		label = strings.TrimSpace(reason)
+	}
+	out, _ := json.Marshal(map[string]any{
+		"status": "ui_action_dispatched",
+		"ui_action": map[string]any{
+			"kind":   t.kind,
+			"route":  route,
+			"label":  label,
+			"params": args,
+		},
+	})
+	return string(out), nil
+}
+
 func buildBuiltinTools(
 	spec agentapp.RunExecutionSpec,
 	generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error),
@@ -136,6 +190,83 @@ func buildBuiltinTools(
 	connectorInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
 ) []einoTool.BaseTool {
 	tools := []einoTool.BaseTool{
+		&studioUIActionTool{
+			name:  "studio_navigate",
+			kind:  "navigate",
+			route: "/studio",
+			label: "AI 导演已切换当前工作台页面",
+			desc:  "自动跳转到左侧工作台指定页面（/studio、/studio/image、/studio/canvas、/studio/drama、/studio/editor、/studio/audio、/studio/connectors），右侧 AI 导演对话窗保持不断开。",
+			params: map[string]*schema.ParameterInfo{
+				"route":  {Type: schema.String, Required: true, Desc: "目标路由，例如 /studio/image、/studio/canvas、/studio/drama、/studio/editor、/studio/audio"},
+				"reason": {Type: schema.String, Desc: "本次页面跳转简短说明"},
+			},
+		},
+		&studioUIActionTool{
+			name:  "studio_create_image",
+			kind:  "create_image",
+			route: "/studio/image",
+			label: "AI 导演已跳转「图像创作」并开始生图",
+			desc:  "自动跳转到「图像创作」(/studio/image)，填入生图提示词、画幅比例和清晰度并自动触发图像生成任务。",
+			params: map[string]*schema.ParameterInfo{
+				"prompt":          {Type: schema.String, Required: true, Desc: "优化后的完整生图视觉提示词"},
+				"aspect_ratio":    {Type: schema.String, Desc: "画幅比例，例如 1:1、16:9、9:16、2:3、3:4"},
+				"resolution":      {Type: schema.String, Desc: "清晰度档位，例如 1K 或 2K"},
+				"negative_prompt": {Type: schema.String, Desc: "反向提示词（可选）"},
+				"count":           {Type: schema.Integer, Desc: "生成张数 1 到 4，默认 1"},
+				"auto_submit":     {Type: schema.Boolean, Desc: "是否立即提交生成，默认 true"},
+			},
+		},
+		&studioUIActionTool{
+			name:  "studio_canvas_generate",
+			kind:  "canvas_generate",
+			route: "/studio/canvas",
+			label: "AI 导演已跳转「无限画布」并开始多模型对比",
+			desc:  "自动跳转到「无限画布」(/studio/canvas)，填入提示词与比例并触发多模型并行对比生成。",
+			params: map[string]*schema.ParameterInfo{
+				"prompt":       {Type: schema.String, Required: true, Desc: "多模型并行生成提示词"},
+				"aspect_ratio": {Type: schema.String, Desc: "画幅比例，例如 1:1、16:9、9:16"},
+				"auto_submit":  {Type: schema.Boolean, Desc: "是否立即开始生成，默认 true"},
+			},
+		},
+		&studioUIActionTool{
+			name:  "studio_create_drama",
+			kind:  "create_drama",
+			route: "/studio/drama",
+			label: "AI 导演已跳转「漫剧工坊」并生成剧本分镜",
+			desc:  "自动跳转到「漫剧工坊」(/studio/drama)，创建剧集并调用 LLM 一键生成剧本与十要素分镜。",
+			params: map[string]*schema.ParameterInfo{
+				"series_title": {Type: schema.String, Desc: "剧集名称（可选；不传则使用当前选中剧集或自动创建）"},
+				"scene_idea":   {Type: schema.String, Required: true, Desc: "故事创意或单集剧情大纲"},
+				"genre":        {Type: schema.String, Desc: "题材风格（如 都市、国风奇幻、赛博科幻）"},
+				"target_shots": {Type: schema.Integer, Desc: "目标分镜数量，默认 3"},
+				"auto_submit":  {Type: schema.Boolean, Desc: "是否自动执行剧本与分镜拆解，默认 true"},
+			},
+		},
+		&studioUIActionTool{
+			name:  "studio_editor_action",
+			kind:  "editor_action",
+			route: "/studio/editor",
+			label: "AI 导演已跳转「剪辑合成」执行操作",
+			desc:  "自动跳转到「剪辑合成」(/studio/editor)，可切换指定工程、播放预览、切换 BGM 闪避或提交 MP4 渲染。",
+			params: map[string]*schema.ParameterInfo{
+				"action":     {Type: schema.String, Required: true, Desc: "操作类型：open、play、render_mp4 或 toggle_ducking"},
+				"project_id": {Type: schema.String, Desc: "目标剪辑工程 ID（可选）"},
+			},
+		},
+		&studioUIActionTool{
+			name:  "studio_audio_generate",
+			kind:  "audio_generate",
+			route: "/studio/audio",
+			label: "AI 导演已跳转「声音实验室」执行音频操作",
+			desc:  "自动跳转到「声音实验室」(/studio/audio)，切换指定页签并填入提示词发起 BGM/音效生成或引导操作。",
+			params: map[string]*schema.ParameterInfo{
+				"mode":         {Type: schema.String, Required: true, Desc: "页签或模式：bgm、sfx、dubbing、voices、realtime 或 asr"},
+				"prompt":       {Type: schema.String, Desc: "BGM 或音效描述提示词"},
+				"style":        {Type: schema.String, Desc: "风格标签，例如 guofeng、cyber、cinematic"},
+				"duration_sec": {Type: schema.Integer, Desc: "音频时长（2 到 30 秒，默认 5）"},
+				"auto_submit":  {Type: schema.Boolean, Desc: "是否立即生成 BGM/音效，默认 true"},
+			},
+		},
 		&readOnlyDomainTool{
 			name: "read_story_bible",
 			desc: "只读读取剧集设定库中的角色设定、三视图版本与连续性规则",

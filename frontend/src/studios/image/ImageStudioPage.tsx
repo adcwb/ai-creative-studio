@@ -203,6 +203,8 @@ export function ImageStudioPage() {
   const navigate = useNavigate()
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const pendingUiAction = useShellStore((state) => state.pendingUiAction)
+  const consumeUiAction = useShellStore((state) => state.consumeUiAction)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [slots, setSlots] = useState<ResolvedSlotView[]>([])
@@ -579,49 +581,115 @@ export function ImageStudioPage() {
     }
   }
 
-  const handleSubmit = async () => {
-    if (!prompt.trim() || !slotCode || !aspectRatio || !resolution) return
-    const submitSeq = workspaceSeqRef.current
-    const submitWs = workspaceId
-    const count = Math.min(4, Math.max(1, Number(batchCount) || 1))
-    setBusy(true)
-    setError(null)
-    try {
-      const created: TaskItem[] = []
-      const baseSeed = seed.trim() ? Number(seed.trim()) : undefined
-      for (let i = 0; i < count; i += 1) {
-        const task = await submitTask({
-          idempotency_key: `img_${Date.now()}_${i}`,
-          workspace_id: submitWs,
-          slot_code: slotCode,
-          capability_id: activeSlot?.primary?.id ?? undefined,
-          params: {
-            prompt: prompt.trim(),
-            aspect_ratio: aspectRatio,
-            resolution,
-            reference_image_count: refImages.length,
-            extra: {
-              negative_prompt: negativePrompt.trim() || undefined,
-              seed: baseSeed !== undefined && !Number.isNaN(baseSeed) ? baseSeed + i : undefined,
-              reference_urls: refImages.map((r) => r.url),
-              reference_versions: refImages
-                .map((r) => r.version)
-                .filter((v): v is number => typeof v === 'number'),
+  const submitGeneration = useCallback(
+    async (opts: {
+      promptText: string
+      ratio: string
+      res: string
+      negPrompt: string
+      count: number
+      seedText: string
+    }) => {
+      if (!opts.promptText.trim() || !slotCode || !opts.ratio || !opts.res) return
+      const submitSeq = workspaceSeqRef.current
+      const submitWs = workspaceId
+      const safeCount = Math.min(4, Math.max(1, opts.count || 1))
+      setBusy(true)
+      setError(null)
+      try {
+        const created: TaskItem[] = []
+        const baseSeed = opts.seedText.trim() ? Number(opts.seedText.trim()) : undefined
+        for (let i = 0; i < safeCount; i += 1) {
+          const task = await submitTask({
+            idempotency_key: `img_${Date.now()}_${i}`,
+            workspace_id: submitWs,
+            slot_code: slotCode,
+            capability_id: activeSlot?.primary?.id ?? undefined,
+            params: {
+              prompt: opts.promptText.trim(),
+              aspect_ratio: opts.ratio,
+              resolution: opts.res,
+              reference_image_count: refImages.length,
+              extra: {
+                negative_prompt: opts.negPrompt.trim() || undefined,
+                seed: baseSeed !== undefined && !Number.isNaN(baseSeed) ? baseSeed + i : undefined,
+                reference_urls: refImages.map((r) => r.url),
+                reference_versions: refImages
+                  .map((r) => r.version)
+                  .filter((v): v is number => typeof v === 'number'),
+              },
             },
-          },
-        })
-        created.push(task)
+          })
+          created.push(task)
+        }
+        if (!mountedRef.current || submitSeq !== workspaceSeqRef.current) return
+        setTasks((prev) => [...created, ...prev])
+        setHistoryPage(1)
+        setNotice(`${t('已提交图像生成任务')}: ${created.length}`)
+      } catch (err) {
+        if (mountedRef.current && submitSeq === workspaceSeqRef.current) setError(err)
+      } finally {
+        if (mountedRef.current && submitSeq === workspaceSeqRef.current) setBusy(false)
       }
-      if (!mountedRef.current || submitSeq !== workspaceSeqRef.current) return
-      setTasks((prev) => [...created, ...prev])
-      setHistoryPage(1)
-      setNotice(`${t('已提交图像生成任务')}: ${created.length}`)
-    } catch (err) {
-      if (mountedRef.current && submitSeq === workspaceSeqRef.current) setError(err)
-    } finally {
-      if (mountedRef.current && submitSeq === workspaceSeqRef.current) setBusy(false)
-    }
+    },
+    [activeSlot?.primary?.id, refImages, slotCode, t, workspaceId],
+  )
+
+  const handleSubmit = async () => {
+    await submitGeneration({
+      promptText: prompt,
+      ratio: aspectRatio,
+      res: resolution,
+      negPrompt: negativePrompt,
+      count: Number(batchCount) || 1,
+      seedText: seed,
+    })
   }
+
+  useEffect(() => {
+    if (!pendingUiAction || pendingUiAction.kind !== 'create_image' || !slotsLoaded || !slotCode) {
+      return
+    }
+    const action = pendingUiAction
+    consumeUiAction(action.id)
+    const p = action.params ?? {}
+    const reqPrompt = String(p.prompt ?? '').trim()
+    const rawRatio = String(p.aspect_ratio ?? '').trim()
+    const nextRatio = rawRatio && allowedRatios.includes(rawRatio) ? rawRatio : (aspectRatio || allowedRatios[0] || '16:9')
+    const rawRes = String(p.resolution ?? '').trim()
+    const matchedRes = allowedResolutions.find((r) => r.toLowerCase() === rawRes.toLowerCase())
+    const nextRes = matchedRes || resolution || allowedResolutions[0] || '1K'
+    const nextNeg = String(p.negative_prompt ?? '').trim()
+    const nextCount = Math.min(4, Math.max(1, Number(p.count) || 1))
+    if (reqPrompt) setPrompt(reqPrompt)
+    setNegativePrompt(nextNeg)
+    setAspectRatio(nextRatio)
+    setResolution(nextRes)
+    setBatchCount(String(nextCount))
+    setNotice(t('AI 导演已自动填入参数并开始图像生成'))
+    if (reqPrompt && p.auto_submit !== false) {
+      void submitGeneration({
+        promptText: reqPrompt,
+        ratio: nextRatio,
+        res: nextRes,
+        negPrompt: nextNeg,
+        count: nextCount,
+        seedText: seed,
+      })
+    }
+  }, [
+    allowedRatios,
+    allowedResolutions,
+    aspectRatio,
+    consumeUiAction,
+    pendingUiAction,
+    resolution,
+    seed,
+    slotCode,
+    slotsLoaded,
+    submitGeneration,
+    t,
+  ])
 
   const handleReuseTask = (task: TaskItem) => {
     const extracted = extractTaskReuseParams(task)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { AssetDrawer } from '../asset-drawer/AssetDrawer'
 import { ConnectorPickerModal } from '../components/ConnectorPickerModal'
@@ -32,6 +32,7 @@ import './shells.css'
 export function StudioShell() {
   const { t } = useI18n()
   const location = useLocation()
+  const navigate = useNavigate()
   const session = useSessionStore((state) => state.session)
   const logout = useSessionStore((state) => state.logout)
 
@@ -50,6 +51,8 @@ export function StudioShell() {
   const setInspectorTab = useShellStore((state) => state.setInspectorTab)
   const workspaceId = useShellStore((state) => state.workspaceId)
   const selectWorkspace = useShellStore((state) => state.selectWorkspace)
+  const autopilotStatus = useShellStore((state) => state.autopilotStatus)
+  const setAutopilotStatus = useShellStore((state) => state.setAutopilotStatus)
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -270,6 +273,20 @@ export function StudioShell() {
         >
           <Panel id="studio-main-panel" defaultSize="74%" minSize="45%">
             <main className="studio-main-stage" id="studio-main-stage" tabIndex={-1}>
+              {autopilotStatus && (
+                <div className="studio-autopilot-banner" data-testid="studio-autopilot-banner" role="status">
+                  <span className="studio-autopilot-dot" aria-hidden="true" />
+                  <span>{autopilotStatus}</span>
+                  <button
+                    type="button"
+                    className="studio-autopilot-dismiss"
+                    aria-label={t('关闭')}
+                    onClick={() => setAutopilotStatus(null)}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              )}
               <Outlet context={{ activeWorkspace }} />
             </main>
           </Panel>
@@ -312,10 +329,11 @@ export function StudioShell() {
                 <div className="studio-inspector-body">
                   {inspectorTab === 'copilot' ? (
                     <CopilotPanel
-                      key={`${user.id}:${activeWorkspace?.id}:${currentDomain.id}`}
+                      key={`${user.id}:${activeWorkspace?.id}`}
                       userId={user.id}
                       studioDomain={currentDomain.id}
                       workspaceId={activeWorkspace?.id ?? 'ws_default'}
+                      onNavigate={(to) => void navigate(to)}
                     />
                   ) : (
                     <CapabilityInspector studioDomain={currentDomain.id} />

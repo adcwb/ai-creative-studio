@@ -76,6 +76,8 @@ export function EditorStudioPage() {
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
   const setEditorContext = useShellStore((state) => state.setEditorContext)
+  const pendingUiAction = useShellStore((state) => state.pendingUiAction)
+  const consumeUiAction = useShellStore((state) => state.consumeUiAction)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [projects, setProjects] = useState<EditorProject[]>([])
@@ -963,6 +965,58 @@ export function EditorStudioPage() {
       setExporting(false)
     }
   }
+
+  useEffect(() => {
+    if (!pendingUiAction || pendingUiAction.kind !== 'editor_action') return
+    const p = pendingUiAction.params ?? {}
+    const targetProjectId = String(p.project_id ?? '').trim()
+    if (targetProjectId && activeProject?.id !== targetProjectId) {
+      consumeUiAction(pendingUiAction.id)
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.set('project', targetProjectId)
+          return next
+        },
+        { replace: true },
+      )
+      setNotice(t('AI 导演已切换目标剪辑工程'))
+      return
+    }
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    consumeUiAction(pendingUiAction.id)
+    const op = String(p.action ?? 'open').trim()
+    if (op === 'play') {
+      setPlaying(true)
+      setNotice(t('AI 导演已开始播放时间轴预览'))
+    } else if (op === 'render_mp4') {
+      setRendering(true)
+      setError(null)
+      void triggerEditorRender(activeProject.id)
+        .then((res) => {
+          activeRenderTaskIdRef.current = res.task_id
+          setActiveProject(res.project)
+          setNotice(`${t('已提交 FFmpeg 分段 MP4 渲染任务')}: ${res.task_id}`)
+        })
+        .catch((err) => setError(err))
+        .finally(() => setRendering(false))
+    } else if (op === 'toggle_ducking') {
+      void updateEditorProject(activeProject.id, {
+        tracks_json: activeProject.tracks_json,
+        ducking_json: {
+          ...activeProject.ducking_json,
+          enabled: !activeProject.ducking_json.enabled,
+        },
+      })
+        .then((updated) => {
+          setActiveProject(updated)
+          setNotice(t('AI 导演已切换人声闪避 BGM 状态'))
+        })
+        .catch((err) => setError(err))
+    } else {
+      setNotice(t('AI 导演已就位当前剪辑工程'))
+    }
+  }, [activeProject, consumeUiAction, pendingUiAction, setSearchParams, t, workspaceId])
 
   const appendDroppedAssetToTrack = useCallback(async (dropped: StudioAssetItem, targetTrackId: string) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return

@@ -291,4 +291,43 @@ describe('StudioShell 56px icon rail, role isolation, ⌘K palette & AssetDrawer
     expect(screen.getByTestId('inspector-collapse-btn')).toBeTruthy()
     expect(useShellStore.getState().inspectorTouchedByUser).toBe(true)
   })
+
+  it('keeps CopilotPanel mounted and preserves chat draft when navigating across studio routes', () => {
+    useSessionStore.setState({ status: 'ready', session: designerSession, error: undefined })
+    useShellStore.setState({
+      workspaceId: 'ws_personal',
+      inspectorCollapsed: false,
+      inspectorTouchedByUser: true,
+      inspectorTab: 'copilot',
+      autopilotStatus: 'AI 导演已跳转「图像创作」并开始生图',
+    })
+
+    render(
+      <StudioTheme>
+        <MemoryRouter initialEntries={['/studio']}>
+          <Routes>
+            <Route path="/studio" element={<StudioShell />}>
+              <Route index element={<StudioHomePage />} />
+              <Route path="image" element={<div>图像创作舞台</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </StudioTheme>,
+    )
+
+    expect(screen.getByTestId('studio-autopilot-banner').textContent).toContain(
+      'AI 导演已跳转「图像创作」并开始生图',
+    )
+    const composer = screen.getByRole('textbox', { name: '导演指令' }) as HTMLTextAreaElement
+    fireEvent.change(composer, { target: { value: '帮我制作一张赛博茶馆海报' } })
+    expect(composer.value).toBe('帮我制作一张赛博茶馆海报')
+
+    // Navigate via left navigation rail from /studio to /studio/image
+    fireEvent.click(screen.getByRole('link', { name: '图像创作' }))
+    expect(screen.getByText('图像创作舞台')).toBeTruthy()
+    // Copilot composer input stays intact across route change
+    expect((screen.getByRole('textbox', { name: '导演指令' }) as HTMLTextAreaElement).value).toBe(
+      '帮我制作一张赛博茶馆海报',
+    )
+  })
 })

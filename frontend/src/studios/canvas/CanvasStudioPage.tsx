@@ -160,6 +160,8 @@ export function CanvasStudioPage() {
   const requestedBoardId = searchParams.get('boardId') ?? ''
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string; name?: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const pendingUiAction = useShellStore((state) => state.pendingUiAction)
+  const consumeUiAction = useShellStore((state) => state.consumeUiAction)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [boards, setBoards] = useState<CanvasBoard[]>([])
@@ -934,6 +936,75 @@ export function CanvasStudioPage() {
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (
+      !pendingUiAction ||
+      pendingUiAction.kind !== 'canvas_generate' ||
+      !activeBoardId ||
+      !slotsLoaded ||
+      activeCompareSlots.length === 0
+    ) {
+      return
+    }
+    const action = pendingUiAction
+    consumeUiAction(action.id)
+    const p = action.params ?? {}
+    const reqPrompt = String(p.prompt ?? '').trim()
+    const rawRatio = String(p.aspect_ratio ?? '').trim()
+    const nextRatio =
+      rawRatio && commonAspectRatios.includes(rawRatio)
+        ? rawRatio
+        : commonAspectRatios[0] || aspectRatio
+    if (reqPrompt) setPrompt(reqPrompt)
+    if (nextRatio) setAspectRatio(nextRatio)
+    setComposerOpen(true)
+    if (!reqPrompt || p.auto_submit === false || capabilityConflict) return
+    const promptNode = backendNodes.find((n) => n.node_type === 'prompt_generator')
+    const targets = activeCompareSlots.map((slot) => ({
+      slot_code: slot.binding.slot_code,
+      capability_id: slot.primary?.id ?? undefined,
+      label: slot.model_code || slot.binding.display_name || slot.binding.slot_code,
+    }))
+    setBusy(true)
+    setError(null)
+    void generateCanvasMultiModel(activeBoardId, {
+      idempotency_key: `cmp_ai_${Date.now()}`,
+      source_node_id: promptNode?.id,
+      prompt: reqPrompt,
+      aspect_ratio: nextRatio,
+      resolution,
+      reference_image_count: connectedRefUrls.length,
+      reference_urls: connectedRefUrls,
+      targets,
+    })
+      .then((result) => {
+        const existingIds = new Set(backendNodes.map((n) => n.id))
+        const newNodes = (result.nodes ?? []).filter((n) => !existingIds.has(n.id))
+        if (newNodes.length > 0) syncFlowNodes([...backendNodes, ...newNodes])
+        const existingEdgeIds = new Set(backendEdges.map((e) => e.id))
+        const newEdges = (result.edges ?? []).filter((e) => !existingEdgeIds.has(e.id))
+        if (newEdges.length > 0) setBackendEdges((prev) => [...prev, ...newEdges])
+        setNotice(`${t('AI 导演已跳转画布并提交多模型并行生成')}: ${(result.task_ids ?? []).length}`)
+      })
+      .catch((err) => setError(err))
+      .finally(() => setBusy(false))
+  }, [
+    activeBoardId,
+    activeCompareSlots,
+    aspectRatio,
+    backendEdges,
+    backendNodes,
+    capabilityConflict,
+    commonAspectRatios,
+    connectedRefUrls,
+    consumeUiAction,
+    pendingUiAction,
+    resolution,
+    slotsLoaded,
+    syncFlowNodes,
+    t,
+  ])
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<CanvasFlowNode>[]) => {

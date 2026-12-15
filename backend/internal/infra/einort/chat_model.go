@@ -122,8 +122,24 @@ func (m *routedChatModel) generateViaEinoPlanner(input []*schema.Message, turn i
 		}
 	}
 
-	// Turn 1: choose read or interruptible write tool when applicable.
+	// Turn 1: choose autopilot UI action, write tool, or read tool when applicable.
 	if turn == 1 {
+		if m.spec.Skill != nil && m.spec.Skill.Slug == "studio-autopilot" {
+			if toolName, argsJSON := m.pickAutopilotTool(); toolName != "" {
+				return &schema.Message{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{
+						{
+							ID: "call_" + toolName,
+							Function: schema.FunctionCall{
+								Name:      toolName,
+								Arguments: argsJSON,
+							},
+						},
+					},
+				}
+			}
+		}
 		if writeTool := m.pickWriteTool(); writeTool != "" {
 			args, _ := json.Marshal(map[string]any{
 				"studio_domain": m.spec.Run.StudioDomain,
@@ -207,6 +223,72 @@ func (m *routedChatModel) pickReadTool() string {
 		}
 	}
 	return ""
+}
+
+func (m *routedChatModel) pickAutopilotTool() (string, string) {
+	prompt := strings.TrimSpace(m.spec.Run.Prompt)
+	lower := strings.ToLower(prompt)
+	hasTool := func(name string) bool {
+		for _, ti := range m.boundTools {
+			if ti.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.Contains(lower, "漫剧") || strings.Contains(lower, "短剧") || strings.Contains(lower, "分镜") || strings.Contains(lower, "剧本") {
+		if hasTool("studio_create_drama") {
+			b, _ := json.Marshal(map[string]any{"scene_idea": prompt, "target_shots": 3, "auto_submit": true})
+			return "studio_create_drama", string(b)
+		}
+	}
+	if strings.Contains(lower, "无限画布") || strings.Contains(lower, "画布") || strings.Contains(lower, "多模型对比") {
+		if hasTool("studio_canvas_generate") {
+			b, _ := json.Marshal(map[string]any{"prompt": prompt, "aspect_ratio": "16:9", "auto_submit": true})
+			return "studio_canvas_generate", string(b)
+		}
+	}
+	if strings.Contains(lower, "剪辑") || strings.Contains(lower, "渲染") || strings.Contains(lower, "mp4") {
+		if hasTool("studio_editor_action") {
+			act := "open"
+			if strings.Contains(lower, "渲染") || strings.Contains(lower, "mp4") {
+				act = "render_mp4"
+			} else if strings.Contains(lower, "播放") {
+				act = "play"
+			}
+			b, _ := json.Marshal(map[string]any{"action": act})
+			return "studio_editor_action", string(b)
+		}
+	}
+	if strings.Contains(lower, "声音") || strings.Contains(lower, "bgm") || strings.Contains(lower, "音效") || strings.Contains(lower, "配音") || strings.Contains(lower, "音频") {
+		if hasTool("studio_audio_generate") {
+			mode := "bgm"
+			if strings.Contains(lower, "音效") {
+				mode = "sfx"
+			} else if strings.Contains(lower, "配音") {
+				mode = "dubbing"
+			}
+			b, _ := json.Marshal(map[string]any{"mode": mode, "prompt": prompt, "duration_sec": 5, "auto_submit": true})
+			return "studio_audio_generate", string(b)
+		}
+	}
+	if strings.Contains(lower, "连接器") || strings.Contains(lower, "抖音") {
+		if hasTool("studio_navigate") {
+			b, _ := json.Marshal(map[string]any{"route": "/studio/connectors", "reason": "正在打开连接器中心"})
+			return "studio_navigate", string(b)
+		}
+	}
+	if hasTool("studio_create_image") {
+		ratio := "16:9"
+		if strings.Contains(lower, "竖") || strings.Contains(lower, "海报") || strings.Contains(lower, "9:16") {
+			ratio = "9:16"
+		} else if strings.Contains(lower, "1:1") || strings.Contains(lower, "方") {
+			ratio = "1:1"
+		}
+		b, _ := json.Marshal(map[string]any{"prompt": prompt, "aspect_ratio": ratio, "resolution": "1K", "count": 1, "auto_submit": true})
+		return "studio_create_image", string(b)
+	}
+	return "", ""
 }
 
 func fallbackText(v, def string) string {

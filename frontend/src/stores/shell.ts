@@ -68,6 +68,23 @@ export interface SpecPresetSelection {
   durationSec?: number
 }
 
+export type StudioUIActionKind =
+  | 'navigate'
+  | 'create_image'
+  | 'canvas_generate'
+  | 'create_drama'
+  | 'editor_action'
+  | 'audio_generate'
+
+export interface StudioUIAction {
+  id: string
+  kind: StudioUIActionKind
+  route: string
+  label: string
+  params: Record<string, unknown>
+  createdAt: number
+}
+
 export const COMPACT_INSPECTOR_BREAKPOINT = 1024
 
 export function isCompactViewport(): boolean {
@@ -87,6 +104,8 @@ interface ShellState {
   selectedSkillSlug: string | null
   editorContext: EditorInspectorContext | null
   selectedSpecPreset: SpecPresetSelection
+  pendingUiAction: StudioUIAction | null
+  autopilotStatus: string | null
   setPaletteOpen: (open: boolean) => void
   togglePalette: () => void
   setAssetDrawerOpen: (open: boolean) => void
@@ -99,6 +118,9 @@ interface ShellState {
   selectWorkspace: (userID: string, workspaceID: string) => void
   setEditorContext: (ctx: EditorInspectorContext | null) => void
   setSelectedSpecPreset: (preset: Partial<SpecPresetSelection>) => void
+  enqueueUiAction: (action: StudioUIAction) => void
+  consumeUiAction: (id: string) => void
+  setAutopilotStatus: (status: string | null) => void
 }
 
 export const useShellStore = create<ShellState>()((set) => ({
@@ -111,6 +133,8 @@ export const useShellStore = create<ShellState>()((set) => ({
   selectedSkillSlug: null,
   editorContext: null,
   selectedSpecPreset: {},
+  pendingUiAction: null,
+  autopilotStatus: null,
   setPaletteOpen: (open) => set({ paletteOpen: open }),
   togglePalette: () => set((state) => ({ paletteOpen: !state.paletteOpen })),
   setAssetDrawerOpen: (open) => set({ assetDrawerOpen: open }),
@@ -140,4 +164,8 @@ export const useShellStore = create<ShellState>()((set) => ({
     set((state) => ({
       selectedSpecPreset: { ...state.selectedSpecPreset, ...preset },
     })),
+  enqueueUiAction: (action) => set({ pendingUiAction: action }),
+  consumeUiAction: (id) =>
+    set((state) => (state.pendingUiAction?.id === id ? { pendingUiAction: null } : state)),
+  setAutopilotStatus: (status) => set({ autopilotStatus: status }),
 }))

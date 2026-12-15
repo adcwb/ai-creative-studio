@@ -97,6 +97,9 @@ export function DramaStudioPage() {
   const requestedProject = searchParams.get('editor') ?? ''
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const pendingUiAction = useShellStore((state) => state.pendingUiAction)
+  const consumeUiAction = useShellStore((state) => state.consumeUiAction)
+  const [seriesLoaded, setSeriesLoaded] = useState(false)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [seriesList, setSeriesList] = useState<DramaSeries[]>([])
@@ -250,6 +253,7 @@ export function DramaStudioPage() {
     setBatchKind(null)
     setBatchFailures([])
     setError(null)
+    setSeriesLoaded(false)
 
     listDramaSeries(workspaceId)
       .then((items) => {
@@ -257,12 +261,16 @@ export function DramaStudioPage() {
         setSeriesList(items)
         const firstId = items.find((item) => item.id === requestedSeries)?.id ?? items[0]?.id ?? ''
         setActiveSeriesId(firstId)
+        setSeriesLoaded(true)
         if (firstId) {
           void loadSeriesDetail(firstId, seq, firstId === requestedSeries ? requestedEpisode : '')
         }
       })
       .catch((err) => {
-        if (workspaceSeqRef.current === seq) setError(err)
+        if (workspaceSeqRef.current === seq) {
+          setSeriesLoaded(true)
+          setError(err)
+        }
       })
     listVoices(workspaceId)
       .then((vList) => {
@@ -785,6 +793,72 @@ export function DramaStudioPage() {
       setGeneratingLLM(false)
     }
   }
+
+  useEffect(() => {
+    if (!pendingUiAction || pendingUiAction.kind !== 'create_drama' || !seriesLoaded) return
+    const action = pendingUiAction
+    consumeUiAction(action.id)
+    const p = action.params ?? {}
+    const idea = String(p.scene_idea ?? '').trim()
+    const reqSeriesTitle = String(p.series_title ?? '').trim()
+    const reqGenre = String(p.genre ?? '').trim() || genre
+    const reqShots = Math.max(1, Math.min(20, Number(p.target_shots) || 3))
+    if (idea) setSceneIdea(idea)
+    if (reqGenre) setGenre(reqGenre)
+    setTargetShots(String(reqShots))
+    if (!idea || p.auto_submit === false) return
+
+    const runAutopilotDrama = async () => {
+      setGeneratingLLM(true)
+      setError(null)
+      try {
+        let targetSeriesId = activeSeriesId
+        if (!targetSeriesId || reqSeriesTitle) {
+          const createdSeries = await createDramaSeries({
+            workspace_id: workspaceId,
+            title: reqSeriesTitle || `${t('AI 导演新建剧集')} · ${idea.slice(0, 12)}`,
+          })
+          setSeriesList((prev) => [createdSeries, ...prev])
+          setActiveSeriesId(createdSeries.id)
+          targetSeriesId = createdSeries.id
+        }
+        const res = await generateDramaFromScene(targetSeriesId, {
+          scene_idea: idea,
+          genre: reqGenre,
+          target_shots: reqShots,
+          auto_storyboard: true,
+        })
+        setEpisodes((prev) => [...prev, res.episode])
+        setActiveEpisodeId(res.episode.id)
+        setActiveParagraphId(res.episode.paragraphs_json?.[0]?.id ?? '')
+        if (res.assets?.length) {
+          setAssets((prev) => {
+            const map = new Map(prev.map((a) => [a.id, a]))
+            res.assets.forEach((a) => map.set(a.id, a))
+            return Array.from(map.values())
+          })
+        }
+        if (res.shots) setShots(res.shots)
+        setSceneIdea('')
+        setEngineNotice(`${t('AI 导演已自动创建剧本与分镜')} (${res.shots?.length ?? reqShots})`)
+        void refreshGenerationRuns(targetSeriesId)
+      } catch (err) {
+        setError(err)
+      } finally {
+        setGeneratingLLM(false)
+      }
+    }
+    void runAutopilotDrama()
+  }, [
+    activeSeriesId,
+    consumeUiAction,
+    genre,
+    pendingUiAction,
+    refreshGenerationRuns,
+    seriesLoaded,
+    t,
+    workspaceId,
+  ])
 
   const handleAutoStoryboard = async () => {
     if (productionBusy || !activeEpisodeId) return

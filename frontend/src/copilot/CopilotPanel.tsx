@@ -1,5 +1,5 @@
 import { Alert } from 'antd'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioCard } from '../design-system/components/StudioCard'
 import { StudioError } from '../design-system/components/StudioError'
@@ -20,20 +20,50 @@ import {
   type MCPServerItem,
   type SkillItem,
 } from '../services/agent'
-import { useShellStore } from '../stores/shell'
+import { useShellStore, type StudioUIAction, type StudioUIActionKind } from '../stores/shell'
+
+const VALID_ACTION_KINDS = new Set<StudioUIActionKind>([
+  'navigate',
+  'create_image',
+  'canvas_generate',
+  'create_drama',
+  'editor_action',
+  'audio_generate',
+])
+
+function extractUiAction(ev: CopilotEvent): Omit<StudioUIAction, 'id' | 'createdAt'> | null {
+  if (ev.type !== 'tool_result' || !ev.tool_result) return null
+  const raw = ev.tool_result.ui_action
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const kind = String(obj.kind ?? '') as StudioUIActionKind
+  const route = String(obj.route ?? '')
+  if (!VALID_ACTION_KINDS.has(kind) || !route.startsWith('/studio')) return null
+  return {
+    kind,
+    route,
+    label: typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : route,
+    params:
+      obj.params && typeof obj.params === 'object' ? (obj.params as Record<string, unknown>) : {},
+  }
+}
 
 export function CopilotPanel({
   studioDomain,
   workspaceId,
   userId = '',
+  onNavigate,
 }: {
   studioDomain: string
   workspaceId: string
   userId?: string
+  onNavigate?: (to: string) => void
 }) {
   const { t } = useI18n()
   const selectedSkillSlug = useShellStore((s) => s.selectedSkillSlug)
   const setSelectedSkillSlug = useShellStore((s) => s.setSelectedSkillSlug)
+  const enqueueUiAction = useShellStore((s) => s.enqueueUiAction)
+  const setAutopilotStatus = useShellStore((s) => s.setAutopilotStatus)
 
   const [skills, setSkills] = useState<SkillItem[]>([])
   const [mcps, setMcps] = useState<MCPServerItem[]>([])
@@ -44,7 +74,9 @@ export function CopilotPanel({
   const [runs, setRuns] = useState<CopilotRun[]>([])
   const activeRun = runs.at(-1)
   const logEnd = useRef<HTMLDivElement>(null)
-  const storageKey = `studio:director:${userId}:${workspaceId}:${studioDomain}`
+  const userPickedSkillRef = useRef(false)
+  const bannerTimerRef = useRef<number | null>(null)
+  const storageKey = `studio:director:${userId}:${workspaceId}`
 
   useEffect(() => {
     const ids = sessionStorage.getItem(storageKey)?.split(',')
@@ -53,18 +85,49 @@ export function CopilotPanel({
     void listCopilotRuns().then((items) => {
       if (!mounted) return
       const saved = ids.flatMap((id) => items.filter((run) =>
-        run.id === id && run.workspace_id === workspaceId && run.studio_domain === studioDomain,
+        run.id === id && run.workspace_id === workspaceId,
       ))
       setRuns((current) => current.length ? current : saved)
     }).catch(() => {})
     return () => { mounted = false }
-  }, [storageKey, studioDomain, workspaceId])
+  }, [storageKey, workspaceId])
 
   useEffect(() => {
     logEnd.current?.scrollIntoView?.({ block: 'nearest' })
   }, [runs, streamEvents])
 
-  function recordRun(run: CopilotRun) {
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current)
+      }
+    }
+  }, [])
+
+  const dispatchUiActionFromEvent = useCallback(
+    (ev: CopilotEvent) => {
+      const action = extractUiAction(ev)
+      if (!action) return
+      const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      enqueueUiAction({ ...action, id, createdAt: Date.now() })
+      setAutopilotStatus(action.label)
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current)
+      }
+      bannerTimerRef.current = window.setTimeout(() => {
+        setAutopilotStatus(null)
+      }, 8000)
+      onNavigate?.(action.route)
+    },
+    [enqueueUiAction, onNavigate, setAutopilotStatus],
+  )
+
+  function recordRun(run: CopilotRun, streamedCount: number) {
+    if (streamedCount === 0 && Array.isArray(run.events_json)) {
+      for (const ev of run.events_json) {
+        dispatchUiActionFromEvent(ev)
+      }
+    }
     const next = [...runs.filter((previous) => previous.id !== run.id), run]
     sessionStorage.setItem(storageKey, next.slice(-9).map((item) => item.id).join(','))
     setRuns(next)
@@ -77,8 +140,16 @@ export function CopilotPanel({
     void Promise.all([listVisibleSkills(), listVisibleMCPServers()])
       .then(([sk, mp]) => {
         if (!mounted) return
-        setSkills(sk ?? [])
+        const skillList = sk ?? []
+        setSkills(skillList)
         setMcps(mp ?? [])
+        if (
+          !userPickedSkillRef.current &&
+          !useShellStore.getState().selectedSkillSlug &&
+          skillList.some((item) => item.slug === 'studio-autopilot')
+        ) {
+          setSelectedSkillSlug('studio-autopilot')
+        }
       })
       .catch(() => {
         /* Safe fallback when running offline or in unit tests without mocked endpoints */
@@ -86,9 +157,13 @@ export function CopilotPanel({
     return () => {
       mounted = false
     }
-  }, [])
+  }, [setSelectedSkillSlug])
 
-  const orderedSkills = [...skills].sort((a, b) => Number(b.studio_domain === studioDomain) - Number(a.studio_domain === studioDomain))
+  const orderedSkills = [...skills].sort((a, b) => {
+    if (a.slug === 'studio-autopilot' && b.slug !== 'studio-autopilot') return -1
+    if (b.slug === 'studio-autopilot' && a.slug !== 'studio-autopilot') return 1
+    return Number(b.studio_domain === studioDomain) - Number(a.studio_domain === studioDomain)
+  })
 
   const activeSkill = useMemo(
     () => skills.find((s) => s.slug === selectedSkillSlug) ?? null,
@@ -104,6 +179,7 @@ export function CopilotPanel({
   }, [activeSkill])
 
   function onSelectSkill(slug: string) {
+    userPickedSkillRef.current = true
     setSelectedSkillSlug(slug || null)
     setInputs({})
   }
@@ -113,6 +189,7 @@ export function CopilotPanel({
     setRunning(true)
     setError(undefined)
     setStreamEvents([])
+    let streamedActionCount = 0
     try {
       const run = await startCopilotRun(
         {
@@ -125,11 +202,15 @@ export function CopilotPanel({
             .slice(-8).map((run) => run.id),
         },
         (eventType, data) => {
-          const ev = data as CopilotEvent
-          setStreamEvents((prev) => [...prev, { ...ev, type: eventType as CopilotEvent['type'] }])
+          const ev = { ...(data as CopilotEvent), type: eventType as CopilotEvent['type'] }
+          if (extractUiAction(ev)) {
+            streamedActionCount += 1
+            dispatchUiActionFromEvent(ev)
+          }
+          setStreamEvents((prev) => [...prev, ev])
         },
       )
-      recordRun(run)
+      recordRun(run, streamedActionCount)
       setPrompt('')
     } catch (err) {
       setError(err)
@@ -142,21 +223,26 @@ export function CopilotPanel({
     if (!activeRun?.pending_interrupt) return
     setRunning(true)
     setError(undefined)
+    let streamedActionCount = 0
     try {
       const next = await resumeCopilotRun(
         activeRun.id,
         { checkpoint_id: activeRun.pending_interrupt.checkpoint_id },
         (eventType, data) => {
-          const ev = data as CopilotEvent
-          setStreamEvents((prev) => [...prev, { ...ev, type: eventType as CopilotEvent['type'] }])
+          const ev = { ...(data as CopilotEvent), type: eventType as CopilotEvent['type'] }
+          if (extractUiAction(ev)) {
+            streamedActionCount += 1
+            dispatchUiActionFromEvent(ev)
+          }
+          setStreamEvents((prev) => [...prev, ev])
         },
       )
-      recordRun(next)
+      recordRun(next, streamedActionCount)
     } catch (err) {
       setError(err)
       const refreshed = await listCopilotRuns().catch(() => [])
       const updated = refreshed?.find((run) => run.id === activeRun.id)
-      if (updated) recordRun(updated)
+      if (updated) recordRun(updated, streamedActionCount)
     } finally {
       setRunning(false)
     }
@@ -171,7 +257,7 @@ export function CopilotPanel({
         checkpoint_id: activeRun.pending_interrupt.checkpoint_id,
         note: 'user_rejected',
       })
-      recordRun(next)
+      recordRun(next, 0)
     } catch (err) {
       setError(err)
     } finally {
@@ -183,6 +269,9 @@ export function CopilotPanel({
     <div className="studio-form-stack" data-testid="ai-copilot-panel">
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
         <StudioTag tone="success">{t('AI 导演就绪')}</StudioTag>
+        {selectedSkillSlug === 'studio-autopilot' && (
+          <StudioTag tone="success">{t('自动操盘开启')}</StudioTag>
+        )}
         {mcps.map((m) => (
           <StudioTag key={m.id}>MCP: {m.server_code}</StudioTag>
         ))}
@@ -218,16 +307,38 @@ export function CopilotPanel({
       {(runs.length > 0 || streamEvents.length > 0) && (
         <div className="studio-form-stack studio-scroll-panel studio-director-log"
           data-testid="copilot-output-log" role="log" aria-label={t('AI 导演')} tabIndex={0}>
-          {runs.map((run) => (
-            <div className="studio-form-stack studio-director-turn" key={run.id}>
-              <div className="studio-director-user">{run.prompt}</div>
-              {run.output_text && <div className="studio-director-reply">{run.output_text}</div>}
-              {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
-            </div>
-          ))}
+          {runs.map((run) => {
+            const runActions = (run.events_json ?? [])
+              .map(extractUiAction)
+              .filter((act): act is NonNullable<typeof act> => act !== null)
+            return (
+              <div className="studio-form-stack studio-director-turn" key={run.id}>
+                <div className="studio-director-user">{run.prompt}</div>
+                {runActions.map((act, idx) => (
+                  <StudioTag key={`${run.id}-act-${idx}`} tone="success">
+                    {act.label}
+                  </StudioTag>
+                ))}
+                {run.output_text && <div className="studio-director-reply">{run.output_text}</div>}
+                {run.status === 'rejected' && <StudioTag>{t('已取消执行')}</StudioTag>}
+              </div>
+            )
+          })}
           {streamEvents.length > 0 && (
-            <div className="studio-director-reply">
-              {streamEvents.filter((ev) => ev.type === 'token').map((ev) => ev.text).join('')}
+            <div className="studio-form-stack">
+              {streamEvents
+                .map(extractUiAction)
+                .filter((act): act is NonNullable<typeof act> => act !== null)
+                .map((act, idx) => (
+                  <StudioTag key={`stream-act-${idx}`} tone="success">
+                    {act.label}
+                  </StudioTag>
+                ))}
+              {streamEvents.some((ev) => ev.type === 'token') && (
+                <div className="studio-director-reply">
+                  {streamEvents.filter((ev) => ev.type === 'token').map((ev) => ev.text).join('')}
+                </div>
+              )}
             </div>
           )}
           <div ref={logEnd} />

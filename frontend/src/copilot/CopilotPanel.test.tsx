@@ -187,4 +187,121 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
     expect(requests[1]).toMatchObject({ prompt: '用竖版', history_run_ids: ['turn_1'] })
     expect(screen.getByText('设计一张封面')).toBeTruthy()
   })
+
+  it('auto-selects @studio-autopilot and dispatches ui_action + route navigation from SSE', async () => {
+    useShellStore.setState({
+      selectedSkillSlug: null,
+      pendingUiAction: null,
+      autopilotStatus: null,
+    })
+    const onNavigate = vi.fn()
+    const encoder = new TextEncoder()
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/agent/skills')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'skill_studio_autopilot',
+                slug: 'studio-autopilot',
+                name: '全站自动创作导演',
+                category: 'general',
+                studio_domain: 'home',
+                description: '默认全站自动操作技能',
+                visibility_scope: 'company',
+                allowed_dept_ids: [],
+                allowed_group_ids: [],
+                active_version: {
+                  id: 'skv_1',
+                  skill_id: 'skill_studio_autopilot',
+                  semver: '1.0.0',
+                  skill_markdown: '',
+                  input_schema_json: { type: 'object', properties: {} },
+                  bound_tool_names: ['studio_create_image'],
+                  published_by: 'system',
+                  created_at: '',
+                },
+                status: 'active',
+                created_at: '',
+                updated_at: '',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/agent/mcp')) {
+        return Response.json({ items: [] })
+      }
+      if (url.endsWith('/copilot/runs')) {
+        const sseBody = new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `event: tool_result\ndata: ${JSON.stringify({
+                  tool_name: 'studio_create_image',
+                  tool_result: {
+                    status: 'ui_action_dispatched',
+                    ui_action: {
+                      kind: 'create_image',
+                      route: '/studio/image',
+                      label: 'AI 导演已跳转「图像创作」并开始生图',
+                      params: { prompt: '赛博茶馆竖版海报', aspect_ratio: '9:16', auto_submit: true },
+                    },
+                  },
+                })}\n\n`,
+              ),
+            )
+            controller.enqueue(
+              encoder.encode(
+                `event: done\ndata: ${JSON.stringify({
+                  id: 'run_auto_1',
+                  user_id: 'usr_1',
+                  dept_id: 'dept_1',
+                  workspace_id: 'ws_auto',
+                  studio_domain: 'home',
+                  skill_slug: 'studio-autopilot',
+                  prompt: '帮我画一张赛博茶馆海报',
+                  inputs_json: {},
+                  status: 'completed',
+                  events_json: [],
+                  output_text: '已跳转图像创作并发起生成。',
+                  created_at: '',
+                  updated_at: '',
+                })}\n\n`,
+              ),
+            )
+            controller.close()
+          },
+        })
+        return new Response(sseBody, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return Response.json({ items: [] })
+    })
+
+    render(
+      <StudioTheme>
+        <CopilotPanel studioDomain="home" workspaceId="ws_auto" onNavigate={onNavigate} />
+      </StudioTheme>,
+    )
+
+    await waitFor(() => expect(useShellStore.getState().selectedSkillSlug).toBe('studio-autopilot'))
+    expect(screen.getByText('自动操盘开启')).toBeTruthy()
+
+    fireEvent.change(screen.getByRole('textbox', { name: '导演指令' }), {
+      target: { value: '帮我画一张赛博茶馆海报' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '发送给 AI 导演' }))
+
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith('/studio/image'))
+    const pending = useShellStore.getState().pendingUiAction
+    expect(pending).toMatchObject({
+      kind: 'create_image',
+      route: '/studio/image',
+      params: { prompt: '赛博茶馆竖版海报', aspect_ratio: '9:16', auto_submit: true },
+    })
+    expect(useShellStore.getState().autopilotStatus).toBe('AI 导演已跳转「图像创作」并开始生图')
+  })
 })

@@ -91,6 +91,8 @@ export function AudioStudioPage() {
   const { t, formatDate } = useI18n()
   const outletContext = useOutletContext<{ activeWorkspace?: { id: string } } | null>()
   const storeWorkspaceId = useShellStore((state) => state.workspaceId)
+  const pendingUiAction = useShellStore((state) => state.pendingUiAction)
+  const consumeUiAction = useShellStore((state) => state.consumeUiAction)
   const workspaceId = outletContext?.activeWorkspace?.id ?? storeWorkspaceId ?? 'ws_default'
 
   const [tab, setTab] = useState<AudioLabTab>('voices')
@@ -391,6 +393,55 @@ export function AudioStudioPage() {
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (!pendingUiAction || pendingUiAction.kind !== 'audio_generate') return
+    const action = pendingUiAction
+    consumeUiAction(action.id)
+    const p = action.params ?? {}
+    const mode = String(p.mode ?? 'bgm').trim().toLowerCase()
+    if (mode === 'dubbing' || mode === 'voices' || mode === 'realtime' || mode === 'asr') {
+      setTab(mode)
+      setNotice(t('AI 导演已切换至对应音频工作台'))
+      return
+    }
+    setTab('sfx')
+    const nextKind: 'bgm' | 'sfx' = mode === 'sfx' ? 'sfx' : 'bgm'
+    const nextStyle = String(p.style ?? '').trim() || sfxStyle
+    const nextDur = Math.min(30, Math.max(2, Number(p.duration_sec) || 5))
+    const reqPrompt = String(p.prompt ?? '').trim()
+    setSfxKind(nextKind)
+    setSfxStyle(nextStyle)
+    setSfxDuration(String(nextDur))
+    if (reqPrompt) setSfxPrompt(reqPrompt)
+    if (reqPrompt && p.auto_submit !== false) {
+      setBusy(true)
+      setError(null)
+      void generateSoundFX({
+        workspace_id: workspaceId,
+        kind: nextKind,
+        style: nextStyle,
+        prompt: reqPrompt,
+        duration_sec: nextDur,
+      })
+        .then((res) => {
+          setSfxItems((prev) => [
+            {
+              id: res.task_id,
+              kind: nextKind,
+              style: nextStyle,
+              prompt: reqPrompt,
+              durationSec: nextDur,
+              status: 'queued',
+            },
+            ...prev,
+          ])
+          setNotice(`${t('AI 导演已提交音频生成任务')}: ${res.task_id}`)
+        })
+        .catch((err) => setError(err))
+        .finally(() => setBusy(false))
+    }
+  }, [consumeUiAction, pendingUiAction, sfxStyle, t, workspaceId])
 
   useEffect(() => {
     const pending = sfxItems.filter((item) => item.status === 'queued' || item.status === 'running')
