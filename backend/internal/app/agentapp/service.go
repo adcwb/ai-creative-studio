@@ -684,9 +684,10 @@ func (s *Service) StartCopilotRun(
 	for _, id := range in.HistoryRunIDs {
 		prior, err := s.store.GetCopilotRun(ctx, id)
 		if err != nil || prior == nil || seen[id] || prior.UserID != actor.UserID ||
-			prior.WorkspaceID != wsID || prior.StudioDomain != dom ||
+			prior.WorkspaceID != wsID ||
+			(prior.StudioDomain == "avatar" && !iam.CanAccessAvatar(actor.Access)) ||
 			(prior.Status != agentic.RunCompleted && prior.Status != agentic.RunRejected) {
-			return nil, agentic.NewFieldError(400, "invalid_input", "该会话记录无法在当前工作台续接", "history_run_ids")
+			return nil, agentic.NewFieldError(400, "invalid_input", "该会话记录无法在当前工作空间续接", "history_run_ids")
 		}
 		seen[id] = true
 		history = append(history, *prior)

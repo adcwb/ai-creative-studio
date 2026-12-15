@@ -366,3 +366,72 @@ func TestCopilotImageAttachmentsValidationAndPersistence(t *testing.T) {
 		t.Fatalf("expected 400 validation error for >4 images, got %v", err)
 	}
 }
+
+type completingRuntime struct{}
+
+func (completingRuntime) Execute(_ context.Context, _ RunExecutionSpec, _ func(agentic.CopilotEvent) error) (RunOutcome, error) {
+	return RunOutcome{Status: agentic.RunCompleted, OutputText: "ok"}, nil
+}
+
+func (completingRuntime) Resume(_ context.Context, _ RunExecutionSpec, _ agentic.InterruptProposal, _ string, _ func(agentic.CopilotEvent) error) (RunOutcome, error) {
+	return RunOutcome{Status: agentic.RunCompleted, OutputText: "ok"}, nil
+}
+
+func TestCopilotCrossDomainHistoryContinuation(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(newFakeAgentStore(), fakeAgentCipher{}, nil, completingRuntime{}, &seqAgentID{})
+
+	designer := iam.SubjectContext{
+		UserID:        "usr_cross_1",
+		PrimaryDeptID: "dept_design",
+		Access:        iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionSkillExecute: true}},
+	}
+	otherUser := iam.SubjectContext{
+		UserID:        "usr_cross_2",
+		PrimaryDeptID: "dept_design",
+		Access:        iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionSkillExecute: true}},
+	}
+
+	first, err := svc.StartCopilotRun(ctx, designer, StartCopilotRunInput{
+		WorkspaceID:  "ws_1",
+		StudioDomain: "home",
+		Prompt:       "先帮我规划海报风格",
+	}, nil)
+	if err != nil {
+		t.Fatalf("first StartCopilotRun failed: %v", err)
+	}
+
+	// Continuing in another studio page (/studio/image) within the same workspace must succeed.
+	second, err := svc.StartCopilotRun(ctx, designer, StartCopilotRunInput{
+		WorkspaceID:   "ws_1",
+		StudioDomain:  "image",
+		Prompt:        "按这个风格生成日历版",
+		HistoryRunIDs: []string{first.ID},
+	}, nil)
+	if err != nil || second.StudioDomain != "image" {
+		t.Fatalf("expected cross-page continuation in same workspace to succeed, got %v err=%v", second, err)
+	}
+
+	// Cross-workspace continuation must still be rejected.
+	_, err = svc.StartCopilotRun(ctx, designer, StartCopilotRunInput{
+		WorkspaceID:   "ws_2",
+		StudioDomain:  "image",
+		Prompt:        "跨空间续接",
+		HistoryRunIDs: []string{first.ID},
+	}, nil)
+	var agErr *agentic.Error
+	if !errors.As(err, &agErr) || agErr.HTTPStatus != 400 {
+		t.Fatalf("expected 400 invalid_input for cross-workspace history, got %v", err)
+	}
+
+	// Cross-user continuation must still be rejected.
+	_, err = svc.StartCopilotRun(ctx, otherUser, StartCopilotRunInput{
+		WorkspaceID:   "ws_1",
+		StudioDomain:  "image",
+		Prompt:        "跨用户续接",
+		HistoryRunIDs: []string{first.ID},
+	}, nil)
+	if !errors.As(err, &agErr) || agErr.HTTPStatus != 400 {
+		t.Fatalf("expected 400 invalid_input for cross-user history, got %v", err)
+	}
+}
