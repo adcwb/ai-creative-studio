@@ -333,7 +333,7 @@ func handleDraftStoryBible(svc *dramaapp.Service) http.HandlerFunc {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 		result, err := svc.DraftStoryBible(ctx, subj, r.PathValue("id"), body)
 		if err != nil {
@@ -359,7 +359,7 @@ func handleGenerateDramaFromScene(svc *dramaapp.Service) http.HandlerFunc {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		genCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 240*time.Second)
+		genCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 		defer cancel()
 		res, err := svc.GenerateEpisodeFromScene(genCtx, subj, r.PathValue("id"), body)
 		if err != nil {
@@ -381,7 +381,7 @@ func handleGenerateDramaStoryboard(svc *dramaapp.Service) http.HandlerFunc {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		genCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 240*time.Second)
+		genCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 		defer cancel()
 		res, err := svc.GenerateStoryboardFromEpisode(genCtx, subj, r.PathValue("id"))
 		if err != nil {

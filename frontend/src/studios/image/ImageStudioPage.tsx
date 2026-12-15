@@ -485,7 +485,7 @@ export function ImageStudioPage() {
       })
       activeEnhanceTaskIdRef.current = current.id
       let pollErrors = 0
-      for (let attempt = 0; attempt < 120; attempt += 1) {
+      for (let attempt = 0; attempt < 300; attempt += 1) {
         if (!mountedRef.current || startSeq !== workspaceSeqRef.current) {
           if (current.status === 'queued' || current.status === 'leased' || current.status === 'running') {
             void cancelTask(current.id).catch(() => {})

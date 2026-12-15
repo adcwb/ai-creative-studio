@@ -526,7 +526,7 @@ const messages: Record<string, string> = {
   '媒体预览': 'Media Preview',
   '旧版 s3:// 地址无法在浏览器直接预览，可重新上传本地文件':
     'Legacy s3:// URL cannot be previewed directly; upload a local file instead',
-  // Drama Studio BUG-07 & 240s persistence
+  // Drama Studio BUG-07 & 5m persistence
   '选用此候选': 'Select Candidate',
   '已选用': 'Selected',
   '排队中': 'Queued',
@@ -540,8 +540,8 @@ const messages: Record<string, string> = {
   '绑定角色/场景资产': 'Pin Characters & Scenes',
   '展开更多导演参数': 'More Director Controls',
   '收起更多导演参数': 'Hide Extra Controls',
-  '剧本生成正在执行（最长 240s），可切换页面后返回查询结果':
-    'Generation running (up to 240s); you may navigate away and return to check saved results',
+  '剧本生成正在执行（最长 5 分钟），可切换页面后返回查询结果':
+    'Generation running (up to 5 min); you may navigate away and return to check saved results',
   '已成功': 'Succeeded',
   // Editor Studio BUG-03, BUG-05, T-606
   '静音': 'Mute',

@@ -537,7 +537,7 @@ func TestCatalogService_PreflightHotSwapIdempotencyAndLeaseFencing(t *testing.T)
 		t.Fatal("expected stale lease token to be rejected")
 	}
 	// Advance clock past lease expiry and reclaim
-	svc.now = func() time.Time { return now.Add(2 * time.Minute) }
+	svc.now = func() time.Time { return now.Add(6 * time.Minute) }
 	reclaimed, err := svc.ReclaimExpiredLeases(ctx, admin)
 	if err != nil || reclaimed != 1 {
 		t.Fatalf("expected 1 reclaimed lease, got %d err=%v", reclaimed, err)

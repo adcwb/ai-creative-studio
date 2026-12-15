@@ -115,7 +115,7 @@ func GenerateImage(
 	if client == nil {
 		client = &http.Client{Timeout: 0}
 	}
-	timeout := 180 * time.Second
+	timeout := 5 * time.Minute
 	if provider.TimeoutMS > 0 {
 		cfg := time.Duration(provider.TimeoutMS) * time.Millisecond
 		if cfg > timeout {

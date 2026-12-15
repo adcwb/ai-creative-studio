@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	defaultCopilotLLMTimeout = 120 * time.Second
-	defaultDramaLLMTimeout   = 240 * time.Second
+	defaultCopilotLLMTimeout = 5 * time.Minute
+	defaultDramaLLMTimeout   = 5 * time.Minute
 	maxLLMTimeout            = 600 * time.Second
 	maxLLMResponseBytes      = 4 << 20
 	maxErrorSnippetBytes     = 512

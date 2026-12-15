@@ -229,7 +229,7 @@ func run(parent context.Context) (resultErr error) {
 		if blobStore != nil {
 			assetService.SetBlobTransfer(assetBlobAdapter{store: blobStore})
 			mirrorClient := &http.Client{
-				Timeout: 90 * time.Second,
+				Timeout: 5 * time.Minute,
 				CheckRedirect: func(req *http.Request, via []*http.Request) error {
 					if len(via) >= 10 {
 						return errors.New("too many redirects")
@@ -485,7 +485,7 @@ func (m assetMediaMirror) MirrorExternalMedia(ctx context.Context, workspaceID, 
 	}
 	client := m.client
 	if client == nil {
-		client = &http.Client{Timeout: 90 * time.Second}
+		client = &http.Client{Timeout: 5 * time.Minute}
 	}
 	const maxMirrorBytes = 64 << 20
 	var lastErr error

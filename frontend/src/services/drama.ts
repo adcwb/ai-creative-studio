@@ -299,7 +299,7 @@ export function draftDramaBible(seriesId: string, input: { episode_id?: string; 
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
-      timeoutMs: 240000,
+      timeoutMs: 300000,
     },
   )
 }
@@ -332,7 +332,7 @@ export async function generateDramaFromScene(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
-      timeoutMs: 240000,
+      timeoutMs: 300000,
     },
   )
 }
@@ -346,7 +346,7 @@ export async function generateEpisodeStoryboard(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
-      timeoutMs: 240000,
+      timeoutMs: 300000,
     },
   )
 }

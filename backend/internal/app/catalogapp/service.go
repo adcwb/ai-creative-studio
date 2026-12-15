@@ -17,7 +17,7 @@ import (
 const (
 	PermissionCatalogManage  = "catalog:model:manage"
 	PermissionCatalogExecute = "catalog:model:execute"
-	defaultLeaseTTL          = 60 * time.Second
+	defaultLeaseTTL          = 5 * time.Minute
 )
 
 // ResolvedSlotView describes a semantic slot plus active model capability details for clients/runtimes.
@@ -232,7 +232,7 @@ func (s *Service) CreateProvider(ctx context.Context, actor iam.SubjectContext, 
 	}
 	timeoutMS := in.TimeoutMS
 	if timeoutMS == 0 {
-		timeoutMS = 180000
+		timeoutMS = 300000
 	}
 	if err := catalog.ValidateProviderInput(in.ProviderCode, in.DisplayName, in.Protocol, in.BaseURL, maxConc, timeoutMS); err != nil {
 		return nil, err

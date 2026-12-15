@@ -45,7 +45,7 @@ export function ProvidersPage() {
   const [baseURL, setBaseURL] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [maxConcurrency, setMaxConcurrency] = useState('10')
-  const [timeoutMS, setTimeoutMS] = useState('180000')
+  const [timeoutMS, setTimeoutMS] = useState('300000')
   const [provStatus, setProvStatus] = useState<'active' | 'disabled'>('active')
 
   const [nodeModal, setNodeModal] = useState<{ mode: 'create' | 'edit'; item?: ComputeNodeItem } | null>(null)
@@ -70,7 +70,7 @@ export function ProvidersPage() {
     setBaseURL('')
     setApiKey('')
     setMaxConcurrency('10')
-    setTimeoutMS('180000')
+    setTimeoutMS('300000')
     setProvStatus('active')
     setProvModal({ mode: 'create' })
   }
@@ -117,7 +117,7 @@ export function ProvidersPage() {
     setActionError(undefined)
     try {
       const parsedConc = Number.parseInt(maxConcurrency, 10) || 10
-      const parsedTimeout = Number.parseInt(timeoutMS, 10) || 180000
+      const parsedTimeout = Number.parseInt(timeoutMS, 10) || 300000
       if (provModal.mode === 'create') {
         await createProvider({
           provider_code: provCode.trim(),
@@ -484,7 +484,7 @@ export function ProvidersPage() {
               {(p) => <StudioInput {...p} value={maxConcurrency} onChange={setMaxConcurrency} placeholder="10" />}
             </StudioField>
             <StudioField label={t('请求超时（毫秒）')}>
-              {(p) => <StudioInput {...p} value={timeoutMS} onChange={setTimeoutMS} placeholder="180000" />}
+              {(p) => <StudioInput {...p} value={timeoutMS} onChange={setTimeoutMS} placeholder="300000" />}
             </StudioField>
             {provModal.mode === 'edit' && (
               <StudioField label={t('服务状态开关')}>

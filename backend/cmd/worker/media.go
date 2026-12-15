@@ -227,7 +227,7 @@ func generateQwenCutout(ctx context.Context, client *http.Client, provider catal
 		return nil, errors.New("主体抠图需要一张来源图像")
 	}
 	// Qwen returns image edits synchronously. Allow the provider deadline to control this
-	// request instead of the shared 180-second client deadline.
+	// request instead of a shorter shared client deadline.
 	provider.TimeoutMS = max(provider.TimeoutMS, int((5*time.Minute)/time.Millisecond))
 	cutoutClient := http.Client{}
 	if client != nil {
@@ -243,7 +243,7 @@ func generateQwenCutout(ctx context.Context, client *http.Client, provider catal
 	if err != nil {
 		return nil, err
 	}
-	downloadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	downloadCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	result.MediaURL, err = keyCutoutBackground(downloadCtx, &cutoutClient, result.MediaURL)
 	if errors.Is(err, context.DeadlineExceeded) {

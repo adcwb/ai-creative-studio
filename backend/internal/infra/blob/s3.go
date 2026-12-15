@@ -116,7 +116,7 @@ func NewS3Store(cfg S3Config, client *http.Client) (*S3Store, error) {
 		region = defaultS3Region
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = &http.Client{Timeout: 5 * time.Minute}
 	}
 
 	host := strings.ToLower(parsed.Hostname())

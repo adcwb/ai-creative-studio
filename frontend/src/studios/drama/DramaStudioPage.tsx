@@ -1190,7 +1190,7 @@ export function DramaStudioPage() {
               <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <progress style={{ width: '100%', height: 6 }} />
                 <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-                  {t('剧本生成正在执行（最长 240s），可切换页面后返回查询结果')}
+                  {t('剧本生成正在执行（最长 5 分钟），可切换页面后返回查询结果')}
                 </span>
               </div>
             )}

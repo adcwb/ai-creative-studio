@@ -72,12 +72,12 @@ func processNextTask(ctx context.Context, store TaskLeaseStore, now time.Time) (
 
 func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, executor TaskExecutor, now time.Time) (bool, error) {
 	leaseToken := randomLeaseToken()
-	task, err := store.ClaimNextTask(ctx, leaseToken, 4*time.Minute, now)
+	task, err := store.ClaimNextTask(ctx, leaseToken, 5*time.Minute, now)
 	if err != nil || task == nil {
 		return false, err
 	}
 
-	if err := store.RenewTaskLease(ctx, task.ID, leaseToken, 4*time.Minute, now); err != nil {
+	if err := store.RenewTaskLease(ctx, task.ID, leaseToken, 5*time.Minute, now); err != nil {
 		return true, err
 	}
 
@@ -98,7 +98,7 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 				case <-execCtx.Done():
 					return
 				case now := <-tick.C:
-					if err := store.RenewTaskLease(execCtx, task.ID, leaseToken, 4*time.Minute, now); err != nil {
+					if err := store.RenewTaskLease(execCtx, task.ID, leaseToken, 5*time.Minute, now); err != nil {
 						cancel()
 						return
 					}
@@ -265,11 +265,11 @@ func run(parent context.Context) (resultErr error) {
 	}
 
 	imageTransport := http.DefaultTransport.(*http.Transport).Clone()
-	imageTransport.ResponseHeaderTimeout = 90 * time.Second
+	imageTransport.ResponseHeaderTimeout = 5 * time.Minute
 	imageTransport.IdleConnTimeout = 30 * time.Second
 	imageTransport.TLSHandshakeTimeout = 15 * time.Second
 	imageHTTPClient := &http.Client{
-		Timeout:   300 * time.Second,
+		Timeout:   6 * time.Minute,
 		Transport: imageTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
@@ -737,7 +737,7 @@ func persistGeneratedImageOnce(
 			return blob.ObjectInfo{}, fmt.Errorf("invalid generated media URL: %w", err)
 		}
 		if httpClient == nil {
-			httpClient = &http.Client{Timeout: 60 * time.Second}
+			httpClient = &http.Client{Timeout: 5 * time.Minute}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, mediaURL, nil)
 		if err != nil {
