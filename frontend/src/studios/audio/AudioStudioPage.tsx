@@ -151,6 +151,8 @@ export function AudioStudioPage() {
   const [asrHotwords, setAsrHotwords] = useState('映创,AI工作台')
   const [asrDiarization, setAsrDiarization] = useState(true)
   const [draftSegments, setDraftSegments] = useState<TranscriptSegment[]>([])
+  const [subtitleOffsetMs, setSubtitleOffsetMs] = useState('0')
+  const [batchDubbing, setBatchDubbing] = useState(false)
   const [subtitlePreview, setSubtitlePreview] = useState<{ format: 'srt' | 'vtt'; text: string } | null>(null)
 
   const refreshAll = useCallback(async () => {
@@ -518,6 +520,65 @@ export function AudioStudioPage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleSynthesizeAllLines = async () => {
+    if (!selectedDubbingId || draftLines.length === 0) return
+    setBatchDubbing(true)
+    setError(null)
+    try {
+      const saved = await updateDubbingProject(selectedDubbingId, { lines_json: draftLines })
+      const lines = saved.lines_json ?? []
+      setDubbingProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)))
+      setDraftLines(lines)
+      const targets = lines.filter(
+        (l) => l.text.trim() && l.voice_id && !isRenderableMediaUrl(l.output_url),
+      )
+      if (targets.length === 0) {
+        setNotice(t('全部台词已合成'))
+        return
+      }
+      let ok = 0
+      let fail = 0
+      for (const line of targets) {
+        try {
+          const res = await synthesizeDubbingLine(selectedDubbingId, line.id)
+          setLineTaskErrors((prev) => ({ ...prev, [line.id]: '' }))
+          setDubbingProjects((prev) => prev.map((p) => (p.id === res.project.id ? res.project : p)))
+          setDraftLines(res.project.lines_json ?? [])
+          ok++
+        } catch (err) {
+          fail++
+          setLineTaskErrors((prev) => ({
+            ...prev,
+            [line.id]: err instanceof Error ? err.message : t('配音合成失败'),
+          }))
+        }
+      }
+      setNotice(`${t('批量配音提交完成')}: ${ok}/${targets.length}${fail > 0 ? ` (${t('已失败')} ${fail})` : ''}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBatchDubbing(false)
+    }
+  }
+
+  const handleShiftSubtitles = () => {
+    const delta = Math.round(Number(subtitleOffsetMs) || 0)
+    if (delta === 0 || draftSegments.length === 0) return
+    setDraftSegments((prev) =>
+      prev.map((seg) => ({
+        ...seg,
+        start_ms: Math.max(0, seg.start_ms + delta),
+        end_ms: Math.max(200, seg.end_ms + delta),
+        words: seg.words?.map((w) => ({
+          ...w,
+          start_ms: Math.max(0, w.start_ms + delta),
+          end_ms: Math.max(0, w.end_ms + delta),
+        })),
+      })),
+    )
+    setNotice(`${t('字幕时间已偏移')} ${delta > 0 ? `+${delta}` : delta}ms`)
   }
 
   const handlePushSfxToEditor = (item: SoundFXGenerationItem) => {
@@ -1127,6 +1188,13 @@ export function AudioStudioPage() {
             extra={
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <StudioButton
+                  disabled={!selectedDubbingId || draftLines.length === 0 || busy}
+                  loading={batchDubbing}
+                  onClick={() => void handleSynthesizeAllLines()}
+                >
+                  {t('一键合成全部台词')}
+                </StudioButton>
+                <StudioButton
                   disabled={!selectedDubbingId}
                   onClick={() =>
                     setDraftLines((prev) => [
@@ -1651,6 +1719,19 @@ export function AudioStudioPage() {
                 >
                   {`${t('导出')} VTT`}
                 </StudioButton>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <div style={{ width: 88 }}>
+                    <StudioInput
+                      type="number"
+                      aria-label={t('偏移 ms')}
+                      value={subtitleOffsetMs}
+                      onChange={setSubtitleOffsetMs}
+                    />
+                  </div>
+                  <StudioButton size="small" disabled={!canUseTranscript} onClick={handleShiftSubtitles}>
+                    {t('应用偏移')}
+                  </StudioButton>
+                </div>
                 <StudioButton
                   size="small"
                   disabled={!canUseTranscript}

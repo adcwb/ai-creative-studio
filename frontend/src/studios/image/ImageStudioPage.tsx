@@ -235,6 +235,74 @@ export function ImageStudioPage() {
   const [reuseWarnings, setReuseWarnings] = useState<string[]>([])
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
   const [handoffTask, setHandoffTask] = useState<TaskItem | null>(null)
+  const [compareIds, setCompareIds] = useState<string[]>([])
+  const [compareOpen, setCompareOpen] = useState(false)
+  const [customStyleName, setCustomStyleName] = useState('')
+  const [customStyles, setCustomStyles] = useState<StylePreset[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(`studio.image.customStyles.${workspaceId}`)
+      if (raw) return JSON.parse(raw) as StylePreset[]
+    } catch {
+      // ignore unavailable localStorage
+    }
+    return []
+  })
+
+  const saveCustomStyles = useCallback(
+    (next: StylePreset[]) => {
+      setCustomStyles(next)
+      try {
+        window.localStorage.setItem(`studio.image.customStyles.${workspaceId}`, JSON.stringify(next))
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [workspaceId],
+  )
+
+  const handleSaveCurrentStyle = () => {
+    const trimmed = prompt.trim()
+    if (!trimmed) return
+    const title = customStyleName.trim() || trimmed.slice(0, 12)
+    const entry: StylePreset = {
+      id: `custom_${Date.now()}`,
+      title,
+      subtitle: aspectRatio,
+      prompt: trimmed,
+      negativePrompt: negativePrompt.trim(),
+      aspectRatio,
+    }
+    saveCustomStyles([entry, ...customStyles].slice(0, 20))
+    setCustomStyleName('')
+    setNotice(`${t('已保存个人风格')}: ${title}`)
+  }
+
+  const toggleCompareTask = (taskId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(taskId)) return prev.filter((id) => id !== taskId)
+      if (prev.length >= 4) return prev
+      return [...prev, taskId]
+    })
+  }
+
+  const handleBatchDownloadSelected = () => {
+    const selected = tasks.filter((item) => compareIds.includes(item.id) && item.status === 'succeeded')
+    for (const item of selected) {
+      const url = extractTaskMediaUrl(item)
+      if (!url || !isRenderableMediaUrl(url)) continue
+      const a = document.createElement('a')
+      a.href = resolveMediaUrl(url)
+      a.download = `${item.slot_code.replace(/[^a-z0-9_-]/gi, '_')}-${item.id}.png`
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+    }
+    if (selected.length > 0) {
+      setNotice(`${t('已触发批量下载')} · ${selected.length}`)
+    }
+  }
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
   const [previewTaskId, setPreviewTaskId] = useState<string | null>(null)
   const previewTask = useMemo(
@@ -1079,6 +1147,47 @@ export function ImageStudioPage() {
                     <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t(preset.subtitle)}</span>
                   </button>
                 ))}
+                {customStyles.map((preset) => (
+                  <div key={preset.id} style={{ position: 'relative' }}>
+                    <button
+                      type="button"
+                      className="studio-image-preset-btn"
+                      style={{ width: '100%', paddingRight: 28 }}
+                      onClick={() => handleApplyPreset(preset)}
+                    >
+                      <strong>{preset.title}</strong>
+                      <span style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{preset.subtitle}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`${t('删除风格')} ${preset.title}`}
+                      onClick={() => saveCustomStyles(customStyles.filter((s) => s.id !== preset.id))}
+                      style={{
+                        position: 'absolute',
+                        top: 6,
+                        right: 6,
+                        background: 'transparent',
+                        border: 0,
+                        color: 'var(--studio-muted)',
+                        cursor: 'pointer',
+                        fontSize: 14,
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                <StudioInput
+                  aria-label={t('风格名称')}
+                  placeholder={t('输入名称保存当前风格')}
+                  value={customStyleName}
+                  onChange={setCustomStyleName}
+                />
+                <StudioButton size="small" disabled={!prompt.trim()} onClick={handleSaveCurrentStyle}>
+                  {t('保存风格')}
+                </StudioButton>
               </div>
             </div>
 
@@ -1323,6 +1432,38 @@ export function ImageStudioPage() {
               )}
             </div>
 
+            {compareIds.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--studio-hairline)',
+                  background: 'var(--studio-surface-2)',
+                  marginBottom: 8,
+                }}
+              >
+                <span className="studio-tabular" style={{ fontSize: 12 }}>
+                  {`${t('已选对比')} ${compareIds.length} / 4`}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <StudioButton size="small" variant="primary" onClick={() => setCompareOpen(true)}>
+                    {t('并排对比')}
+                  </StudioButton>
+                  <StudioButton size="small" onClick={handleBatchDownloadSelected}>
+                    {t('批量下载')}
+                  </StudioButton>
+                  <StudioButton size="small" variant="text" onClick={() => setCompareIds([])}>
+                    {t('清空选择')}
+                  </StudioButton>
+                </div>
+              </div>
+            )}
+
             {tasks.length === 0 ? (
               <StudioEmpty
                 title={t('暂无图像探索记录')}
@@ -1464,6 +1605,16 @@ export function ImageStudioPage() {
                               <StudioButton size="small" onClick={() => handleReuseTask(task)}>
                                 {t('复用参数')}
                               </StudioButton>
+                              {task.status === 'succeeded' && isRenderable && (
+                                <StudioButton
+                                  size="small"
+                                  variant={compareIds.includes(task.id) ? 'primary' : 'default'}
+                                  active={compareIds.includes(task.id)}
+                                  onClick={() => toggleCompareTask(task.id)}
+                                >
+                                  {compareIds.includes(task.id) ? t('已选') : t('对比')}
+                                </StudioButton>
+                              )}
                             </div>
                             <StudioButton
                               size="small"
@@ -1835,6 +1986,58 @@ export function ImageStudioPage() {
           onConfirm={handleConfirmSendToCanvas}
           onClose={() => setHandoffTask(null)}
         />
+      )}
+      {compareOpen && (
+        <StudioDialog title={t('多图并排对比')} width={960} onClose={() => setCompareOpen(false)}>
+          <div className="studio-dialog-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            {tasks
+              .filter((item) => compareIds.includes(item.id))
+              .map((item) => {
+                const url = extractTaskMediaUrl(item)
+                const meta = extractTaskMeta(item)
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      border: '1px solid var(--studio-hairline)',
+                      borderRadius: 8,
+                      padding: 10,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    {isRenderableMediaUrl(url) && (
+                      <img
+                        src={resolveMediaUrl(url)}
+                        alt={meta.prompt}
+                        style={{ width: '100%', height: 220, objectFit: 'contain', borderRadius: 6, background: 'var(--studio-canvas)' }}
+                      />
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <StudioTag>{item.slot_code}</StudioTag>
+                      <StudioTag>{`${meta.ratio} · ${meta.resolution}`}</StudioTag>
+                    </div>
+                    <div className="studio-line-clamp-2" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                      {meta.prompt}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <StudioButton size="small" onClick={() => handleSendToCanvas(item)}>
+                        {t('送入无限画布')}
+                      </StudioButton>
+                      <StudioButton size="small" variant="text" onClick={() => toggleCompareTask(item.id)}>
+                        {t('移除')}
+                      </StudioButton>
+                    </div>
+                  </div>
+                )
+              })}
+          </div>
+          <div className="studio-dialog-actions">
+            <StudioButton onClick={handleBatchDownloadSelected}>{t('批量下载')}</StudioButton>
+            <StudioButton onClick={() => setCompareOpen(false)}>{t('关闭')}</StudioButton>
+          </div>
+        </StudioDialog>
       )}
     </div>
   )

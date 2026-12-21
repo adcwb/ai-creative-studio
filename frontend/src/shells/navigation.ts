@@ -3,7 +3,7 @@ import { canAccessAvatarStudio, hasPermission } from '../permissions'
 import type { SessionPayload } from '../services/iam'
 
 export interface StudioDomainNavItem {
-  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'connectors' | 'avatar'
+  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'copywriting' | 'connectors' | 'avatar'
   path: string
   label: string
   icon: IconName
@@ -18,6 +18,7 @@ export const STUDIO_DOMAINS: readonly StudioDomainNavItem[] = [
   { id: 'drama', path: '/studio/drama', label: '漫剧工坊', icon: 'clapper', phase: 'Phase 4' },
   { id: 'editor', path: '/studio/editor', label: '剪辑合成', icon: 'timeline', phase: 'Phase 4' },
   { id: 'audio', path: '/studio/audio', label: '声音实验室', icon: 'wave', phase: 'Phase 3' },
+  { id: 'copywriting', path: '/studio/copywriting', label: '文案工坊', icon: 'script', phase: 'Phase 5' },
   { id: 'connectors', path: '/studio/connectors', label: '连接器中心', icon: 'plug', phase: 'Phase 5' },
   {
     id: 'avatar',
@@ -39,11 +40,11 @@ export function canAccessStudioDomain(
   if (domainId === 'avatar') {
     return canAccessAvatarStudio(session)
   }
-  if (domainId === 'connectors') {
+  if (domainId === 'connectors' || domainId === 'copywriting') {
     return (
       session.is_super_admin === true ||
       hasPermission(session, 'menu:studio:home') ||
-      hasPermission(session, 'menu:studio:connectors')
+      hasPermission(session, `menu:studio:${domainId}`)
     )
   }
   return session.is_super_admin === true || hasPermission(session, `menu:studio:${domainId}`)

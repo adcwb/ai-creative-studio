@@ -255,6 +255,16 @@ export function DramaStudioPage() {
     setError(null)
     setSeriesLoaded(false)
 
+    try {
+      const prefill = window.sessionStorage.getItem('studio.drama.prefillScript')
+      if (prefill && prefill.trim()) {
+        setSceneIdea(prefill.trim())
+        window.sessionStorage.removeItem('studio.drama.prefillScript')
+      }
+    } catch {
+      // ignore unavailable sessionStorage
+    }
+
     listDramaSeries(workspaceId)
       .then((items) => {
         if (workspaceSeqRef.current !== seq) return
@@ -594,6 +604,76 @@ export function DramaStudioPage() {
         setError(err)
         setEngineNotice('')
       }
+    } finally {
+      if (isCurrent()) setBatchKind(null)
+    }
+  }
+
+  const shotKindStatus = (shot: DramaShot, kind: ShotMediaKind): 'ready' | 'running' | 'failed' | 'missing' => {
+    const items = (shot.candidates_json ?? []).filter((c) => c.kind === kind)
+    if (items.some((c) => c.status === 'succeeded' && c.media_url)) return 'ready'
+    if (items.some((c) => c.status === 'queued' || c.status === 'running')) return 'running'
+    if (items.some((c) => c.status === 'failed')) return 'failed'
+    return 'missing'
+  }
+
+  const shotOverallStatus = (shot: DramaShot): 'ready' | 'running' | 'failed' | 'missing' => {
+    const statuses = [shotKindStatus(shot, 'image'), shotKindStatus(shot, 'video'), shotKindStatus(shot, 'audio')]
+    if (statuses.every((s) => s === 'ready')) return 'ready'
+    if (statuses.some((s) => s === 'failed')) return 'failed'
+    if (statuses.some((s) => s === 'running')) return 'running'
+    return 'missing'
+  }
+
+  const handleFillMissingMedia = async () => {
+    if (!activeEpisodeId || productionBusy) return
+    for (const kind of ['image', 'video', 'audio'] as const) {
+      if (eligibleShots(kind).length > 0) {
+        await handleBatchGenerate(kind)
+        return
+      }
+    }
+    setEngineNotice(t('当前没有待提交的镜头'))
+  }
+
+  const handleRetryFailedShots = async () => {
+    if (!activeEpisodeId || productionBusy) return
+    const episodeId = activeEpisodeId
+    const seq = workspaceSeqRef.current
+    const isCurrent = () => workspaceSeqRef.current === seq
+    const failedPairs: Array<{ shot: DramaShot; kind: ShotMediaKind }> = []
+    for (const shot of shots) {
+      for (const kind of ['image', 'video', 'audio'] as const) {
+        if (shotKindStatus(shot, kind) === 'failed') {
+          failedPairs.push({ shot, kind })
+        }
+      }
+    }
+    if (!failedPairs.length) {
+      setEngineNotice(t('当前没有待提交的镜头'))
+      return
+    }
+    setBatchKind('image')
+    setBatchFailures([])
+    setError(null)
+    let submitted = 0
+    const failed: string[] = []
+    try {
+      for (const { shot, kind } of failedPairs) {
+        if (!isCurrent()) return
+        try {
+          const res = await generateShotCandidate(episodeId, shot.id, { kind })
+          if (!isCurrent()) return
+          setShots((cur) => cur.map((item) => (item.id === res.shot.id ? res.shot : item)))
+          submitted++
+        } catch (err) {
+          if (!isCurrent()) return
+          failed.push(`${shot.title} (${kind})`)
+          setError(err)
+        }
+      }
+      setEngineNotice(submitted ? `${t('已提交镜头任务')} · ${submitted}/${failedPairs.length}` : '')
+      setBatchFailures(failed)
     } finally {
       if (isCurrent()) setBatchKind(null)
     }
@@ -1079,26 +1159,96 @@ export function DramaStudioPage() {
         </div>
       )}
 
-      {shots.length > 0 && (
-        <div className="studio-drama-batch-bar">
-          <span className="studio-drama-batch-title">{t('批量生成分镜素材')}</span>
-          <div className="studio-drama-group">
-            {([{ kind: 'image', label: t('批量生成分镜图') },
-              { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
-              <StudioButton key={kind} size="small" variant={kind === 'image' ? 'primary' : 'default'}
-                disabled={productionBusy || eligibleShots(kind).length === 0}
-                loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
-                {label} {`(${eligibleShots(kind).length})`}
-              </StudioButton>
-            ))}
-          </div>
-          {batchFailures.length > 0 && (
-            <div role="status" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-              {t('提交失败的镜头')} · {batchFailures.join('、')}
+      {shots.length > 0 && (() => {
+        const readyCount = shots.filter((s) => shotOverallStatus(s) === 'ready').length
+        const failedCount = shots.filter((s) => shotOverallStatus(s) === 'failed').length
+        const tagMeta = (st: 'ready' | 'running' | 'failed' | 'missing') => {
+          if (st === 'ready') return { tone: 'success' as const, label: t('已完成') }
+          if (st === 'running') return { tone: 'warning' as const, label: t('进行中') }
+          if (st === 'failed') return { tone: 'error' as const, label: t('已失败') }
+          return { tone: undefined, label: t('未生成') }
+        }
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="studio-drama-batch-bar">
+              <span className="studio-drama-batch-title">{t('批量生成分镜素材')}</span>
+              <div className="studio-drama-group">
+                {([{ kind: 'image', label: t('批量生成分镜图') },
+                  { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
+                  <StudioButton key={kind} size="small" variant={kind === 'image' ? 'primary' : 'default'}
+                    disabled={productionBusy || eligibleShots(kind).length === 0}
+                    loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
+                    {label} {`(${eligibleShots(kind).length})`}
+                  </StudioButton>
+                ))}
+                <StudioButton size="small" disabled={productionBusy} onClick={() => void handleFillMissingMedia()}>
+                  {t('补齐缺失素材')}
+                </StudioButton>
+                {failedCount > 0 && (
+                  <StudioButton size="small" variant="danger" disabled={productionBusy} onClick={() => void handleRetryFailedShots()}>
+                    {`${t('重做失败镜头')} (${failedCount})`}
+                  </StudioButton>
+                )}
+              </div>
+              {batchFailures.length > 0 && (
+                <div role="status" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                  {t('提交失败的镜头')} · {batchFailures.join('、')}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+            <div
+              data-testid="drama-production-matrix"
+              style={{
+                border: '1px solid var(--studio-hairline)',
+                borderRadius: 8,
+                padding: '10px 12px',
+                background: 'var(--studio-surface-2)',
+                overflowX: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+                <strong style={{ fontSize: 13 }}>{t('剧集生产进度表')}</strong>
+                <span className="studio-tabular" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                  {`${t('可交付')} ${readyCount} / ${shots.length}`}
+                </span>
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', color: 'var(--studio-muted)', borderBottom: '1px solid var(--studio-hairline)' }}>
+                    <th style={{ padding: '4px 8px' }}>{t('分镜')}</th>
+                    <th style={{ padding: '4px 8px' }}>{t('画面')}</th>
+                    <th style={{ padding: '4px 8px' }}>{t('视频')}</th>
+                    <th style={{ padding: '4px 8px' }}>{t('配音')}</th>
+                    <th style={{ padding: '4px 8px' }}>{t('制作状态')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shots.map((shot) => {
+                    const imgSt = tagMeta(shotKindStatus(shot, 'image'))
+                    const vidSt = tagMeta(shotKindStatus(shot, 'video'))
+                    const audSt = tagMeta(shotKindStatus(shot, 'audio'))
+                    const overall = shotOverallStatus(shot)
+                    const overallLabel = overall === 'ready' ? t('可交付') : overall === 'failed' ? t('需要处理') : overall === 'running' ? t('生成中') : t('待制作')
+                    const overallTone = overall === 'ready' ? 'success' : overall === 'failed' ? 'error' : overall === 'running' ? 'warning' : undefined
+                    return (
+                      <tr key={shot.id} style={{ borderBottom: '1px solid var(--studio-hairline)' }}>
+                        <td style={{ padding: '6px 8px', fontWeight: 500 }}>
+                          <span className="studio-tabular">#{shot.sequence_no}</span>{' '}
+                          <span>{shot.title}</span>
+                        </td>
+                        <td style={{ padding: '6px 8px' }}><StudioTag tone={imgSt.tone}>{imgSt.label}</StudioTag></td>
+                        <td style={{ padding: '6px 8px' }}><StudioTag tone={vidSt.tone}>{vidSt.label}</StudioTag></td>
+                        <td style={{ padding: '6px 8px' }}><StudioTag tone={audSt.tone}>{audSt.label}</StudioTag></td>
+                        <td style={{ padding: '6px 8px' }}><StudioTag tone={overallTone}>{overallLabel}</StudioTag></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      })()}
 
       {!activeSeriesId ? (
         <StudioEmpty

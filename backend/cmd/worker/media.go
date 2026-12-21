@@ -669,6 +669,8 @@ func probeAudioDurationMS(ctx context.Context, data []byte, ext string) int {
 
 func executeSoundFXGenerate(
 	ctx context.Context,
+	resolver slotExecutionResolver,
+	httpClient *http.Client,
 	blobStore blob.Store,
 	blobBackend string,
 	task *catalog.Task,
@@ -684,6 +686,43 @@ func executeSoundFXGenerate(
 	durationSec, _ := extra["duration_sec"].(float64)
 	if (kind != "bgm" && kind != "sfx") || durationSec < 2 || durationSec > 30 {
 		return nil, 1, errors.New("请指定本地音频类型和 2 至 30 秒的时长")
+	}
+	// Route through a live music/SFX provider when bound; otherwise explicitly report procedural_wav.
+	if resolver != nil {
+		if execSlot, rErr := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID); rErr == nil && execSlot != nil && strings.TrimSpace(execSlot.Provider.BaseURL) != "" {
+			if out, iErr := inferSpeech(ctx, resolver, httpClient, task, "audio_gen", map[string]any{
+				"kind": kind, "style": style, "prompt": req.Prompt, "duration_sec": durationSec,
+			}); iErr == nil && out != nil && out.AudioBase64 != "" && strings.HasPrefix(out.Mime, "audio/") {
+				dataURI := "data:" + out.Mime + ";base64," + out.AudioBase64
+				if media, pErr := persistGeneratedMedia(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, dataURI, "audio"); pErr == nil {
+					storedURL := "/api/v1/media/" + media.Key
+					durMS := int(math.Round(durationSec * 1000))
+					if rc, gErr := blobStore.GetStream(ctx, media.Key); gErr == nil {
+						if raw, rdErr := io.ReadAll(io.LimitReader(rc, 64<<20)); rdErr == nil {
+							if probed := probeAudioDurationMS(ctx, raw, path.Ext(media.Key)); probed > 0 {
+								durMS = probed
+							}
+						}
+						_ = rc.Close()
+					}
+					latencyMS := int(time.Since(started).Milliseconds())
+					if latencyMS <= 0 {
+						latencyMS = 1
+					}
+					return map[string]any{
+						"media_url":       storedURL,
+						"output_url":      storedURL,
+						"slot_code":       task.SlotCode,
+						"mode":            "live_audio_model",
+						"duration_sec":    float64(durMS) / 1000.0,
+						"duration_ms":     durMS,
+						"storage_backend": blobBackend,
+						"storage_key":     media.Key,
+						"size_bytes":      media.SizeBytes,
+					}, latencyMS, nil
+				}
+			}
+		}
 	}
 	wavBytes := synthesizeProceduralWAV(kind, style, req.Prompt, durationSec)
 	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "sfx") + fmt.Sprintf("-%d.wav", task.Attempt)

@@ -131,6 +131,8 @@ export function EditorStudioPage() {
   const [keyProperty, setKeyProperty] = useState('volume')
   const [keyValue, setKeyValue] = useState('1')
   const [newTrack, setNewTrack] = useState<TimelineTrack['kind']>('sfx')
+  const [subtitleShiftMs, setSubtitleShiftMs] = useState('0')
+  const [beatBpm, setBeatBpm] = useState('120')
   const audioEngineRef = useRef<TimelinePreviewAudioEngine | null>(null)
   const rulerRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<ActiveDragState | null>(null)
@@ -1619,6 +1621,84 @@ export function EditorStudioPage() {
                 onClick={() => setSnapEnabled((s) => !s)}
               >
                 {snapEnabled ? t('磁吸对齐: 开') : t('磁吸对齐: 关')}
+              </StudioButton>
+              <StudioButton
+                size="small"
+                disabled={busy || !activeProject}
+                onClick={() => void handleChangeAspectPreset('9:16')}
+              >
+                {t('竖屏适配')}
+              </StudioButton>
+              <div style={{ width: 76 }}>
+                <StudioInput
+                  type="number"
+                  aria-label={t('字幕偏移 ms')}
+                  value={subtitleShiftMs}
+                  onChange={setSubtitleShiftMs}
+                />
+              </div>
+              <StudioButton
+                size="small"
+                disabled={busy || !activeProject}
+                onClick={() => {
+                  const delta = Math.round(Number(subtitleShiftMs) || 0)
+                  if (!delta) return
+                  const next = activeProject.tracks_json.map((tr) =>
+                    tr.kind !== 'subtitle'
+                      ? tr
+                      : {
+                          ...tr,
+                          clips: tr.clips.map((c) => ({
+                            ...c,
+                            start_ms: Math.max(0, c.start_ms + delta),
+                          })),
+                        },
+                  )
+                  void commitTracks(next)
+                  setNotice(`${t('字幕时间已偏移')} ${delta > 0 ? `+${delta}` : delta}ms`)
+                }}
+              >
+                {t('字幕偏移')}
+              </StudioButton>
+              <div style={{ width: 88 }}>
+                <StudioSelect
+                  size="small"
+                  aria-label={t('节拍 BPM')}
+                  value={beatBpm}
+                  onChange={setBeatBpm}
+                  options={[
+                    { label: '90 BPM', value: '90' },
+                    { label: '120 BPM', value: '120' },
+                    { label: '140 BPM', value: '140' },
+                  ]}
+                />
+              </div>
+              <StudioButton
+                size="small"
+                disabled={busy || !activeProject || totalMS <= 0}
+                onClick={() => {
+                  const interval = Math.max(250, Math.round(60000 / Math.max(60, Number(beatBpm) || 120)))
+                  const clips = []
+                  for (let ms = 0, idx = 1; ms < totalMS && idx <= 64; ms += interval, idx++) {
+                    clips.push({
+                      id: `beat_${Date.now()}_${idx}`,
+                      label: `Beat ${idx}`,
+                      start_ms: ms,
+                      duration_ms: 150,
+                      trim_in_ms: 0,
+                      trim_out_ms: 150,
+                      volume: 0,
+                      text: `♪ ${idx}`,
+                    })
+                  }
+                  void commitTracks([
+                    ...activeProject.tracks_json,
+                    { id: `tr_beat_${Date.now()}`, kind: 'subtitle', name: `${beatBpm} BPM`, muted: true, clips },
+                  ])
+                  setNotice(`${t('已生成节拍标记')} (${clips.length})`)
+                }}
+              >
+                {t('节拍标记')}
               </StudioButton>
             </div>
             <div className="studio-editor-nle-group">

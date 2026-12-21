@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { MediaUploadButton } from '../../components/MediaUploadButton'
@@ -120,6 +120,57 @@ export function AvatarStudioPage() {
     }
   }, [])
 
+  const [portraitQualityHint, setPortraitQualityHint] = useState('')
+  const broadcastObsState = useCallback(
+    (session: LiveSession, takeover: boolean) => {
+      const profile = profiles.find((p) => p.id === session.avatar_profile_id)
+      const payload = {
+        portraitUrl: profile?.portrait_image_url ?? '',
+        scriptText: session.script_queue?.[session.script_queue.length - 1] ?? '',
+        takeover,
+        updatedAt: new Date().toISOString(),
+      }
+      try {
+        window.localStorage.setItem(`studio.obs.state.${session.id}`, JSON.stringify(payload))
+      } catch {
+        // ignore unavailable localStorage
+      }
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel(`studio-obs-${session.id}`)
+          ch.postMessage(payload)
+          ch.close()
+        }
+      } catch {
+        // ignore BroadcastChannel restrictions
+      }
+    },
+    [profiles],
+  )
+
+  useEffect(() => {
+    if (!allowed || !portraitUrl || !isRenderableMediaUrl(portraitUrl) || typeof Image === 'undefined') {
+      return
+    }
+    let active = true
+    const img = new Image()
+    img.onload = () => {
+      if (!active) return
+      if (img.naturalWidth < 512 || img.naturalHeight < 512) {
+        setPortraitQualityHint(`${img.naturalWidth}×${img.naturalHeight} · ${t('建议使用 512px 以上清晰正脸图')}`)
+      } else {
+        setPortraitQualityHint(`${img.naturalWidth}×${img.naturalHeight}`)
+      }
+    }
+    img.onerror = () => {
+      if (active) setPortraitQualityHint('')
+    }
+    img.src = resolveMediaUrl(portraitUrl)
+    return () => {
+      active = false
+    }
+  }, [allowed, portraitUrl, t])
+
   if (!allowed) {
     return (
       <StudioShellEmpty
@@ -236,6 +287,7 @@ export function AvatarStudioPage() {
 
   const handleOpenObsWindow = () => {
     if (!activeLive || typeof window === 'undefined') return
+    broadcastObsState(activeLive, activeLive.state === 'human_takeover')
     window.open(
       `/obs/live/${encodeURIComponent(activeLive.id)}`,
       '_blank',
@@ -293,6 +345,7 @@ export function AvatarStudioPage() {
     try {
       const updated = await switchLiveState(activeLive.id, targetState)
       setLiveSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+      broadcastObsState(updated, targetState === 'human_takeover')
     } catch (err) {
       setError(err)
     } finally {
@@ -309,6 +362,7 @@ export function AvatarStudioPage() {
         </div>
         <div className="studio-header-actions">
           <StudioTag tone="warning">{t('管理员专控 · AI 水印')}</StudioTag>
+          {portraitQualityHint && <StudioTag>{portraitQualityHint}</StudioTag>}
           <StudioSegmented<AvatarTab>
             value={tab}
             onChange={setTab}

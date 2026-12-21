@@ -1197,6 +1197,96 @@ export function CanvasStudioPage() {
     }
   }
 
+  const renderPosterToSize = async (
+    baseDrawable: CanvasImageSource | null,
+    logoDrawables: Map<string, CanvasImageSource>,
+    sortedLayers: PosterLayer[],
+    targetW: number,
+    targetH: number,
+    nodeId: string,
+  ) => {
+    const sx = targetW / 1280
+    const sy = targetH / 720
+    const fontScale = Math.min(sx, sy)
+    const offscreen = document.createElement('canvas')
+    offscreen.width = targetW
+    offscreen.height = targetH
+    const ctx = offscreen.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = '#0f172a'
+    ctx.fillRect(0, 0, offscreen.width, offscreen.height)
+    if (baseDrawable) {
+      ctx.drawImage(baseDrawable, 0, 0, offscreen.width, offscreen.height)
+    }
+    for (const layer of sortedLayers) {
+      if (layer.hidden) continue
+      ctx.save()
+      ctx.globalAlpha = layer.opacity === undefined ? 1 : Math.max(0, Math.min(1, layer.opacity))
+      if (layer.kind === 'logo') {
+        const img = logoDrawables.get(layer.id)
+        if (img) {
+          ctx.drawImage(
+            img,
+            (layer.x || 48) * sx,
+            (layer.y || 48) * sy,
+            (layer.width > 0 ? layer.width : 160) * sx,
+            (layer.height > 0 ? layer.height : 64) * sy,
+          )
+        }
+      } else if (layer.kind === 'shape') {
+        ctx.fillStyle = layer.color || 'rgba(15, 23, 42, 0.72)'
+        ctx.fillRect(
+          (layer.x || 40) * sx,
+          (layer.y || 40) * sy,
+          (layer.width || 240) * sx,
+          (layer.height || 80) * sy,
+        )
+      } else if (layer.text) {
+        const fs = Math.max(10, Math.round((layer.font_size || 28) * fontScale))
+        ctx.fillStyle = layer.color || '#ffffff'
+        ctx.font = `600 ${fs}px sans-serif`
+        ctx.fillText(layer.text, (layer.x || 48) * sx, (layer.y || 48) * sy + fs)
+      }
+      ctx.restore()
+    }
+    const dataUrl = offscreen.toDataURL('image/png')
+    if (dataUrl) {
+      downloadDataUrl(dataUrl, `poster-${nodeId}-${targetW}x${targetH}.png`)
+    }
+  }
+
+  const handleExportMultiSizePosters = async () => {
+    if (!editingPosterNode) return
+    setPosterModalError(null)
+    setExportingPng(true)
+    try {
+      const sortedLayers = [...draftLayers].sort((a, b) => a.z_index - b.z_index)
+      const baseDrawable = draftPosterBaseUrl.trim() ? await loadPosterDrawable(draftPosterBaseUrl.trim()) : null
+      const logoDrawables = new Map<string, CanvasImageSource>()
+      for (const layer of sortedLayers) {
+        if (layer.kind === 'logo' && !layer.hidden) {
+          if (!layer.asset_url || !layer.asset_url.trim()) {
+            throw new Error(t('存在未填写图片地址的 Logo 图层，请补充有效素材或移除该图层'))
+          }
+          logoDrawables.set(layer.id, await loadPosterDrawable(layer.asset_url))
+        }
+      }
+      const sizes: Array<[number, number]> = [
+        [1920, 1080],
+        [1080, 1920],
+        [1080, 1080],
+      ]
+      for (const [w, h] of sizes) {
+        await renderPosterToSize(baseDrawable, logoDrawables, sortedLayers, w, h, editingPosterNode.id)
+      }
+      setNotice(t('已导出横版、竖版、方图 3 套海报 PNG'))
+    } catch (err) {
+      setPosterModalError(err)
+    } finally {
+      setExportingPng(false)
+    }
+  }
+
   const handleDownloadPosterPng = async () => {
     if (!editingPosterNode) return
     setPosterModalError(null)
@@ -1239,52 +1329,7 @@ export function CanvasStudioPage() {
       const scale = Math.max(1, Math.min(3, Number(posterExportScale) || 1))
       const targetW = Math.max(64, Math.min(4096, Math.round(baseW * scale)))
       const targetH = Math.max(64, Math.min(4096, Math.round(baseH * scale)))
-      const sx = targetW / 1280
-      const sy = targetH / 720
-      const fontScale = Math.min(sx, sy)
-
-      const offscreen = document.createElement('canvas')
-      offscreen.width = targetW
-      offscreen.height = targetH
-      const ctx = offscreen.getContext('2d')
-      if (ctx) {
-        ctx.fillStyle = '#0f172a'
-        ctx.fillRect(0, 0, offscreen.width, offscreen.height)
-        if (baseDrawable) {
-          ctx.drawImage(baseDrawable, 0, 0, offscreen.width, offscreen.height)
-        }
-        for (const layer of sortedLayers) {
-          if (layer.kind === 'logo') {
-            const img = logoDrawables.get(layer.id)
-            if (img) {
-              ctx.drawImage(
-                img,
-                (layer.x || 48) * sx,
-                (layer.y || 48) * sy,
-                (layer.width > 0 ? layer.width : 160) * sx,
-                (layer.height > 0 ? layer.height : 64) * sy,
-              )
-            }
-          } else if (layer.kind === 'shape') {
-            ctx.fillStyle = layer.color || 'rgba(15, 23, 42, 0.72)'
-            ctx.fillRect(
-              (layer.x || 40) * sx,
-              (layer.y || 40) * sy,
-              (layer.width || 240) * sx,
-              (layer.height || 80) * sy,
-            )
-          } else if (layer.text) {
-            const fs = Math.max(10, Math.round((layer.font_size || 28) * fontScale))
-            ctx.fillStyle = layer.color || '#ffffff'
-            ctx.font = `600 ${fs}px sans-serif`
-            ctx.fillText(layer.text, (layer.x || 48) * sx, (layer.y || 48) * sy + fs)
-          }
-        }
-        const dataUrl = offscreen.toDataURL('image/png')
-        if (dataUrl) {
-          downloadDataUrl(dataUrl, `poster-${editingPosterNode.id}-${targetW}x${targetH}.png`)
-        }
-      }
+      await renderPosterToSize(baseDrawable, logoDrawables, sortedLayers, targetW, targetH, editingPosterNode.id)
       setNotice(`${t('已导出合成海报 PNG')}: poster-${editingPosterNode.id}-${targetW}x${targetH}.png`)
     } catch (err) {
       setPosterModalError(err)
@@ -1619,7 +1664,7 @@ export function CanvasStudioPage() {
                 key={layer.id}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '76px 1fr 90px 100px auto',
+                  gridTemplateColumns: '76px 1fr 90px 100px auto 64px auto',
                   gap: 8,
                   alignItems: 'center',
                 }}
@@ -1678,6 +1723,33 @@ export function CanvasStudioPage() {
                     )
                   }
                 />
+                <StudioButton
+                  size="small"
+                  variant={layer.hidden ? 'default' : 'text'}
+                  onClick={() =>
+                    setDraftLayers((prev) =>
+                      prev.map((item) => (item.id === layer.id ? { ...item, hidden: !item.hidden } : item)),
+                    )
+                  }
+                >
+                  {layer.hidden ? t('显示') : t('隐藏')}
+                </StudioButton>
+                <div style={{ width: 64 }}>
+                  <StudioInput
+                    type="number"
+                    aria-label={`${t('透明度')} ${index + 1}`}
+                    value={String(layer.opacity ?? 1)}
+                    onChange={(val) =>
+                      setDraftLayers((prev) =>
+                        prev.map((item) =>
+                          item.id === layer.id
+                            ? { ...item, opacity: Math.max(0, Math.min(1, Number(val))) }
+                            : item,
+                        ),
+                      )
+                    }
+                  />
+                </div>
                 <StudioButton
                   size="small"
                   variant="danger"
@@ -1783,6 +1855,9 @@ export function CanvasStudioPage() {
                     ]}
                   />
                 </div>
+                <StudioButton onClick={() => void handleExportMultiSizePosters()} loading={exportingPng}>
+                  {t('多尺寸导出')}
+                </StudioButton>
                 <StudioButton onClick={() => void handleDownloadPosterPng()} loading={exportingPng}>
                   {t('下载合成 PNG')}
                 </StudioButton>

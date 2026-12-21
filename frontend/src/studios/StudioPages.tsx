@@ -15,7 +15,7 @@ interface WorkbenchMeta {
 }
 
 const WORKBENCH_META: Record<
-  Exclude<StudioDomainNavItem['id'], 'home' | 'connectors'>,
+  Exclude<StudioDomainNavItem['id'], 'home' | 'connectors' | 'copywriting'>,
   WorkbenchMeta
 > = {
   image: {
@@ -59,8 +59,8 @@ export function StudioHomePage() {
     (
       item,
     ): item is StudioDomainNavItem & {
-      id: Exclude<StudioDomainNavItem['id'], 'home' | 'connectors'>
-    } => item.id !== 'home' && item.id !== 'connectors',
+      id: Exclude<StudioDomainNavItem['id'], 'home' | 'connectors' | 'copywriting'>
+    } => item.id !== 'home' && item.id !== 'connectors' && item.id !== 'copywriting',
   )
 
   return (

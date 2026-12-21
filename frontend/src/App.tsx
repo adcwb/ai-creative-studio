@@ -30,6 +30,7 @@ import { AvatarStudioPage } from './studios/avatar/AvatarStudioPage'
 import { ObsCleanStagePage } from './studios/avatar/ObsCleanStagePage'
 import { CanvasStudioPage } from './studios/canvas/CanvasStudioPage'
 import { ConnectorsStudioPage } from './studios/connectors/ConnectorsStudioPage'
+import { CopywritingStudioPage } from './studios/copywriting/CopywritingStudioPage'
 import { DramaStudioPage } from './studios/drama/DramaStudioPage'
 import { EditorStudioPage } from './studios/editor/EditorStudioPage'
 import { ImageStudioPage } from './studios/image/ImageStudioPage'
@@ -157,6 +158,14 @@ const router = createBrowserRouter([
                 element: (
                   <StudioRouteGuard domain="audio">
                     <AudioStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'copywriting',
+                element: (
+                  <StudioRouteGuard domain="copywriting">
+                    <CopywritingStudioPage />
                   </StudioRouteGuard>
                 ),
               },

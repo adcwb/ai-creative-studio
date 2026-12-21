@@ -459,7 +459,7 @@ func buildLiveTaskExecutorWithDeps(
 			return executeEditorRenderMP4(ctx, httpClient, blobStore, blobBackend, editorStore, task, extra)
 		}
 		if task.SlotCode == "audio.sfx_generate" {
-			return executeSoundFXGenerate(ctx, blobStore, blobBackend, task, extra)
+			return executeSoundFXGenerate(ctx, resolver, httpClient, blobStore, blobBackend, task, extra)
 		}
 		if resolver == nil {
 			return nil, 0, nil

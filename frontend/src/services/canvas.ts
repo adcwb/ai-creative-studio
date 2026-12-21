@@ -40,6 +40,8 @@ export interface PosterLayer {
   color?: string
   letter_spacing?: number
   line_height?: number
+  opacity?: number
+  hidden?: boolean
   locked: boolean
   z_index: number
 }
