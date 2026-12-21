@@ -58,6 +58,8 @@ type TranscriptSegment struct {
 }
 
 type Transcript struct {
+	TaskID             string              `json:"task_id,omitempty"`
+	ErrorMessage       string              `json:"error_message,omitempty"`
 	ID                 string              `json:"id"`
 	WorkspaceID        string              `json:"workspace_id"`
 	OwnerUserID        string              `json:"owner_user_id"`

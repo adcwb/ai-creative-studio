@@ -48,3 +48,14 @@ func TestValidateProjectDurationAndDuckingWindows(t *testing.T) {
 		t.Fatalf("unexpected ducking windows: %+v", windows)
 	}
 }
+
+func TestDuckingHonorsTrimAndVolumeKeys(t *testing.T) {
+	p := Project{Ducking: DefaultDucking(), Tracks: []TimelineTrack{{Kind: TrackVoice, Clips: []TimelineClip{
+		{StartMS: 500, DurationMS: 2000, TrimInMS: 200, TrimOutMS: 700, Keyframes: []KeyframeSpec{{Property: "volume", Value: 1.5}}},
+		{StartMS: 2500, DurationMS: 2000, Volume: 1, Keyframes: []KeyframeSpec{{Property: "volume", Value: 0}}},
+	}}}}
+	windows := ComputeBgmDuckingWindows(p)
+	if len(windows) != 1 || windows[0].StartMS != 380 || windows[0].EndMS != 1280 {
+		t.Fatalf("unexpected ducking windows: %+v", windows)
+	}
+}

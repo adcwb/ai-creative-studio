@@ -1,9 +1,9 @@
 import { ApiError, baseURL, request } from '../api'
 
-export type TrackKind = 'video' | 'voice' | 'bgm' | 'subtitle'
+export type TrackKind = 'video' | 'voice' | 'bgm' | 'sfx' | 'subtitle'
 
 export interface TransitionSpec {
-  kind: 'none' | 'cross_dissolve' | 'fade_black'
+  kind: 'none' | 'cross_dissolve' | 'fade_black' | 'wipe'
   duration_ms: number
 }
 
@@ -130,11 +130,14 @@ export function createEditorRoughCut(projectId: string): Promise<EditorProject> 
   })
 }
 
+export type SubtitleMode = 'burn' | 'embedded' | 'off'
+
 export async function triggerEditorRender(
   projectId: string,
+  subtitles: SubtitleMode = 'burn',
 ): Promise<{ task_id: string; project: EditorProject }> {
   return request<{ task_id: string; project: EditorProject }>(
-    `/editor/projects/${encodeURIComponent(projectId)}/render`,
+    `/editor/projects/${encodeURIComponent(projectId)}/render` + (subtitles === 'burn' ? '' : '?subtitles=' + subtitles),
     { method: 'POST' },
   )
 }

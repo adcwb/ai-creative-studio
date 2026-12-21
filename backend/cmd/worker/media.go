@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -32,13 +33,11 @@ import (
 )
 
 type dubbingProjectStore interface {
-	GetDubbingProject(ctx context.Context, id string) (*audio.DubbingProject, error)
-	UpdateDubbingProject(ctx context.Context, p audio.DubbingProject) (*audio.DubbingProject, error)
+	GetVoice(context.Context, string) (*audio.VoiceProfile, error)
 }
 
 type editorProjectStore interface {
 	GetProject(ctx context.Context, projectID string) (*editor.Project, error)
-	UpdateProject(ctx context.Context, p editor.Project) (*editor.Project, error)
 }
 
 func modelImageInput(ctx context.Context, store blob.Store, ref string) (string, error) {
@@ -142,6 +141,9 @@ func persistGeneratedMediaOnce(ctx context.Context, client *http.Client, store b
 		}
 	}
 	extension := extensions[ct]
+	if actual := http.DetectContentType(data); !strings.HasPrefix(actual, kind+"/") && !(kind == "audio" && (actual == "application/ogg" || (actual == "application/octet-stream" && len(data) > 1 && data[0] == 0xff && data[1]&0xe0 == 0xe0))) {
+		return blob.ObjectInfo{}, errors.New("媒体内容与预期格式不符")
+	}
 	if extension == "" || !strings.HasPrefix(ct, kind+"/") {
 		return blob.ObjectInfo{}, fmt.Errorf("媒体产物格式与预期不符: %s", ct)
 	}
@@ -173,6 +175,9 @@ func persistGeneratedMediaDataURI(ctx context.Context, store blob.Store, ws, id,
 	}
 	extensions := map[string]string{"video/mp4": ".mp4", "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wave": ".wav", "audio/wav": ".wav", "audio/ogg": ".ogg"}
 	extension := extensions[ct]
+	if actual := http.DetectContentType(data); !strings.HasPrefix(actual, kind+"/") && !(kind == "audio" && (actual == "application/ogg" || (actual == "application/octet-stream" && len(data) > 1 && data[0] == 0xff && data[1]&0xe0 == 0xe0))) {
+		return blob.ObjectInfo{}, errors.New("媒体内容与预期格式不符")
+	}
 	if extension == "" || !strings.HasPrefix(ct, kind+"/") {
 		return blob.ObjectInfo{}, fmt.Errorf("媒体产物格式与预期不符: %s", ct)
 	}
@@ -382,7 +387,9 @@ func materializeEditorMedia(ctx context.Context, client *http.Client, store blob
 		return "", err
 	}
 	defer f.Close()
-	if _, err := io.Copy(f, io.LimitReader(reader, 256<<20)); err != nil {
+	if n, err := io.Copy(f, io.LimitReader(reader, (256<<20)+1)); n > 256<<20 {
+		return "", errors.New("单段媒体超过 256 MiB")
+	} else if err != nil {
 		return "", err
 	}
 	return localPath, nil
@@ -411,34 +418,48 @@ func executeEditorRenderMP4(
 	}
 	proj, err := editorStore.GetProject(ctx, projectID)
 	if err != nil {
-		return nil, int(time.Since(started).Milliseconds()), err
+		return nil, 1, err
 	}
-
+	if proj.WorkspaceID != task.WorkspaceID {
+		return nil, 1, errors.New("渲染工程与任务不匹配")
+	}
+	if input, ok := extra["project"]; ok {
+		raw, e := json.Marshal(input)
+		var submitted editor.Project
+		if e != nil || json.Unmarshal(raw, &submitted) != nil || submitted.ID != projectID || submitted.WorkspaceID != task.WorkspaceID {
+			return nil, 1, errors.New("渲染参数无效")
+		}
+		proj = &submitted
+	}
 	workDir, err := os.MkdirTemp("", "studio-render-*")
 	if err != nil {
 		return nil, int(time.Since(started).Milliseconds()), err
 	}
 	defer os.RemoveAll(workDir)
 
+	sourceAudio := map[string]bool{}
 	localProj := *proj
 	localProj.Tracks = make([]editor.TimelineTrack, len(proj.Tracks))
 	for ti, tr := range proj.Tracks {
 		localTrack := tr
 		localTrack.Clips = make([]editor.TimelineClip, len(tr.Clips))
 		copy(localTrack.Clips, tr.Clips)
-		if tr.Kind != editor.TrackSubtitle {
+		if tr.Kind != editor.TrackSubtitle && !tr.Muted {
 			for ci := range localTrack.Clips {
 				clip := &localTrack.Clips[ci]
 				if strings.TrimSpace(clip.MediaURL) == "" {
 					continue
 				}
-				localPath, dlErr := materializeEditorMedia(ctx, httpClient, blobStore, workDir, clip.ID, clip.MediaURL)
+				localPath, dlErr := materializeEditorMedia(ctx, httpClient, blobStore, workDir, fmt.Sprintf("input_%d_%d", ti, ci), clip.MediaURL)
 				if dlErr != nil {
-					if tr.Kind == editor.TrackVideo {
-						return nil, int(time.Since(started).Milliseconds()), fmt.Errorf("准备视频片段 %q 失败: %w", clip.Label, dlErr)
+					return nil, 1, fmt.Errorf("准备片段 %q 失败: %w", clip.Label, dlErr)
+				}
+				if tr.Kind == editor.TrackVideo {
+					info, e := ffmpeg.Probe(ctx, localPath)
+					if e != nil {
+						return nil, 1, e
 					}
-					clip.MediaURL = ""
-					continue
+					sourceAudio[localPath] = info.AudioCodec != ""
 				}
 				clip.MediaURL = localPath
 			}
@@ -447,7 +468,8 @@ func executeEditorRenderMP4(
 	}
 
 	outputPath := filepath.Join(workDir, "render.mp4")
-	plan, err := ffmpeg.BuildRenderPlan(localProj, outputPath)
+	subtitleMode, _ := extra["subtitles"].(string)
+	plan, err := ffmpeg.BuildTimeline(localProj, outputPath, sourceAudio, subtitleMode)
 	if err != nil {
 		return nil, int(time.Since(started).Milliseconds()), err
 	}
@@ -455,7 +477,23 @@ func executeEditorRenderMP4(
 	if err != nil {
 		return nil, int(time.Since(started).Milliseconds()), errors.New("渲染节点未安装 ffmpeg，无法合成 MP4 成片")
 	}
+	if plan.Subtitles != "" {
+		if err := os.WriteFile(filepath.Join(workDir, "timeline.ass"), []byte(plan.Subtitles), 0600); err != nil {
+			return nil, 1, err
+		}
+	}
+	// Keep a large filter graph out of the platform command-line size limit.
+	if err = os.WriteFile(filepath.Join(workDir, "timeline.filters"), []byte(plan.FilterComplex), 0600); err != nil {
+		return nil, 1, err
+	}
+	for i, arg := range plan.Args {
+		if arg == "-filter_complex" {
+			plan.Args[i], plan.Args[i+1] = "-filter_complex_script", "timeline.filters"
+			break
+		}
+	}
 	cmd := exec.CommandContext(ctx, ffmpegBin, plan.Args...)
+	cmd.Dir = workDir
 	outBytes, err := cmd.CombinedOutput()
 	if err != nil {
 		snippet := strings.TrimSpace(string(outBytes))
@@ -465,22 +503,30 @@ func executeEditorRenderMP4(
 		return nil, int(time.Since(started).Milliseconds()), fmt.Errorf("ffmpeg 渲染失败: %w (%s)", err, snippet)
 	}
 
+	probe, err := ffmpeg.Probe(ctx, outputPath)
+	if err != nil {
+		return nil, 1, err
+	}
+	// Intentional rests and black frames are valid edits. Surface them as diagnostics.
+	probe.BlackIntervals = bytes.Count(outBytes, []byte("black_start:"))
+	probe.SilenceIntervals = bytes.Count(outBytes, []byte("silence_start:"))
+	if subtitleMode == "embedded" && plan.Subtitles != "" && probe.SubtitleCodec != "mov_text" {
+		return nil, 1, errors.New("成片缺少独立字幕流")
+	}
+	if err = ffmpeg.ValidateProbeSummary(probe, localProj); err != nil {
+		return nil, 1, fmt.Errorf("成片质检失败: %w", err)
+	}
 	f, err := os.Open(outputPath)
 	if err != nil {
 		return nil, int(time.Since(started).Milliseconds()), err
 	}
 	defer f.Close()
-	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "render") + ".mp4"
+	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "render") + fmt.Sprintf("-%d.mp4", task.Attempt)
 	info, err := blobStore.PutStream(ctx, key, f, "video/mp4")
 	if err != nil {
 		return nil, int(time.Since(started).Milliseconds()), err
 	}
 	storedURL := "/api/v1/media/" + info.Key
-	proj.LastRenderTaskID = task.ID
-	proj.LastRenderURL = storedURL
-	proj.UpdatedAt = time.Now().UTC()
-	_, _ = editorStore.UpdateProject(ctx, *proj)
-
 	latencyMS := int(time.Since(started).Milliseconds())
 	if latencyMS <= 0 {
 		latencyMS = 1
@@ -490,6 +536,7 @@ func executeEditorRenderMP4(
 		"output_url":      storedURL,
 		"slot_code":       task.SlotCode,
 		"mode":            "ffmpeg_mp4",
+		"probe":           probe,
 		"storage_backend": blobBackend,
 		"storage_key":     info.Key,
 		"size_bytes":      info.SizeBytes,
@@ -502,8 +549,8 @@ func synthesizeProceduralWAV(kind, style, prompt string, durationSec float64) []
 	if durationSec < 2 {
 		durationSec = 2
 	}
-	if durationSec > 15 {
-		durationSec = 15
+	if durationSec > 30 {
+		durationSec = 30
 	}
 	numSamples := int(float64(sampleRate) * durationSec)
 	dataSize := numSamples * channels * 2
@@ -553,7 +600,7 @@ func synthesizeProceduralWAV(kind, style, prompt string, durationSec float64) []
 		var left, right float64
 		if kind == "sfx" {
 			decay := math.Exp(-t * 1.4)
-			f0 := freqs[int(seed)%len(freqs)]
+			f0 := freqs[int(seed%uint32(len(freqs)))]
 			sweep := f0 * (1.0 + 0.6*math.Exp(-t*4.0))
 			left = math.Sin(2*math.Pi*sweep*t) * decay * 0.45
 			right = math.Sin(2*math.Pi*(sweep*1.015)*t+0.4) * decay * 0.45
@@ -591,11 +638,11 @@ func executeSoundFXGenerate(
 	kind, _ := extra["kind"].(string)
 	style, _ := extra["style"].(string)
 	durationSec, _ := extra["duration_sec"].(float64)
-	if durationSec <= 0 {
-		durationSec = 5
+	if (kind != "bgm" && kind != "sfx") || durationSec < 2 || durationSec > 30 {
+		return nil, 1, errors.New("请指定本地音频类型和 2 至 30 秒的时长")
 	}
 	wavBytes := synthesizeProceduralWAV(kind, style, req.Prompt, durationSec)
-	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "sfx") + ".wav"
+	key := "outputs/" + safePathSegment(task.WorkspaceID, "ws_default") + "/" + safePathSegment(task.ID, "sfx") + fmt.Sprintf("-%d.wav", task.Attempt)
 	info, err := blobStore.PutStream(ctx, key, bytes.NewReader(wavBytes), "audio/wav")
 	if err != nil {
 		return nil, int(time.Since(started).Milliseconds()), err

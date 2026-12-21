@@ -35,7 +35,7 @@ import {
   type VoiceScope,
 } from '../../services/audio'
 import { createLibraryAsset } from '../../services/assets'
-import { getTask, listPublicSlots, type ResolvedSlotView } from '../../services/catalog'
+import { getTask, onTaskRetried, retryTask, listPublicSlots, type ResolvedSlotView } from '../../services/catalog'
 import {
   createEditorProject,
   listEditorProjects,
@@ -271,6 +271,7 @@ export function AudioStudioPage() {
     setError(null)
     try {
       const res = await synthesizeDubbingLine(selectedDubbingId, lineId)
+      setLineTaskErrors((prev) => ({ ...prev, [lineId]: '' }))
       setDubbingProjects((prev) => prev.map((p) => (p.id === res.project.id ? res.project : p)))
       setDraftLines(res.project.lines_json ?? [])
     } catch (err) {
@@ -295,7 +296,8 @@ export function AudioStudioPage() {
         if (!taskId || cancelled) continue
         try {
           const task = await getTask(taskId)
-          if (cancelled || !task || !task.status) {
+          if (cancelled) return
+          if (!task || !task.status) {
             setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
             continue
           }
@@ -523,16 +525,16 @@ export function AudioStudioPage() {
         })
       }
       const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
-      const targetKind: TimelineTrack['kind'] = item.kind === 'bgm' ? 'bgm' : 'voice'
+      const targetKind: TimelineTrack['kind'] = item.kind === 'bgm' ? 'bgm' : 'sfx'
       const hasTrack = currentTracks.some((tr) => tr.kind === targetKind)
       const baseTracks: TimelineTrack[] = hasTrack
         ? currentTracks
         : [
             ...currentTracks,
             {
-              id: targetKind === 'bgm' ? 'tr_bgm' : 'tr_voice',
+              id: targetKind === 'bgm' ? 'tr_bgm' : 'tr_sfx',
               kind: targetKind,
-              name: targetKind === 'bgm' ? t('背景音乐轨') : t('配音轨'),
+              name: targetKind === 'bgm' ? t('背景音乐轨') : t('音效轨'),
               muted: false,
               clips: [],
             },
@@ -756,6 +758,58 @@ export function AudioStudioPage() {
       setError(err)
     } finally {
       setPushingLineId(null)
+    }
+  }
+
+  useEffect(() => onTaskRetried((task) => {
+    if (task.workspace_id !== workspaceId) return
+    if (task.slot_code === 'audio.asr_transcribe') {
+      setTranscripts((prev) => prev.map((item) => item.task_id === task.id
+        ? { ...item, status: 'queued', error_message: '' } : item))
+    }
+    const line = draftLines.find((item) => item.output_task_id === task.id)
+    if (line) {
+      setResolvedTaskIds((prev) => ({ ...prev, [task.id]: false }))
+      setLineTaskErrors((prev) => ({ ...prev, [line.id]: '' }))
+    }
+  }), [draftLines, workspaceId])
+
+  const selectedTranscript = transcripts.find((item) => item.id === selectedTranscriptId)
+  const pendingTranscript = selectedTranscript?.status === 'queued' || selectedTranscript?.status === 'processing'
+  const canUseTranscript = selectedTranscript?.status === 'ready' && draftSegments.length > 0
+  useEffect(() => {
+    if (!pendingTranscript) return
+    let stopped = false
+    let timer: number
+    const poll = async () => {
+      try {
+        const list = await listTranscripts(workspaceId)
+        if (stopped) return
+        const current = list.find((item) => item.id === selectedTranscriptId)
+        if (current) {
+          setTranscripts(list)
+          if (current.status === 'ready') setDraftSegments(current.segments_json ?? [])
+          if (current.status === 'ready' || current.status === 'failed') return
+        }
+      } catch (err) {
+        if (!stopped) setError(err)
+      }
+      if (!stopped) timer = window.setTimeout(poll, 2500)
+    }
+    timer = window.setTimeout(poll, 1500)
+    return () => { stopped = true; window.clearTimeout(timer) }
+  }, [pendingTranscript, selectedTranscriptId, workspaceId])
+
+  const retryTranscript = async () => {
+    if (!selectedTranscript?.task_id) return
+    setBusy(true)
+    setError(null)
+    try {
+      await retryTask(selectedTranscript.task_id)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1303,7 +1357,7 @@ export function AudioStudioPage() {
 
       {tab === 'sfx' && (
         <div className="studio-audio-grid">
-          <StudioCard title={t('BGM 与环境音效生成')} eyebrow={t('声音合成')}>
+          <StudioCard title={t('BGM 与环境音效生成')} eyebrow={t('本地合成')}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <StudioField label={t('生成类型')}>
                 {(props) => (
@@ -1348,14 +1402,15 @@ export function AudioStudioPage() {
                   />
                 )}
               </StudioField>
-              <StudioField label={t('氛围与声音描述')} required>
+              <small>{t('按风格和时长合成音频，文字仅用于改变旋律或音调。')}</small>
+              <StudioField label={t('变化关键词')} required>
                 {(props) => (
                   <StudioTextArea
                     {...props}
                     rows={3}
                     value={sfxPrompt}
                     onChange={setSfxPrompt}
-                    placeholder={t('例如：春分雨夜古琴与细雨声，舒缓神秘氛围')}
+                    placeholder={t('变化关键词')}
                   />
                 )}
               </StudioField>
@@ -1374,7 +1429,7 @@ export function AudioStudioPage() {
             {sfxItems.length === 0 ? (
               <StudioEmpty
                 title={t('暂无生成记录')}
-                description={t('在左侧选择背景音乐或环境音效风格并提交生成，可直接试听、入库或推入剪辑台 BGM 轨')}
+                description={t('选择风格和时长后合成音频，可试听、入库或送入对应的背景音乐轨或音效轨')}
               />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1626,21 +1681,21 @@ export function AudioStudioPage() {
               <div style={{ display: 'flex', gap: 8 }}>
                 <StudioButton
                   size="small"
-                  disabled={!selectedTranscriptId}
+                  disabled={!canUseTranscript}
                   onClick={() => void handleExportSubtitles('srt')}
                 >
                   {`${t('导出')} SRT`}
                 </StudioButton>
                 <StudioButton
                   size="small"
-                  disabled={!selectedTranscriptId}
+                  disabled={!canUseTranscript}
                   onClick={() => void handleExportSubtitles('vtt')}
                 >
                   {`${t('导出')} VTT`}
                 </StudioButton>
                 <StudioButton
                   size="small"
-                  disabled={!selectedTranscriptId || draftSegments.length === 0}
+                  disabled={!canUseTranscript}
                   loading={pushingAsr}
                   onClick={() => void handlePushTranscriptToEditor()}
                 >
@@ -1649,7 +1704,7 @@ export function AudioStudioPage() {
                 <StudioButton
                   size="small"
                   variant="primary"
-                  disabled={!selectedTranscriptId}
+                  disabled={!canUseTranscript}
                   loading={busy}
                   onClick={() => void handleSaveTranscriptSegments()}
                 >
@@ -1658,7 +1713,45 @@ export function AudioStudioPage() {
               </div>
             }
           >
-            {!selectedTranscriptId ? (
+            {pendingTranscript ? (
+              <div
+                role="status"
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 8,
+                  border: '1px solid var(--studio-hairline)',
+                  color: 'var(--studio-muted)',
+                  fontSize: 13,
+                }}
+              >
+                {selectedTranscript?.status === 'queued' ? t('排队中') : t('处理中')}
+              </div>
+            ) : selectedTranscript?.status === 'failed' ? (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: '1px solid var(--studio-hairline)',
+                  color: 'var(--studio-danger)',
+                  fontSize: 13,
+                }}
+              >
+                <span>{selectedTranscript.error_message || t('转写失败')}</span>
+                {selectedTranscript.task_id && (
+                  <StudioButton size="small" loading={busy} onClick={() => void retryTranscript()}>
+                    {t('重试')}
+                  </StudioButton>
+                )}
+              </div>
+            ) : selectedTranscript && !draftSegments.length ? (
+              <StudioEmpty title={t('未识别到人声')} />
+            ) : !selectedTranscriptId ? (
               <StudioEmpty title={t('暂无听写记录')} description={t('在左侧提交音视频地址即可生成带字级时间戳与说话人标记的字幕稿')} />
             ) : (
               <div

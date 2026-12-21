@@ -39,11 +39,12 @@ class FunASRWorker:
     """Clean-room FunASR worker returning monotonic word timestamps & speaker tags."""
 
     def __init__(self, weights_loaded: bool = False) -> None:
-        self.weights_loaded = weights_loaded
+        self.weights_loaded = False  # A flag alone cannot load an inference backend.
 
     def health(self) -> dict:
         return {
-            "status": "online",
+            "status": "unavailable",
+            "mode": "loopback_contract",
             "engine": "funasr",
             "license": "MIT/Apache-2.0",
             "weights_loaded": self.weights_loaded,
@@ -86,5 +87,5 @@ class FunASRWorker:
             "diarization_enabled": diarization_enabled,
             "hotwords_applied": hotwords or [],
             "segments": [seg.to_dict()],
-            "mode": "funasr_live" if self.weights_loaded else "loopback_contract",
+            "mode": "loopback_contract",
         }

@@ -7,11 +7,12 @@ class MuseTalkWorker:
     """Clean-room MuseTalk 1.5 worker adapter using MediaPipe face landmark alignment."""
 
     def __init__(self, weights_loaded: bool = False) -> None:
-        self.weights_loaded = weights_loaded
+        self.weights_loaded = False  # A flag alone cannot load an inference backend.
 
     def health(self) -> dict:
         return {
-            "status": "online",
+            "status": "unavailable",
+            "mode": "loopback_contract",
             "engine": "musetalk_1_5",
             "face_detector": "mediapipe_face_mesh",
             "license": "MIT / Apache-2.0",
@@ -31,7 +32,7 @@ class MuseTalkWorker:
             raise ValueError("base_video_url is required for MuseTalk base-video lip-sync")
         if not audio_url.strip():
             raise ValueError("audio_url is required")
-        mode = "musetalk_live" if self.weights_loaded else "loopback_contract"
+        mode = "loopback_contract"
         return {
             "engine": "musetalk_1_5",
             "face_detector": "mediapipe_face_mesh",

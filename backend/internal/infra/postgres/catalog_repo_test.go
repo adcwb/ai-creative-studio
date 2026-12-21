@@ -98,3 +98,41 @@ type testSeqIDGen struct{}
 func (testSeqIDGen) NewToken() (string, error) {
 	return time.Now().UTC().Format("20060102150405.000000"), nil
 }
+
+func TestRenderPublishPreservesEditsAndRejectsLateCompletion(t *testing.T) {
+	dsn := os.Getenv("STUDIO_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires PostgreSQL test database")
+	}
+	ctx := context.Background()
+	pool, err := OpenPool(ctx, dsn, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `
+ INSERT INTO editor_projects(id,workspace_id,owner_user_id,dept_id,title) VALUES ('test-render','test','user','dept','Test');
+ INSERT INTO ai_tasks(id,idempotency_key,user_id,dept_id,workspace_id,slot_code,payload_json)
+ VALUES ('render-first','render-first','user','dept','test','editor.render_mp4','{"extra":{"project_id":"test-render"}}');
+ UPDATE editor_projects SET tracks_json='[{"id":"edited"}]' WHERE id='test-render';
+ INSERT INTO ai_tasks(id,idempotency_key,user_id,dept_id,workspace_id,slot_code,payload_json)
+ VALUES ('render-next','render-next','user','dept','test','editor.render_mp4','{"extra":{"project_id":"test-render"}}');
+ UPDATE ai_tasks SET status='succeeded',result_json='{"media_url":"next.mp4"}' WHERE id='render-next';
+ UPDATE ai_tasks SET status='succeeded',result_json='{"media_url":"first.mp4"}' WHERE id='render-first';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var track, url string
+	err = tx.QueryRow(ctx, `SELECT tracks_json->0->>'id', last_render_url FROM editor_projects WHERE id='test-render'`).Scan(&track, &url)
+	if err != nil || track != "edited" || url != "next.mp4" {
+		t.Fatalf("track=%s, url=%s err=%v", track, url, err)
+	}
+}

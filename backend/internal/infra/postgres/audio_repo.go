@@ -170,7 +170,7 @@ UPDATE audio_dubbing_projects SET title=$1, lines_json=$2::jsonb, updated_at=$3 
 func (r *AudioRepo) ListTranscripts(ctx context.Context, workspaceID string) ([]audio.Transcript, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT id, workspace_id, owner_user_id, title, source_media_url, language, hotwords, diarization_enabled,
-       segments_json, status, created_at, updated_at
+       segments_json, status, task_id, error_message, created_at, updated_at
 FROM audio_transcripts WHERE workspace_id = $1 ORDER BY updated_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -192,7 +192,7 @@ func scanTranscript(row pgx.Row) (*audio.Transcript, error) {
 	var segsRaw []byte
 	if err := row.Scan(
 		&tr.ID, &tr.WorkspaceID, &tr.OwnerUserID, &tr.Title, &tr.SourceMediaURL, &tr.Language,
-		&tr.Hotwords, &tr.DiarizationEnabled, &segsRaw, &tr.Status, &tr.CreatedAt, &tr.UpdatedAt,
+		&tr.Hotwords, &tr.DiarizationEnabled, &segsRaw, &tr.Status, &tr.TaskID, &tr.ErrorMessage, &tr.CreatedAt, &tr.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func scanTranscript(row pgx.Row) (*audio.Transcript, error) {
 func (r *AudioRepo) GetTranscript(ctx context.Context, id string) (*audio.Transcript, error) {
 	row := r.pool.QueryRow(ctx, `
 SELECT id, workspace_id, owner_user_id, title, source_media_url, language, hotwords, diarization_enabled,
-       segments_json, status, created_at, updated_at
+       segments_json, status, task_id, error_message, created_at, updated_at
 FROM audio_transcripts WHERE id = $1`, id)
 	tr, err := scanTranscript(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -219,16 +219,24 @@ FROM audio_transcripts WHERE id = $1`, id)
 }
 
 func (r *AudioRepo) CreateTranscript(ctx context.Context, tr audio.Transcript) (*audio.Transcript, error) {
-	segsRaw, _ := json.Marshal(tr.Segments)
-	_, err := r.pool.Exec(ctx, `
-INSERT INTO audio_transcripts (
-    id, workspace_id, owner_user_id, title, source_media_url, language, hotwords,
-    diarization_enabled, segments_json, status, created_at, updated_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12)`,
-		tr.ID, tr.WorkspaceID, tr.OwnerUserID, tr.Title, tr.SourceMediaURL, tr.Language, tr.Hotwords,
-		tr.DiarizationEnabled, string(segsRaw), tr.Status, tr.CreatedAt, tr.UpdatedAt,
-	)
+	// Lock the task through insertion so even a fast completion cannot miss its transcript.
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO audio_transcripts
+(id,workspace_id,owner_user_id,title,source_media_url,language,hotwords,diarization_enabled,
+segments_json,status,task_id,error_message,created_at,updated_at)
+SELECT $1,$2,$3,$4,$5,$6,$7,$8,
+ COALESCE(result_json->'segments','[]'::jsonb),
+ CASE WHEN status='succeeded' THEN 'ready' WHEN status IN ('cancelled','failed') THEN 'failed'
+      WHEN status='queued' THEN 'queued' ELSE 'processing' END,
+ id,error_message,$10,$11 FROM ai_tasks WHERE id=$9 AND workspace_id=$2 FOR UPDATE`, tr.ID, tr.WorkspaceID, tr.OwnerUserID, tr.Title, tr.SourceMediaURL, tr.Language, tr.Hotwords, tr.DiarizationEnabled, tr.TaskID, tr.CreatedAt, tr.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return r.GetTranscript(ctx, tr.ID)
@@ -237,7 +245,7 @@ INSERT INTO audio_transcripts (
 func (r *AudioRepo) UpdateTranscriptSegments(ctx context.Context, id string, segs []audio.TranscriptSegment) (*audio.Transcript, error) {
 	segsRaw, _ := json.Marshal(segs)
 	tag, err := r.pool.Exec(ctx, `
-UPDATE audio_transcripts SET segments_json=$1::jsonb, updated_at=$2 WHERE id=$3`,
+UPDATE audio_transcripts SET segments_json=$1::jsonb, updated_at=$2 WHERE id=$3 AND status='ready'`,
 		string(segsRaw), time.Now().UTC(), id,
 	)
 	if err != nil {

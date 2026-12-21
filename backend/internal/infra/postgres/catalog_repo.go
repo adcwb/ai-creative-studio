@@ -601,6 +601,23 @@ WHERE id=$2 AND ($3 OR user_id=$4) AND status IN ('queued','leased','running')`,
 	return r.GetTask(ctx, taskID)
 }
 
+func (r *CatalogRepo) RetryTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE ai_tasks
+SET status='queued', error_code='', error_message='', result_json=NULL,
+    completed_at=NULL, updated_at=$1, max_attempts=GREATEST(max_attempts,attempt+1)
+WHERE id=$2 AND ($3 OR user_id=$4) AND status IN ('failed','cancelled')`,
+		time.Now().UTC(), taskID, isAdmin, userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, catalog.ErrConflict("retry_unavailable", "仅失败或已取消的任务可重试")
+	}
+	return r.GetTask(ctx, taskID)
+}
+
 func (r *CatalogRepo) DeleteTask(ctx context.Context, taskID, userID string, isAdmin bool) (*catalog.Task, error) {
 	task, err := r.GetTask(ctx, taskID)
 	if err != nil {

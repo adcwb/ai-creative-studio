@@ -250,6 +250,13 @@ func (s *mockCatalogStore) CancelTask(_ context.Context, id, _ string, _ bool) (
 	s.tasks[id] = t
 	return &t, nil
 }
+
+func (s *mockCatalogStore) RetryTask(_ context.Context, id, _ string, _ bool) (*catalog.Task, error) {
+	t := s.tasks[id]
+	t.Status = catalog.TaskQueued
+	s.tasks[id] = t
+	return &t, nil
+}
 func (s *mockCatalogStore) DeleteTask(_ context.Context, id, userID string, isAdmin bool) (*catalog.Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -943,6 +950,15 @@ func TestMediaStreamingAndDeleteTaskEndpoints(t *testing.T) {
 	wsRec := doReq(http.MethodGet, "/api/v1/tasks?workspace_id=ws_demo", "", sessionCookie, "")
 	if wsRec.Code != http.StatusOK || strings.Contains(wsRec.Body.String(), "tsk_other_ws") || !strings.Contains(wsRec.Body.String(), "tsk_media_1") {
 		t.Fatalf("expected workspace_id=ws_demo filtering, got %d %s", wsRec.Code, wsRec.Body.String())
+	}
+
+	catStore.tasks["tsk_retry"] = catalog.Task{
+		ID: "tsk_retry", UserID: sess.User.ID, WorkspaceID: "ws_demo", SlotCode: "canvas.image_fast", Status: catalog.TaskFailed,
+	}
+	retryRec := doReq(http.MethodPost, "/api/v1/tasks/tsk_retry/retry", "{}", sessionCookie, sess.CSRFToken)
+	var retried catalog.Task
+	if retryRec.Code != http.StatusOK || json.Unmarshal(retryRec.Body.Bytes(), &retried) != nil || retried.ID != "tsk_retry" || retried.Status != catalog.TaskQueued {
+		t.Fatalf("expected same task queued for retry, got %d %s", retryRec.Code, retryRec.Body.String())
 	}
 
 	// Delete task deletes DB record and removes S3/blob key

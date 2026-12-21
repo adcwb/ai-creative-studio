@@ -1039,6 +1039,16 @@ paths:
         "200":
           description: Cancelled task
 
+  /api/v1/tasks/{id}/retry:
+    post:
+      tags: [Tasks]
+      operationId: retryTask
+      security: [{ SessionCookie: [], CsrfHeader: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      responses:
+        "200":
+          description: Requeue a failed or cancelled task
+
   /api/v1/admin/ops/tasks:
     get:
       tags: [Tasks]
@@ -2403,9 +2413,13 @@ paths:
     post:
       tags: [Editor]
       operationId: triggerEditorRenderMP4
-      summary: Enqueue segmented FFmpeg 1080p-4K MP4 render task
+      summary: Render the submitted timeline as MP4
       security: [{ SessionCookie: [], CsrfHeader: [] }]
-      parameters: [{ $ref: "#/components/parameters/ResourceId" }]
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+        - name: subtitles
+          in: query
+          schema: { type: string, enum: [burn, embedded, off], default: burn }
       responses:
         "201":
           description: Queued MP4 render task
@@ -3247,6 +3261,7 @@ components:
       type: object
       required: [binding]
       properties:
+        async_supported: { type: boolean }
         binding:
           type: object
           additionalProperties: true
@@ -3428,7 +3443,9 @@ components:
         segments_json:
           type: array
           items: { $ref: "#/components/schemas/TranscriptSegment" }
-        status: { type: string }
+        status: { type: string, enum: [queued, processing, ready, failed] }
+        task_id: { type: string }
+        error_message: { type: string }
 
     DramaSeries:
       type: object

@@ -209,7 +209,7 @@ func handleTriggerEditorRender(svc *editorapp.Service) http.HandlerFunc {
 			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
 			return
 		}
-		taskID, proj, err := svc.TriggerRenderMP4(r.Context(), subj, r.PathValue("id"))
+		taskID, proj, err := svc.TriggerRenderMP4(r.Context(), subj, r.PathValue("id"), r.URL.Query().Get("subtitles"))
 		if err != nil {
 			writeEditorError(w, err)
 			return

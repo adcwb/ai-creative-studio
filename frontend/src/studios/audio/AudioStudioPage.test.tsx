@@ -154,7 +154,7 @@ describe('AudioStudioPage', () => {
                   ],
                 },
               ],
-              status: 'succeeded',
+              status: 'ready',
               created_at: '',
               updated_at: '',
             },

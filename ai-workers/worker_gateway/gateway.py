@@ -25,8 +25,10 @@ class WorkerGateway:
     def heartbeat_payload(self, active_leases: int = 0) -> dict:
         return {
             "node_code": self.node_code,
-            "status": "online",
-            "supported_engines": [
+            "status": "unavailable",
+            "mode": "loopback_contract",
+            "supported_engines": [],
+            "contract_engines": [
                 "cosyvoice_2",
                 "funasr",
                 "musetalk_1_5",

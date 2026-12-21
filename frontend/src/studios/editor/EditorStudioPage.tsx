@@ -13,7 +13,7 @@ import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import { listLibraryAssets, type LibraryAssetRecord } from '../../services/assets'
-import { getTask } from '../../services/catalog'
+import { onTaskRetried, getTask } from '../../services/catalog'
 import {
   createEditorProject,
   createEditorRoughCut,
@@ -28,12 +28,14 @@ import {
   type EditorStoryboardSource,
   type TimelineClip,
   type TimelineTrack,
+  type SubtitleMode,
   type TransitionSpec,
 } from '../../services/editor'
 import { useShellStore } from '../../stores/shell'
 import '../drama/drama.css'
 import { downloadBlob } from '../download'
 import {
+  keyed, timelineSrt,
   TimelinePreviewAudioEngine,
   computeTotalDurationMS,
   findActivePreviewAtTime,
@@ -121,11 +123,14 @@ export function EditorStudioPage() {
   const [clipTrimOutMs, setClipTrimOutMs] = useState('3000')
   const [clipVolume, setClipVolume] = useState('1')
   const [clipText, setClipText] = useState('')
+  const [subtitleMode, setSubtitleMode] = useState<SubtitleMode>('burn')
   const [clipTransitionKind, setClipTransitionKind] = useState<TransitionSpec['kind']>('none')
   const [clipTransitionMs, setClipTransitionMs] = useState('400')
 
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const videoPreviewRef = useRef<HTMLVideoElement | null>(null)
+  const videoPreviewRef = useRef(new Map<string, HTMLVideoElement>())
+  const [keyProperty, setKeyProperty] = useState('volume')
+  const [keyValue, setKeyValue] = useState('1')
+  const [newTrack, setNewTrack] = useState<TimelineTrack['kind']>('sfx')
   const audioEngineRef = useRef<TimelinePreviewAudioEngine | null>(null)
   const rulerRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<ActiveDragState | null>(null)
@@ -305,80 +310,34 @@ export function EditorStudioPage() {
     const engine = audioEngineRef.current
     if (playing) {
       engine.start()
-      engine.updateMix(preview, playheadMs)
+      engine.updateMix(preview, playheadMs, playbackRate)
     } else {
       engine.stop()
     }
-  }, [playheadMs, playing, preview])
+  }, [playbackRate, playheadMs, playing, preview])
 
   useEffect(() => {
-    const v = videoPreviewRef.current
-    const vClip = preview?.videoClip
-    if (!v || !vClip || !isRenderableMediaUrl(vClip.media_url) || isImageMediaUrl(vClip.media_url)) {
-      return
-    }
-    const clipTime = Math.max(0, (playheadMs - vClip.start_ms + (vClip.trim_in_ms ?? 0)) / 1000)
-    const targetSec = Number.isFinite(v.duration) ? Math.min(clipTime, Math.max(0, v.duration - 0.01)) : clipTime
-    v.volume = Math.max(0, Math.min(1, vClip.volume ?? 1))
-    v.playbackRate = playbackRate
-    const seekTolerance = playing ? 0.35 : 0.025
-    if (v.readyState >= 1 && Math.abs(v.currentTime - targetSec) > seekTolerance) {
-      try {
-        v.currentTime = targetSec
-      } catch {
-        // ignore seek before metadata
+    for (const clip of preview?.videos ?? []) {
+      const video = videoPreviewRef.current.get(clip.id)
+      if (!video) continue
+      const elapsed = playheadMs - clip.start_ms
+      const target = Math.max(0, (elapsed + clip.trim_in_ms) / 1000)
+      audioEngineRef.current?.setLevel(video, keyed(clip, 'volume', elapsed, clip.volume ?? 1))
+      video.playbackRate = playbackRate
+      if (video.readyState >= 1 && Math.abs(video.currentTime - target) > (playing ? 0.08 : 0.025)) {
+        video.currentTime = target
       }
+      if (playing && video.paused && !video.ended) void video.play().catch(() => {})
+      if (!playing && !video.paused) video.pause()
     }
-    if (playing && v.paused && (!v.ended || targetSec < v.duration)) {
-      void v.play().catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'NotAllowedError') v.muted = true
-      })
-    } else if (!playing && !v.paused) {
-      v.pause()
-    }
-  }, [playbackRate, playheadMs, playing, preview?.videoClip])
+  }, [playbackRate, playheadMs, playing, preview])
 
   useEffect(() => {
     return () => {
-      audioEngineRef.current?.stop()
+      audioEngineRef.current?.dispose()
+      audioEngineRef.current = null
     }
   }, [])
-
-  useEffect(() => {
-    const canvas = previewCanvasRef.current
-    if (!canvas || !activeProject) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    ctx.fillStyle = '#0b1220'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-    ctx.fillStyle = '#1e293b'
-    ctx.fillRect(20, 20, canvas.width - 40, canvas.height - 84)
-
-    if (!preview?.videoClip) {
-      ctx.fillStyle = '#94a3b8'
-      ctx.font = '14px sans-serif'
-      ctx.textAlign = 'center'
-      ctx.fillText('—', canvas.width / 2, 160)
-    }
-
-    if (preview?.subtitleClip?.text) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)'
-      ctx.fillRect(60, canvas.height - 108, canvas.width - 120, 34)
-      ctx.fillStyle = '#fde68a'
-      ctx.font = '15px sans-serif'
-      ctx.textAlign = 'center'
-      ctx.fillText(preview.subtitleClip.text, canvas.width / 2, canvas.height - 86)
-    }
-
-    ctx.textAlign = 'left'
-    ctx.fillStyle = '#334155'
-    ctx.fillRect(20, canvas.height - 46, canvas.width - 40, 20)
-    const gainWidth = Math.round((canvas.width - 40) * (preview?.bgmGain ?? 1))
-    ctx.fillStyle = preview?.ducked ? '#f59e0b' : '#10b981'
-    ctx.fillRect(20, canvas.height - 46, gainWidth, 20)
-  }, [activeProject, playheadMs, preview, totalMS])
 
   const syncInspectorFromClip = useCallback((trackId: string, clip: TimelineClip) => {
     setMediaDecodeError('')
@@ -390,6 +349,8 @@ export function EditorStudioPage() {
     setClipDurationMs(String(clip.duration_ms))
     setClipTrimInMs(String(clip.trim_in_ms ?? 0))
     setClipTrimOutMs(String(clip.trim_out_ms ?? clip.duration_ms))
+    setKeyProperty('volume')
+    setKeyValue(String(clip.volume ?? 1))
     setClipVolume(String(clip.volume ?? 1))
     setClipText(clip.text ?? '')
     setClipTransitionKind(clip.transition?.kind ?? 'none')
@@ -858,21 +819,29 @@ export function EditorStudioPage() {
     }
   }
 
-  const handleRenderMP4 = async () => {
+  useEffect(() => onTaskRetried((task) => {
+    if (task.id !== activeProject?.last_render_task_id) return
+    activeRenderTaskIdRef.current = task.id
+    setError(null)
+    setPolledRenderTaskIds((prev) => ({ ...prev, [task.id]: false }))
+  }), [activeProject?.last_render_task_id])
+
+  const handleRenderMP4 = useCallback(async () => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
     setRendering(true)
     setError(null)
     try {
-      const res = await triggerEditorRender(activeProject.id)
+      const res = await triggerEditorRender(activeProject.id, subtitleMode)
       activeRenderTaskIdRef.current = res.task_id
-      setActiveProject(res.project)
+      setActiveProject((current) => current?.id === res.project.id
+        ? { ...current, last_render_task_id: res.task_id, last_render_url: '' } : current)
       setNotice(`${t('已提交 FFmpeg 分段 MP4 渲染任务')}: ${res.task_id}`)
     } catch (err) {
       setError(err)
     } finally {
       setRendering(false)
     }
-  }
+  }, [activeProject, subtitleMode, t, workspaceId])
 
   useEffect(() => {
     const taskId = activeProject?.last_render_task_id
@@ -884,23 +853,18 @@ export function EditorStudioPage() {
     const poll = async () => {
       try {
         const task = await getTask(taskId)
-        if (cancelled || !task || !task.status) {
+        if (cancelled) return
+        if (!task || !task.status) {
           setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
           return
         }
         if (task.status === 'succeeded') {
           setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
           const url = String(task.result_json?.output_url ?? task.result_json?.media_url ?? '').trim()
-          const refreshed = await getEditorProject(projectId).catch(() => null)
-          if (!cancelled) {
-            if (refreshed) {
-              setActiveProject(refreshed.last_render_url || !url ? refreshed : { ...refreshed, last_render_url: url })
-            } else if (url) {
-              setActiveProject((prev) => (prev && prev.id === projectId ? { ...prev, last_render_url: url } : prev))
-            }
-            if (url || refreshed?.last_render_url) {
-              setNotice(t('MP4 成片渲染完成，可直接预览或下载'))
-            }
+          if (url) {
+            setActiveProject((current) => current?.id === projectId && current.last_render_task_id === taskId
+              ? { ...current, last_render_url: url } : current)
+            setNotice(t('MP4 成片渲染完成，可直接预览或下载'))
           }
         } else if (task.status === 'failed' || task.status === 'cancelled') {
           setPolledRenderTaskIds((prev) => ({ ...prev, [taskId]: true }))
@@ -990,16 +954,7 @@ export function EditorStudioPage() {
       setPlaying(true)
       setNotice(t('AI 导演已开始播放时间轴预览'))
     } else if (op === 'render_mp4') {
-      setRendering(true)
-      setError(null)
-      void triggerEditorRender(activeProject.id)
-        .then((res) => {
-          activeRenderTaskIdRef.current = res.task_id
-          setActiveProject(res.project)
-          setNotice(`${t('已提交 FFmpeg 分段 MP4 渲染任务')}: ${res.task_id}`)
-        })
-        .catch((err) => setError(err))
-        .finally(() => setRendering(false))
+      void handleRenderMP4()
     } else if (op === 'toggle_ducking') {
       void updateEditorProject(activeProject.id, {
         tracks_json: activeProject.tracks_json,
@@ -1016,7 +971,7 @@ export function EditorStudioPage() {
     } else {
       setNotice(t('AI 导演已就位当前剪辑工程'))
     }
-  }, [activeProject, consumeUiAction, pendingUiAction, setSearchParams, t, workspaceId])
+  }, [activeProject, consumeUiAction, handleRenderMP4, pendingUiAction, setSearchParams, t, workspaceId])
 
   const appendDroppedAssetToTrack = useCallback(async (dropped: StudioAssetItem, targetTrackId: string) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
@@ -1060,7 +1015,7 @@ export function EditorStudioPage() {
         ? activeProject.tracks_json.find((tr) => tr.id === selectedClipRef.trackId)
         : undefined
       const targetTrack =
-        (selectedTrack && (selectedTrack.kind === targetKind || (targetKind === 'voice' && selectedTrack.kind === 'bgm')))
+        (selectedTrack && (selectedTrack.kind === targetKind || (targetKind === 'voice' && ['bgm', 'sfx'].includes(selectedTrack.kind))))
           ? selectedTrack
           : activeProject.tracks_json.find((tr) => tr.kind === targetKind)
       if (!targetTrack) {
@@ -1111,13 +1066,9 @@ export function EditorStudioPage() {
 
   const activeVideoClip = preview?.videoClip ?? null
   const activeVideoUrl = activeVideoClip?.media_url
-  const activeVideoRenderable = isRenderableMediaUrl(activeVideoUrl)
   const activeVideoIsLegacy = isLegacyS3Url(activeVideoUrl)
-  const fade = activeVideoClip?.transition
-  const mediaOpacity =
-    (fade?.kind === 'fade_black' || fade?.kind === 'cross_dissolve') && activeVideoClip
-      ? Math.min(1, (playheadMs - activeVideoClip.start_ms) / Math.max(1, fade.duration_ms))
-      : 1
+  const activeVideos = preview?.videos.filter((clip) => isRenderableMediaUrl(clip.media_url)) ?? []
+  const srt = useMemo(() => timelineSrt(activeProject?.tracks_json ?? []), [activeProject])
   const canRoughCut = activeProject?.tracks_json.some((track) =>
     track.kind === 'video' && !track.muted && track.clips.some((clip) => isRenderableMediaUrl(clip.media_url)),
   )
@@ -1174,6 +1125,18 @@ export function EditorStudioPage() {
     }
     return ticks
   }, [totalMS, zoom])
+
+  const selectedTrack = activeProject?.tracks_json.find((track) => track.id === selectedClipRef?.trackId)
+  const keyClip = selectedTrack?.clips.find((clip) => clip.id === selectedClipRef?.clipId)
+  const keyOffset = keyClip ? Math.round(playheadMs - keyClip.start_ms) : -1
+  const updateKey = (remove: boolean) => {
+    if (!activeProject || !keyClip || !selectedTrack || lockedTrackIds.has(selectedTrack.id)) return
+    const keys = (keyClip.keyframes ?? []).filter((key) => key.property !== keyProperty || key.time_ms !== keyOffset)
+    if (!remove) keys.push({ time_ms: keyOffset, property: keyProperty, value: Number(keyValue) })
+    void commitTracks(activeProject.tracks_json.map((track) => track !== selectedTrack ? track : {
+      ...track, clips: track.clips.map((clip) => clip === keyClip ? { ...clip, keyframes: keys } : clip),
+    }))
+  }
 
   const fps = activeProject?.fps || 25
   const frameStepMs = Math.max(1, Math.round(1000 / fps))
@@ -1240,6 +1203,20 @@ export function EditorStudioPage() {
           >
             {activeProject?.ducking_json.enabled ? t('人声闪避 BGM: 开启') : t('人声闪避 BGM: 关闭')}
           </StudioButton>
+          <StudioButton disabled={!srt} onClick={() => downloadBlob(
+            new Blob([srt], { type: 'text/plain;charset=utf-8' }), (activeProject?.title || 'subtitles') + '.srt',
+          )}>{t('导出字幕')} SRT</StudioButton>
+          {srt && (
+            <div style={{ width: 118 }}>
+              <StudioSelect size="small" aria-label={t('成片字幕')} value={subtitleMode}
+                onChange={(value) => setSubtitleMode(value as SubtitleMode)}
+                options={[
+                  { label: t('烧录字幕'), value: 'burn' },
+                  { label: t('可开关字幕'), value: 'embedded' },
+                  { label: t('不含字幕'), value: 'off' },
+                ]} />
+            </div>
+          )}
           <StudioButton disabled={!activeProject} loading={rendering} onClick={() => void handleRenderMP4()}>
             {t('流式渲染 MP4')}
           </StudioButton>
@@ -1320,57 +1297,57 @@ export function EditorStudioPage() {
                   {`${playheadMs} / ${totalMS} ms`}
                 </span>
               </div>
-              {activeVideoRenderable && (
-                <div className="studio-editor-picture" style={{ aspectRatio: `${activeProject.width} / ${activeProject.height}` }}>
-                  {isImageMediaUrl(activeVideoUrl) ? (
-                    <img
-                      src={resolveMediaUrl(activeVideoUrl)}
-                      alt={activeVideoClip?.label ?? t('媒体预览')}
-                      onError={() => setMediaDecodeError(t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频'))}
-                      style={{ opacity: mediaOpacity }}
-                    />
+              <div className="studio-editor-picture" style={{
+                aspectRatio: activeProject.width + ' / ' + activeProject.height, position: 'relative',
+                width: 'min(100%, ' + 460 * activeProject.width / activeProject.height + 'px)',
+                containerType: 'size', background: 'black',
+              }}>
+                {activeVideos.map((clip) => {
+                  const elapsed = playheadMs - clip.start_ms
+                  const fade = Math.max(0, Math.min(1, elapsed / Math.max(1, clip.transition?.duration_ms ?? 0)))
+                  const style = {
+                    position: 'absolute', inset: 0, background: 'black',
+                    opacity: Math.min(1, Math.max(0, keyed(clip, 'opacity', elapsed, 1))) *
+                      (clip.transition?.kind === 'cross_dissolve' ? fade : 1),
+                    clipPath: clip.transition?.kind === 'wipe' ? 'inset(0 ' + (1 - fade) * 100 + '% 0 0)' : undefined,
+                    filter: clip.transition?.kind === 'fade_black' ? 'brightness(' + fade + ')' : undefined,
+                    transformOrigin: 'top left',
+                    transform: 'translate(' + keyed(clip, 'x', elapsed, 0) * 100 / activeProject.width + '%, ' +
+                      keyed(clip, 'y', elapsed, 0) * 100 / activeProject.height + '%) scale(' +
+                      Math.min(4, Math.max(.01, keyed(clip, 'scale', elapsed, 1))) + ')',
+                  } as const
+                  const onError = () => setMediaDecodeError(t('无法解码媒体片段') + ' ' + clip.label)
+                  const src = resolveMediaUrl(clip.media_url!)
+                  return isImageMediaUrl(clip.media_url) ? (
+                    <img key={clip.id} src={src} alt={clip.label} onError={onError} style={style} />
                   ) : (
-                    <video
-                      key={activeVideoUrl}
-                      ref={videoPreviewRef}
-                      width={activeProject.width}
-                      height={activeProject.height}
-                      aria-label={activeVideoClip?.label ?? t('媒体预览')}
-                      preload="metadata"
-                      crossOrigin={activeVideoUrl?.startsWith('/api/v1/media/') ? 'use-credentials' : undefined}
-                      src={resolveMediaUrl(activeVideoUrl)}
-                      playsInline
+                    <video key={clip.id} src={src} preload="metadata" playsInline style={style}
+                      aria-label={clip.label} crossOrigin={clip.media_url?.startsWith('/api/v1/media/') ? 'use-credentials' : undefined}
+                      ref={(el) => {
+                        if (el) videoPreviewRef.current.set(clip.id, el)
+                        else videoPreviewRef.current.delete(clip.id)
+                      }}
                       onLoadedMetadata={(event) => {
-                        if (!activeVideoClip) return
-                        const offset = (playheadMs - activeVideoClip.start_ms + activeVideoClip.trim_in_ms) / 1000
-                        if (offset > 0.025) event.currentTarget.currentTime = offset
+                        event.currentTarget.currentTime = Math.max(0, (elapsed + clip.trim_in_ms) / 1000)
                         setMediaDecodeError('')
                       }}
-                      onError={() => setMediaDecodeError(t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频'))}
-                      style={{ opacity: mediaOpacity }}
+                      onError={onError}
                     />
-                  )}
+                  )
+                })}
+                {!activeVideos.length && <div aria-hidden="true" data-testid="editor-preview-canvas"
+                  style={{ position: 'absolute', inset: 0, background: 'black' }} />}
+                <div style={{ position: 'absolute', bottom: '7.14%', width: '96%', textAlign: 'center',
+                  font: '5cqh "Noto Sans CJK SC", sans-serif', color: 'white', whiteSpace: 'pre-wrap',
+                  textShadow: '0 0 2px black, 0 0 3px black', overflowWrap: 'anywhere' }}>
+                  {preview?.subtitles.map((clip) => <div key={clip.id}>{clip.text}</div>)}
                 </div>
-              )}
+              </div>
               {(activeVideoIsLegacy || mediaDecodeError) && (
                 <div className="studio-editor-legacy-hint">
                   {mediaDecodeError || t('当前片段媒体为旧版 s3:// 或不可解码地址，无法播放真实画面/音频')}
                 </div>
               )}
-              {!activeVideoRenderable && <canvas
-                ref={previewCanvasRef}
-                data-testid="editor-preview-canvas"
-                width={activeProject.width === 1080 && activeProject.height === 1920 ? 360 : activeProject.width === 1080 && activeProject.height === 1080 ? 480 : 640}
-                height={activeProject.width === 1080 && activeProject.height === 1920 ? 640 : activeProject.width === 1080 && activeProject.height === 1080 ? 480 : 360}
-                style={{
-                  width: '100%',
-                  maxHeight: 220,
-                  objectFit: 'contain',
-                  borderRadius: 8,
-                  marginTop: 8,
-                  background: 'var(--studio-canvas)',
-                }}
-              />}
               <div style={{ textAlign: 'center', margin: '10px 0' }}>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>
                   {preview?.videoClip ? preview.videoClip.label : t('等待视频轨画面输入')}
@@ -1394,10 +1371,8 @@ export function EditorStudioPage() {
                 </StudioButton>
                 <StudioButton variant="primary" disabled={!totalMS} onClick={() => {
                   if (!playing && playheadMs >= totalMS) setPlayheadMs(0)
-                  if (!playing && videoPreviewRef.current) {
-                    const media = videoPreviewRef.current
-                    media.muted = false
-                    void media.play().catch(() => {})
+                  if (!playing) {
+                    for (const media of videoPreviewRef.current.values()) void media.play().catch(() => {})
                   }
                   setPlaying(!playing)
                 }}>
@@ -1492,6 +1467,41 @@ export function EditorStudioPage() {
                       <StudioField label={t('音量 (0-2)')}>
                         {(props) => <StudioInput {...props} type="number" value={clipVolume} onChange={setClipVolume} />}
                       </StudioField>
+                      {selectedTrack?.kind !== 'subtitle' && keyClip && (() => {
+                        const matchingKeys = keyClip.keyframes?.filter((key) => key.property === keyProperty) ?? []
+                        return (
+                          <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--studio-hairline)' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                              <StudioSelect aria-label={t('关键帧属性')} value={keyProperty} onChange={setKeyProperty}
+                                options={[
+                                  { label: t('音量'), value: 'volume' }, { label: t('透明度'), value: 'opacity' },
+                                  { label: t('缩放'), value: 'scale' }, { label: 'X (px)', value: 'x' }, { label: 'Y (px)', value: 'y' },
+                                ].filter((entry) => selectedTrack?.kind === 'video' || entry.value === 'volume')} />
+                              <StudioInput type="number" aria-label={t('关键帧数值')} value={keyValue} onChange={setKeyValue} />
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <StudioButton size="small" disabled={busy || !keyValue || !Number.isFinite(Number(keyValue)) ||
+                                keyOffset < 0 || keyOffset > keyClip.duration_ms || lockedTrackIds.has(selectedTrack!.id)}
+                                onClick={() => updateKey(false)}>{t('设置关键帧')}</StudioButton>
+                              <StudioButton size="small" disabled={busy || !keyClip.keyframes?.some((key) =>
+                                key.property === keyProperty && key.time_ms === keyOffset)}
+                                onClick={() => updateKey(true)}>{t('删除关键帧')}</StudioButton>
+                            </div>
+                            {matchingKeys.length > 0 && (
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {matchingKeys.map((key) => (
+                                  <StudioButton key={key.time_ms} size="small" onClick={() => {
+                                    setPlayheadMs(keyClip.start_ms + key.time_ms)
+                                    setKeyValue(String(key.value))
+                                  }}>
+                                    <span className="studio-tabular">{key.time_ms}ms · {key.value}</span>
+                                  </StudioButton>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                       <StudioField label={t('转场效果')}>
                         {(props) => (
                           <StudioSelect
@@ -1501,6 +1511,7 @@ export function EditorStudioPage() {
                             options={[
                               { label: t('无转场'), value: 'none' },
                               { label: t('叠化 (Cross Dissolve)'), value: 'cross_dissolve' },
+                              { label: t('向右擦除'), value: 'wipe' },
                               { label: t('淡入黑场 (Fade Black)'), value: 'fade_black' },
                             ]}
                           />
@@ -1572,6 +1583,20 @@ export function EditorStudioPage() {
 
           <div className="studio-editor-nle-toolbar" data-testid="editor-nle-toolbar">
             <div className="studio-editor-nle-group">
+              <div style={{ width: 112 }}>
+                <StudioSelect size="small" aria-label={t('轨道类型')} value={newTrack}
+                  onChange={(kind) => setNewTrack(kind as TimelineTrack['kind'])}
+                  options={[
+                    { label: t('音效轨'), value: 'sfx' }, { label: t('视频轨'), value: 'video' },
+                    { label: t('配音轨'), value: 'voice' }, { label: t('背景音乐轨'), value: 'bgm' },
+                    { label: t('字幕轨'), value: 'subtitle' },
+                  ]} />
+              </div>
+              <StudioButton size="small" disabled={busy} onClick={() => void commitTracks([
+                ...activeProject.tracks_json,
+                { id: 'track_' + Date.now(), name: newTrack + ' ' + (activeProject.tracks_json.length + 1),
+                  kind: newTrack, muted: false, clips: [] },
+              ])}>{t('添加轨道')}</StudioButton>
               <StudioButton size="small" disabled={busy || historyPast.length === 0} onClick={() => void handleUndo()}>
                 {t('撤销')}
               </StudioButton>

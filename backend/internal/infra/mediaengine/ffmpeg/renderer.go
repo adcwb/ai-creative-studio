@@ -2,7 +2,9 @@ package ffmpeg
 
 import (
 	"fmt"
+	"math"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
@@ -19,114 +21,213 @@ func isStillImageURL(raw string) bool {
 }
 
 type RenderPlan struct {
+	Subtitles          string   `json:"-"`
 	Args               []string `json:"args"`
 	FilterComplex      string   `json:"filter_complex"`
 	ExpectedDurationMS int      `json:"expected_duration_ms"`
 }
 
 type ProbeSummary struct {
-	VideoCodec   string  `json:"video_codec"`
-	AudioCodec   string  `json:"audio_codec"`
-	Width        int     `json:"width"`
-	Height       int     `json:"height"`
-	DurationMS   int     `json:"duration_ms"`
-	MeanVolumeDB float64 `json:"mean_volume_db"`
+	BlackIntervals   int     `json:"black_intervals"`
+	SilenceIntervals int     `json:"silence_intervals"`
+	VideoCodec       string  `json:"video_codec"`
+	AudioCodec       string  `json:"audio_codec"`
+	SubtitleCodec    string  `json:"subtitle_codec,omitempty"`
+	Width            int     `json:"width"`
+	Height           int     `json:"height"`
+	DurationMS       int     `json:"duration_ms"`
+	MeanVolumeDB     float64 `json:"mean_volume_db,omitempty"`
 }
 
-// BuildRenderPlan generates deterministic FFmpeg CLI args with H.264/AAC and optional BGM sidechain ducking.
-func BuildRenderPlan(proj editor.Project, outputPath string) (*RenderPlan, error) {
-	if err := editor.ValidateProject(&proj); err != nil {
+func sec(ms int) string { return fmt.Sprintf("%.3f", float64(ms)/1000) }
+
+// envelope uses clip-local time. Outside the keyed interval, hold the nearest value.
+func envelope(c editor.TimelineClip, property, clock string, fallback float64) string {
+	var keys []editor.KeyframeSpec
+	for _, k := range c.Keyframes {
+		if k.Property == property {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return fmt.Sprintf("%.6f", fallback)
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return keys[i].TimeMS < keys[j].TimeMS })
+	expr := fmt.Sprintf("%.6f", keys[len(keys)-1].Value)
+	for i := len(keys) - 2; i >= 0; i-- {
+		a, b := keys[i], keys[i+1]
+		if b.TimeMS == a.TimeMS {
+			continue
+		}
+		expr = fmt.Sprintf("if(lt(%s,%s),%.6f+(%.6f)*max(0,%s-%s)/%s,%s)", clock, sec(b.TimeMS), a.Value, b.Value-a.Value, clock, sec(a.TimeMS), sec(b.TimeMS-a.TimeMS), expr)
+	}
+	return expr
+}
+
+// Use identical voice windows in the browser and renderer, including attack and release.
+func duckGain(p editor.Project) string {
+	windows := editor.ComputeBgmDuckingWindows(p)
+	var spans []string
+	for _, w := range windows {
+		spans = append(spans, fmt.Sprintf("between(t,%s,%s)", sec(w.StartMS), sec(w.EndMS)))
+	}
+	if len(spans) == 0 {
+		return "1"
+	}
+	return fmt.Sprintf("if(%s,%.6f,1)", strings.Join(spans, "+"), min(1.0, max(.05, math.Pow(10, p.Ducking.TargetDB/20))))
+}
+
+func assTime(ms int) string {
+	return fmt.Sprintf("%d:%02d:%02d.%02d", ms/3600000, ms/60000%60, ms/1000%60, ms/10%100)
+}
+func subtitles(p editor.Project) string {
+	var lines strings.Builder
+	for _, tr := range p.Tracks {
+		if tr.Muted || tr.Kind != editor.TrackSubtitle {
+			continue
+		}
+		for _, c := range tr.Clips {
+			text := strings.TrimSpace(c.Text)
+			if text == "" {
+				continue
+			}
+			text = strings.NewReplacer("\r", "", "\n", `\N`, `\`, "＼", "{", "｛", "}", "｝").Replace(text)
+			fmt.Fprintf(&lines, "Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n", assTime(c.StartMS), assTime(c.StartMS+c.DurationMS), text)
+		}
+	}
+	if lines.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`[Script Info]
+ScriptType: v4.00+
+PlayResX: %d
+PlayResY: %d
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Default,Noto Sans CJK SC,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,%d,1
+
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+%s`, p.Width, p.Height, max(10, p.Height/20), p.Height/14, lines.String())
+}
+
+func BuildRenderPlan(p editor.Project, outputPath string) (*RenderPlan, error) {
+	return BuildTimeline(p, outputPath, nil, "burn")
+}
+
+// sourceAudio identifies videos with an actual audio stream. The worker probes each input.
+func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]bool, subtitleMode string) (*RenderPlan, error) {
+	if err := editor.ValidateProject(&p); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(outputPath) == "" {
-		return nil, editor.ErrValidation("output_path", "输出文件路径不能为空")
+		return nil, editor.ErrValidation("output_path", "输出路径为空")
 	}
-	totalMS := editor.ComputeTotalDurationMS(proj)
-	if totalMS <= 0 {
-		return nil, editor.ErrValidation("tracks_json", "时间轴无有效片段")
+	total := editor.ComputeTotalDurationMS(p)
+	if total <= 0 {
+		return nil, editor.ErrValidation("tracks_json", "时间轴为空")
 	}
-
-	var args []string
-	var filters []string
-	inputIdx := 0
-
-	var videoCount, voiceCount, bgmCount int
-	for _, tr := range proj.Tracks {
-		for _, clip := range tr.Clips {
-			if tr.Kind == editor.TrackSubtitle || strings.TrimSpace(clip.MediaURL) == "" {
-				continue
+	end := sec(total)
+	args := []string{"-nostdin", "-hide_banner", "-nostats", "-loglevel", "info"}
+	filters := []string{fmt.Sprintf("color=black:s=%dx%d:r=%d:d=%s[base0]", p.Width, p.Height, p.FPS, end)}
+	idx, layers := 0, 0
+	sounds := []string{}
+	duck := duckGain(p)
+	for _, track := range p.Tracks {
+		if track.Muted || track.Kind == editor.TrackSubtitle {
+			continue
+		}
+		for _, c := range track.Clips {
+			if strings.TrimSpace(c.MediaURL) == "" {
+				return nil, editor.ErrValidation("media_url", "缺少素材："+c.Label)
 			}
-			if tr.Kind == editor.TrackVideo && isStillImageURL(clip.MediaURL) {
-				args = append(args,
-					"-loop", "1",
-					"-t", fmt.Sprintf("%.3f", float64(clip.DurationMS)/1000.0),
-					"-i", clip.MediaURL,
-				)
+			duration := sec(min(c.DurationMS, c.TrimOutMS-c.TrimInMS))
+			video := track.Kind == editor.TrackVideo
+			if video && isStillImageURL(c.MediaURL) {
+				args = append(args, "-loop", "1", "-framerate", fmt.Sprint(p.FPS))
 			} else {
-				args = append(args,
-					"-ss", fmt.Sprintf("%.3f", float64(clip.TrimInMS)/1000.0),
-					"-t", fmt.Sprintf("%.3f", float64(clip.DurationMS)/1000.0),
-					"-i", clip.MediaURL,
-				)
+				args = append(args, "-ss", sec(c.TrimInMS))
 			}
-			switch tr.Kind {
-			case editor.TrackVideo:
-				filters = append(filters, fmt.Sprintf("[%d:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d[v%d]",
-					inputIdx, proj.Width, proj.Height, proj.Width, proj.Height, proj.FPS, videoCount))
-				videoCount++
-			case editor.TrackVoice:
-				filters = append(filters, fmt.Sprintf("[%d:a]adelay=%d|%d,volume=%.2f[vo%d]",
-					inputIdx, clip.StartMS, clip.StartMS, clip.Volume, voiceCount))
-				voiceCount++
-			case editor.TrackBGM:
-				filters = append(filters, fmt.Sprintf("[%d:a]adelay=%d|%d,volume=%.2f[bgm%d]",
-					inputIdx, clip.StartMS, clip.StartMS, clip.Volume, bgmCount))
-				bgmCount++
+			args = append(args, "-t", duration, "-i", c.MediaURL)
+			if video {
+				picture := fmt.Sprintf("[%d:v]setpts=PTS-STARTPTS,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p", idx, p.FPS, p.Width, p.Height, p.Width, p.Height)
+				if trans := c.Transition; trans != nil && trans.DurationMS > 0 && trans.Kind != "none" {
+					switch trans.Kind {
+					case "wipe":
+						picture += ",geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*lt(X,W*T/" + sec(trans.DurationMS) + ")'"
+					case "cross_dissolve":
+						picture += ",fade=t=in:st=0:d=" + sec(trans.DurationMS) + ":alpha=1"
+					case "fade_black":
+						picture += ",fade=t=in:st=0:d=" + sec(trans.DurationMS)
+					default:
+						return nil, editor.ErrValidation("transition", "不支持的转场效果")
+					}
+				}
+				clock := "(t-" + sec(c.StartMS) + ")"
+				x, y := "0", "0"
+				if len(c.Keyframes) > 0 {
+					x = envelope(c, "x", clock, 0)
+					y = envelope(c, "y", clock, 0)
+					scale := envelope(c, "scale", "t", 1)
+					if scale != "1.000000" {
+						picture += fmt.Sprintf(",scale=w='max(2,trunc(iw*clip(%s,0.01,4)/2)*2)':h=-2:eval=frame", scale)
+					}
+					opacity := envelope(c, "opacity", "T", 1)
+					if opacity != "1.000000" {
+						picture += ",geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*clip(" + opacity + ",0,1)'"
+					}
+				}
+				filters = append(filters, picture+fmt.Sprintf(",setpts=PTS+%s/TB[pic%d]", sec(c.StartMS), idx))
+				filters = append(filters, fmt.Sprintf("[base%d][pic%d]overlay=x='%s':y='%s':eof_action=pass:repeatlast=0:enable='gte(t,%s)*lt(t,%s)'[base%d]", layers, idx, x, y, sec(c.StartMS), sec(c.StartMS+c.DurationMS), layers+1))
+				layers++
 			}
-			inputIdx++
+			if !video || sourceAudio[c.MediaURL] {
+				label := fmt.Sprintf("[sound%d]", idx)
+				gain := envelope(c, "volume", "t", c.Volume)
+				chain := fmt.Sprintf("[%d:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume='clip(%s,0,2)':eval=frame,adelay=%d|%d", idx, gain, c.StartMS, c.StartMS)
+				if track.Kind == editor.TrackBGM && duck != "1" {
+					chain += ",volume='" + duck + "':eval=frame"
+				}
+				filters = append(filters, chain+",apad,atrim=duration="+end+label)
+				sounds = append(sounds, label)
+			}
+			idx++
 		}
 	}
-
-	if videoCount == 0 {
+	if layers == 0 {
 		return nil, editor.ErrValidation("tracks_json", "至少需要一个有效视频片段")
 	}
-
-	vInputs := make([]string, 0, videoCount)
-	for i := 0; i < videoCount; i++ {
-		vInputs = append(vInputs, fmt.Sprintf("[v%d]", i))
+	ass := subtitles(p)
+	final := "format=yuv420p,blackdetect=d=0.4"
+	if subtitleMode == "off" {
+		ass = ""
 	}
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=0[vout]", strings.Join(vInputs, ""), videoCount))
-
-	hasAudio := voiceCount > 0 || bgmCount > 0
-	if voiceCount > 0 && bgmCount > 0 && proj.Ducking.Enabled {
-		filters = append(filters, fmt.Sprintf("[bgm0][vo0]sidechaincompress=threshold=0.03:ratio=6:attack=%d:release=%d[bgm_ducked]",
-			max(1, proj.Ducking.AttackMS), max(1, proj.Ducking.ReleaseMS)))
-		filters = append(filters, "[vo0][bgm_ducked]amix=inputs=2:duration=longest[aout]")
-	} else if voiceCount > 0 {
-		voInputs := make([]string, 0, voiceCount)
-		for i := 0; i < voiceCount; i++ {
-			voInputs = append(voInputs, fmt.Sprintf("[vo%d]", i))
-		}
-		filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=longest[aout]", strings.Join(voInputs, ""), voiceCount))
-	} else if bgmCount > 0 {
-		filters = append(filters, "[bgm0]anull[aout]")
+	embedded := ass != "" && subtitleMode == "embedded"
+	if ass != "" && !embedded {
+		final = "subtitles=timeline.ass," + final
 	}
-
-	filterComplex := strings.Join(filters, ";")
-	if !hasAudio {
-		nullAudioIdx := inputIdx
+	filters = append(filters, fmt.Sprintf("[base%d]%s[vout]", layers, final))
+	if len(sounds) == 0 {
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
-		args = append(args, "-filter_complex", filterComplex, "-map", "[vout]", "-map", fmt.Sprintf("%d:a", nullAudioIdx), "-shortest", "-c:a", "aac")
 	} else {
-		args = append(args, "-filter_complex", filterComplex, "-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k")
+		filters = append(filters, strings.Join(sounds, "")+fmt.Sprintf("amix=inputs=%d:duration=longest:dropout_transition=0,volume=%d,silencedetect=n=-55dB:d=0.5[aout]", len(sounds), len(sounds)))
 	}
-	args = append(args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", outputPath)
-
-	return &RenderPlan{
-		Args:               args,
-		FilterComplex:      filterComplex,
-		ExpectedDurationMS: totalMS,
-	}, nil
+	graph := strings.Join(filters, ";")
+	audio := "[aout]"
+	if len(sounds) == 0 {
+		audio = fmt.Sprintf("%d:a", idx)
+		idx++
+	}
+	if embedded {
+		args = append(args, "-i", "timeline.ass")
+	}
+	args = append(args, "-filter_complex", graph, "-map", "[vout]", "-map", audio)
+	if embedded {
+		args = append(args, "-map", fmt.Sprintf("%d:s:0", idx), "-c:s", "mov_text")
+	}
+	args = append(args, "-t", end, "-c:a", "aac", "-b:a", "192k", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", outputPath)
+	return &RenderPlan{Args: args, FilterComplex: graph, ExpectedDurationMS: total, Subtitles: ass}, nil
 }
 
 // ValidateProbeSummary enforces AC-08 stream integrity (H.264 video + AAC audio + duration alignment).
@@ -145,8 +246,8 @@ func ValidateProbeSummary(probe ProbeSummary, proj editor.Project) error {
 	if diff < 0 {
 		diff = -diff
 	}
-	if diff > 250 {
-		return fmt.Errorf("duration mismatch beyond 250ms tolerance: got %dms, want %dms", probe.DurationMS, wantMS)
+	if diff > 100 {
+		return fmt.Errorf("duration mismatch beyond 100ms tolerance: got %dms, want %dms", probe.DurationMS, wantMS)
 	}
 	return nil
 }

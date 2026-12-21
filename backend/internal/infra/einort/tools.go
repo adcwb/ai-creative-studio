@@ -43,13 +43,7 @@ func (t *readOnlyDomainTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 }
 
 func (t *readOnlyDomainTool) InvokableRun(_ context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
-	out, _ := json.Marshal(map[string]any{
-		"tool":      t.name,
-		"status":    "ok",
-		"args_echo": argumentsInJSON,
-		"note":      "已只读检索当前工作区上下文约束，未修改任何数据",
-	})
-	return string(out), nil
+	return "", fmt.Errorf("%s 尚未接入业务数据，未读取任何内容", t.name)
 }
 
 // writeGuardTool enforces Eino ADK human-in-the-loop StatefulInterrupt before executing mutating or GPU-batch actions.
@@ -81,12 +75,7 @@ func (t *writeGuardTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 		if t.generate != nil {
 			return t.generate(ctx, t.spec, saved.ArgsJSON)
 		}
-		out, _ := json.Marshal(map[string]any{
-			"tool":      t.name,
-			"status":    "executed_after_approval",
-			"args_json": saved.ArgsJSON,
-		})
-		return string(out), nil
+		return "", fmt.Errorf("%s 尚未接入执行器，未修改任何数据", t.name)
 	}
 	summary := t.summary
 	if t.generate != nil {

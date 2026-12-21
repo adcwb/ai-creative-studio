@@ -1,5 +1,5 @@
 import { Table } from 'antd'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isRenderableMediaUrl, resolveMediaUrl } from '../api'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioDialog } from '../design-system/components/StudioDialog'
@@ -10,7 +10,7 @@ import { StudioSkeleton } from '../design-system/components/StudioSkeleton'
 import { StudioStatusTag, StudioTag, type StudioTaskStatus } from '../design-system/components/StudioTag'
 import { useLoad } from '../hooks/useLoad'
 import { useI18n } from '../i18n'
-import { cancelTask, listOwnTasks, type TaskItem } from '../services/catalog'
+import { cancelTask, retryTask, listOwnTasks, type TaskItem } from '../services/catalog'
 import {
   extractTaskLatencyMs,
   extractTaskUsage,
@@ -50,7 +50,13 @@ export function TaskCenterPanel() {
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'succeeded' | 'active' | 'failed'>('all')
-  const [detailTask, setDetailTask] = useState<TaskItem | null>(null)
+  const [detailID, setDetailID] = useState<string | null>(null)
+  const detailTask = data?.find((item) => item.id === detailID)
+  useEffect(() => {
+    if (loading || !data?.some((item) => ['queued', 'leased', 'running'].includes(item.status))) return
+    const timer = window.setTimeout(reload, 2500)
+    return () => window.clearTimeout(timer)
+  }, [data, loading, reload])
 
   const filteredData = useMemo(() => {
     const list = data ?? []
@@ -78,11 +84,11 @@ export function TaskCenterPanel() {
     })
   }, [data, searchQuery, statusFilter])
 
-  async function onCancel(id: string) {
+  async function changeTask(id: string, action: typeof cancelTask) {
     setBusyID(id)
     setActionError(undefined)
     try {
-      await cancelTask(id)
+      await action(id)
       await reload()
     } catch (err) {
       setActionError(err)
@@ -187,15 +193,20 @@ export function TaskCenterPanel() {
                     <StudioButton
                       size="small"
                       data-testid={`task-center-detail-${r.id}`}
-                      onClick={() => setDetailTask(r)}
+                      onClick={() => setDetailID(r.id)}
                     >
                       {t('详情')}
                     </StudioButton>
+                    {(r.status === 'failed' || r.status === 'cancelled') && (
+                      <StudioButton size="small" disabled={busyID === r.id} onClick={() => void changeTask(r.id, retryTask)}>
+                        {t('重试')}
+                      </StudioButton>
+                    )}
                     {isActive && (
                       <StudioButton
                         size="small"
                         disabled={busyID === r.id}
-                        onClick={() => void onCancel(r.id)}
+                        onClick={() => void changeTask(r.id, cancelTask)}
                       >
                         {t('取消')}
                       </StudioButton>
@@ -212,7 +223,7 @@ export function TaskCenterPanel() {
         <StudioDialog
           title={`${t('任务详情')} · ${detailTask.id}`}
           width={760}
-          onClose={() => setDetailTask(null)}
+          onClose={() => setDetailID(null)}
         >
           {(() => {
             const promptText = extractTaskPrompt(detailTask)
@@ -271,7 +282,23 @@ export function TaskCenterPanel() {
                       <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--studio-muted)' }}>
                         {t('结果预览')}
                       </span>
-                      <img
+                      {/\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(mediaUrl) || /video|render_mp4|lipsync/.test(detailTask.slot_code) ? (
+                        <video
+                          controls
+                          preload="metadata"
+                          src={resolveMediaUrl(mediaUrl)}
+                          style={{
+                            display: 'block',
+                            maxWidth: '100%',
+                            maxHeight: 320,
+                            borderRadius: 8,
+                            border: '1px solid var(--studio-hairline)',
+                            background: 'var(--studio-canvas)',
+                          }}
+                        />
+                      ) : /\.(mp3|wav|ogg|m4a|aac)(?:$|[?#])/i.test(mediaUrl) || detailTask.slot_code.startsWith('audio.') ? (
+                        <audio controls preload="metadata" src={resolveMediaUrl(mediaUrl)} style={{ width: '100%' }} />
+                      ) : <img
                         src={resolveMediaUrl(mediaUrl)}
                         alt={promptText || detailTask.id}
                         style={{
@@ -283,7 +310,7 @@ export function TaskCenterPanel() {
                           border: '1px solid var(--studio-hairline)',
                           background: 'var(--studio-canvas)',
                         }}
-                      />
+                      />}
                     </div>
                   )}
 
@@ -316,20 +343,25 @@ export function TaskCenterPanel() {
                   </div>
                 </div>
                 <div className="studio-dialog-actions">
-                  {isActive && (
+                  {(detailTask.status === 'failed' || detailTask.status === 'cancelled') && (
+                      <StudioButton size="small" disabled={busyID === detailTask.id} onClick={() => void changeTask(detailTask.id, retryTask)}>
+                        {t('重试')}
+                      </StudioButton>
+                    )}
+                    {isActive && (
                     <StudioButton
                       size="small"
                       variant="danger"
                       disabled={busyID === detailTask.id}
                       onClick={() => {
-                        void onCancel(detailTask.id)
-                        setDetailTask(null)
+                        void changeTask(detailTask.id, cancelTask)
+                        setDetailID(null)
                       }}
                     >
                       {t('取消')}
                     </StudioButton>
                   )}
-                  <StudioButton size="small" onClick={() => setDetailTask(null)}>
+                  <StudioButton size="small" onClick={() => setDetailID(null)}>
                     {t('关闭')}
                   </StudioButton>
                 </div>

@@ -88,11 +88,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $1
 func (r *EditorRepo) UpdateProject(ctx context.Context, p editor.Project) (*editor.Project, error) {
 	tracksJSON, _ := json.Marshal(p.Tracks)
 	duckingJSON, _ := json.Marshal(p.Ducking)
-	_, err := r.pool.Exec(ctx, `
+	err := r.pool.QueryRow(ctx, `
 UPDATE editor_projects
-SET title = $2, fps = $3, width = $4, height = $5, tracks_json = $6::jsonb, ducking_json = $7::jsonb, last_render_task_id = $8, last_render_url = $9, updated_at = $10
-WHERE id = $1`,
-		p.ID, p.Title, p.FPS, p.Width, p.Height, tracksJSON, duckingJSON, p.LastRenderTaskID, p.LastRenderURL, p.UpdatedAt)
+SET title = $2, fps = $3, width = $4, height = $5, tracks_json = $6::jsonb, ducking_json = $7::jsonb, updated_at = $8
+WHERE id = $1 RETURNING last_render_task_id,last_render_url`,
+		p.ID, p.Title, p.FPS, p.Width, p.Height, tracksJSON, duckingJSON, p.UpdatedAt).Scan(&p.LastRenderTaskID, &p.LastRenderURL)
 	if err != nil {
 		return nil, err
 	}

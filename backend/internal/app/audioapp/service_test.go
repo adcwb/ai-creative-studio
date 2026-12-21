@@ -170,6 +170,13 @@ func TestAudioService_CloneDubbingAndSubtitleExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if tr.Status != "queued" || tr.TaskID == "" {
+		t.Fatalf("unexpected transcript: %+v", tr)
+	}
+	tr.Status = "ready"
+	if _, err = svc.store.CreateTranscript(ctx, *tr); err != nil {
+		t.Fatal(err)
+	}
 	_, err = svc.UpdateTranscriptSegments(ctx, actor, tr.ID, []audio.TranscriptSegment{
 		{ID: "s1", Speaker: "主持人", Text: "大家好。", StartMS: 100, EndMS: 1200},
 	})
@@ -179,5 +186,15 @@ func TestAudioService_CloneDubbingAndSubtitleExport(t *testing.T) {
 	vtt, _, err := svc.ExportSubtitles(ctx, actor, tr.ID, "vtt")
 	if err != nil || !strings.HasPrefix(vtt, "WEBVTT") || !strings.Contains(vtt, "<v 主持人>大家好。") {
 		t.Fatalf("unexpected VTT export:\n%s", vtt)
+	}
+}
+
+func TestUnconfiguredASRDoesNotCreateReadyTranscript(t *testing.T) {
+	store := newFakeAudioStore()
+	svc := NewService(store, nil, &seqAudioID{})
+	actor := iam.SubjectContext{UserID: "director", Access: iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionWorkspaceWrite: true}}}
+	tr, _, err := svc.CreateTranscript(context.Background(), actor, CreateTranscriptInput{Title: "Test", SourceMediaURL: "demo.mp4"})
+	if err == nil || tr != nil || len(store.transcripts) != 0 {
+		t.Fatal("unexpected transcript without dispatcher")
 	}
 }

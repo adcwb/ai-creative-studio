@@ -38,7 +38,7 @@ func ValidateProject(p *Project) error {
 	for ti := range p.Tracks {
 		tr := &p.Tracks[ti]
 		switch tr.Kind {
-		case TrackVideo, TrackVoice, TrackBGM, TrackSubtitle:
+		case TrackVideo, TrackVoice, TrackBGM, TrackSFX, TrackSubtitle:
 		default:
 			return ErrValidation("tracks_json", fmt.Sprintf("不支持的轨道类型: %s", tr.Kind))
 		}
@@ -98,11 +98,25 @@ func ComputeBgmDuckingWindows(p Project) []DuckingWindow {
 			continue
 		}
 		for _, clip := range tr.Clips {
+			hasKeys, audible := false, false
+			for _, key := range clip.Keyframes {
+				if key.Property == "volume" {
+					hasKeys = true
+					audible = audible || key.Value > 0
+				}
+			}
+			if (hasKeys && !audible) || (!hasKeys && clip.Volume == 0) {
+				continue
+			}
 			start := clip.StartMS - p.Ducking.AttackMS
 			if start < 0 {
 				start = 0
 			}
-			end := clip.StartMS + clip.DurationMS + p.Ducking.ReleaseMS
+			duration := clip.DurationMS
+			if trimmed := clip.TrimOutMS - clip.TrimInMS; trimmed > 0 {
+				duration = min(duration, trimmed)
+			}
+			end := clip.StartMS + duration + p.Ducking.ReleaseMS
 			windows = append(windows, DuckingWindow{
 				StartMS:  start,
 				EndMS:    end,

@@ -144,6 +144,7 @@ func (s *mockAudioStoreHTTP) CreateTranscript(_ context.Context, tr audio.Transc
 }
 func (s *mockAudioStoreHTTP) UpdateTranscriptSegments(_ context.Context, id string, segs []audio.TranscriptSegment) (*audio.Transcript, error) {
 	tr := s.transcripts[id]
+	tr.Status = "ready"
 	tr.Segments = segs
 	s.transcripts[id] = tr
 	return &tr, nil

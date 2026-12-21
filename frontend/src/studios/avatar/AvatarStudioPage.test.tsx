@@ -171,6 +171,7 @@ describe('AvatarStudioPage', () => {
     const setRemoteMock = vi.fn(async () => {})
     const closeMock = vi.fn()
     ;(globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection = class MockPeerConnection {
+      connectionState = "connected"
       createDataChannel = vi.fn()
       createOffer = createOfferMock
       setLocalDescription = setLocalMock

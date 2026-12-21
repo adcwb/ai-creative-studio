@@ -22,12 +22,13 @@ const (
 
 // ResolvedSlotView describes a semantic slot plus active model capability details for clients/runtimes.
 type ResolvedSlotView struct {
-	Binding      catalog.SlotBinding       `json:"binding"`
-	Primary      *catalog.ModelCapability  `json:"primary,omitempty"`
-	Candidates   []catalog.ModelCapability `json:"candidates,omitempty"`
-	Fallback     *catalog.ModelCapability  `json:"fallback,omitempty"`
-	ProviderCode string                    `json:"provider_code,omitempty"`
-	ModelCode    string                    `json:"model_code,omitempty"`
+	AsyncSupported bool                      `json:"async_supported"`
+	Binding        catalog.SlotBinding       `json:"binding"`
+	Primary        *catalog.ModelCapability  `json:"primary,omitempty"`
+	Candidates     []catalog.ModelCapability `json:"candidates,omitempty"`
+	Fallback       *catalog.ModelCapability  `json:"fallback,omitempty"`
+	ProviderCode   string                    `json:"provider_code,omitempty"`
+	ModelCode      string                    `json:"model_code,omitempty"`
 }
 
 // ResolvedSlotExecution holds decrypted upstream provider connection details for server/runtime callers only.
@@ -959,7 +960,7 @@ func (s *Service) ListSlotBindings(ctx context.Context, actor iam.SubjectContext
 		if !adminView && canExecuteSlot(actor, b.SlotCode) != nil {
 			continue
 		}
-		view := ResolvedSlotView{Binding: b}
+		view := ResolvedSlotView{Binding: b, AsyncSupported: HasAsyncExecutor(b.SlotCode, b.Modality)}
 		if b.PrimaryCapabilityID != nil {
 			if c, ok := capByID[*b.PrimaryCapabilityID]; ok {
 				cp := c
@@ -1197,6 +1198,22 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 	return capObj, pickedNodeID, params, nil
 }
 
+// HasAsyncExecutor describes queue support only. Synchronous tools resolve bindings separately.
+func HasAsyncExecutor(slot string, modality catalog.Modality) bool {
+	switch slot {
+	case "audio.asr_transcribe", "audio.tts_clone":
+		return true
+	}
+	if strings.Contains(strings.ToLower(slot), "prompt_enhance") {
+		return true
+	}
+	switch modality {
+	case catalog.ModalityImageGeneration, catalog.ModalityImageInpaint, catalog.ModalityImageCutout, catalog.ModalityVideoGeneration:
+		return true
+	}
+	return false
+}
+
 func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in SubmitTaskInput) (*catalog.Task, bool, error) {
 	if strings.TrimSpace(in.IdempotencyKey) == "" {
 		return nil, false, catalog.ErrInvalidInput("idempotency_key", "必须提供幂等键 Idempotency-Key")
@@ -1204,6 +1221,9 @@ func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in S
 	capObj, pickedNodeID, params, err := s.ValidateTaskInput(ctx, actor, in)
 	if err != nil {
 		return nil, false, err
+	}
+	if !HasAsyncExecutor(in.SlotCode, capObj.Modality) {
+		return nil, false, catalog.NewError(422, "slot_not_implemented", "该槽位尚未接入异步任务执行器")
 	}
 
 	id, err := s.newID("tsk_")
@@ -1239,7 +1259,8 @@ func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in S
 }
 
 var localTaskKinds = map[string]bool{
-	"editor.render_mp4": true,
+	"editor.render_mp4":  true,
+	"audio.sfx_generate": true,
 }
 
 // SubmitLocalTask queues a local execution task (such as editor.render_mp4) into ai_tasks without requiring a model slot binding.
@@ -1387,6 +1408,13 @@ func (s *Service) CancelTask(ctx context.Context, actor iam.SubjectContext, task
 	return s.store.CancelTask(ctx, taskID, actor.UserID, iam.HasPermission(actor.Access, PermissionCatalogManage))
 }
 
+func (s *Service) RetryTask(ctx context.Context, actor iam.SubjectContext, taskID string) (*catalog.Task, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	return s.store.RetryTask(ctx, taskID, actor.UserID, iam.HasPermission(actor.Access, PermissionCatalogManage))
+}
+
 func (s *Service) DeleteTask(ctx context.Context, actor iam.SubjectContext, taskID string) (*catalog.Task, error) {
 	if actor.UserID == "" {
 		return nil, iam.NewError(401, "authentication_required", "需要登录")
@@ -1454,4 +1482,13 @@ func checkModelGrant(ctx context.Context, store Store, actor iam.SubjectContext,
 		}
 	}
 	return iam.NewError(403, "permission_denied", "当前角色未被授权调用该模型")
+}
+
+// InferenceEndpoint resolves the compute node assigned when the task was queued.
+func (s *Service) InferenceEndpoint(ctx context.Context, id string) (string, error) {
+	node, err := s.store.GetComputeNode(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return node.EndpointURL, nil
 }

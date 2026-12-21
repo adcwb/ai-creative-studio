@@ -30,3 +30,14 @@ func TestProbeNode_ComfyUI(t *testing.T) {
 		t.Fatalf("expected devices field in gpu info, got %#v", info)
 	}
 }
+
+func TestRejectSimulatedNodes(t *testing.T) {
+	for _, body := range []string{"", `{"mode":"loopback_contract","weights_loaded":true}`, `{"status":"online","weights_loaded":false}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+		_, err := NewProber(srv.Client()).ProbeNode(context.Background(), catalog.ComputeNode{EndpointURL: srv.URL})
+		srv.Close()
+		if err == nil {
+			t.Errorf("accepted simulated node: %s", body)
+		}
+	}
+}

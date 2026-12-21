@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/audio"
 	"io"
 	"log/slog"
 	"net/http"
@@ -62,7 +63,7 @@ func randomLeaseToken() string {
 }
 
 // TaskExecutor executes a claimed task against live providers/compute engines when available.
-// A nil result with nil error falls back to the stub output completion record.
+// Missing executors and empty results are terminal failures.
 type TaskExecutor func(ctx context.Context, task *catalog.Task) (result map[string]any, latencyMS int, err error)
 
 // processNextTask claims one queued/expired task, renews its lease, and commits result + usage ledger.
@@ -109,10 +110,15 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 		cancel()
 		<-leaseDone
 		if latencyMS <= 0 {
-			latencyMS = 42
+			latencyMS = 0
 		}
 		completeCtx, completeCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer completeCancel()
+		if execErr == nil {
+			if code, message := invalidArtifact(task.SlotCode, res); code != "" {
+				return true, store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{TaskID: task.ID, LeaseToken: leaseToken, ErrorCode: code, ErrorMessage: message}, now.Add(time.Duration(latencyMS)*time.Millisecond))
+			}
+		}
 		if execErr != nil {
 			completeErr := store.CompleteTask(completeCtx, catalogapp.CompleteTaskInput{
 				TaskID:       task.ID,
@@ -120,11 +126,6 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 				Succeeded:    false,
 				ErrorCode:    "upstream_generation_failed",
 				ErrorMessage: execErr.Error(),
-				Usage: catalog.UsageRecord{
-					ID:        "usg_" + task.ID,
-					ModelID:   modelID,
-					LatencyMS: latencyMS,
-				},
 			}, now.Add(time.Duration(latencyMS)*time.Millisecond))
 			return true, completeErr
 		}
@@ -136,7 +137,7 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 				Succeeded:  true,
 				Result:     res,
 				Usage: catalog.UsageRecord{
-					ID:           "usg_" + task.ID,
+					ID:           fmt.Sprintf("usg_%s_%d", task.ID, task.Attempt),
 					ModelID:      modelID,
 					LatencyMS:    latencyMS,
 					InputTokens:  inTokens,
@@ -148,27 +149,37 @@ func processNextTaskWithExecutor(ctx context.Context, store TaskLeaseStore, exec
 		}
 	}
 
-	stubCompleteCtx, stubCompleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer stubCompleteCancel()
-	completeErr := store.CompleteTask(stubCompleteCtx, catalogapp.CompleteTaskInput{
-		TaskID:     task.ID,
-		LeaseToken: leaseToken,
-		Succeeded:  true,
-		Result: map[string]any{
-			"media_url":  "",
-			"output_url": "",
-			"slot_code":  task.SlotCode,
-			"mode":       "worker_loop",
-		},
-		Usage: catalog.UsageRecord{
-			ID:           "usg_" + task.ID,
-			ModelID:      modelID,
-			LatencyMS:    42,
-			OutputTokens: 1,
-			MediaSeconds: 1.0,
-		},
-	}, now.Add(42*time.Millisecond))
-	return true, completeErr
+	return true, store.CompleteTask(context.WithoutCancel(ctx), catalogapp.CompleteTaskInput{
+		TaskID: task.ID, LeaseToken: leaseToken, ErrorCode: "slot_not_implemented", ErrorMessage: "未配置任务执行器",
+	}, now)
+}
+
+func invalidArtifact(slot string, result map[string]any) (string, string) {
+	if result == nil {
+		return "slot_not_implemented", "当前任务没有可用的执行器"
+	}
+	if result["mode"] == "loopback_contract" || result["mode"] == "worker_loop" {
+		return "invalid_artifact", "模拟输出不能作为创作结果"
+	}
+	if isPromptEnhanceSlotCode(slot) {
+		if s, _ := result["enhanced_prompt"].(string); strings.TrimSpace(s) != "" {
+			return "", ""
+		}
+	} else if slot == "audio.asr_transcribe" {
+		if segments, ok := result["segments"].([]audio.TranscriptSegment); ok && segments != nil {
+			return "", ""
+		}
+	} else {
+		for _, k := range []string{"media_url", "output_url"} {
+			u, _ := result[k].(string)
+			for _, prefix := range []string{"/api/v1/media/", "https://", "http://", "data:image/"} {
+				if strings.HasPrefix(u, prefix) && strings.TrimSpace(strings.TrimPrefix(u, prefix)) != "" {
+					return "", ""
+				}
+			}
+		}
+	}
+	return "empty_artifact", "任务没有返回有效产物"
 }
 
 func run(parent context.Context) (resultErr error) {
@@ -227,6 +238,19 @@ func run(parent context.Context) (resultErr error) {
 	}
 
 	catalogRepo := postgres.NewCatalogRepo(pool)
+	if bindings, err := catalogRepo.ListSlotBindings(ctx); err != nil {
+		slog.Warn("cannot check async task bindings", "error", err)
+	} else {
+		var unsupported []string
+		for _, binding := range bindings {
+			if !catalogapp.HasAsyncExecutor(binding.SlotCode, binding.Modality) {
+				unsupported = append(unsupported, binding.SlotCode)
+			}
+		}
+		if len(unsupported) > 0 {
+			slog.Info("slots without an async task executor", "slots", unsupported)
+		}
+	}
 
 	var catCipher catalogapp.SecretCipher
 	if kek, kekErr := envelope.LoadKEK(); kekErr == nil {
@@ -254,7 +278,7 @@ func run(parent context.Context) (resultErr error) {
 	}
 	blobStore, blobBackend, blobErr := blob.OpenFromEnv(filepath.Join(dataDir, "blobs"))
 	if blobErr != nil {
-		slog.Warn("worker blob store unavailable; generated images will keep upstream URLs", "error", blobErr)
+		return fmt.Errorf("worker blob store unavailable: %w", blobErr)
 	} else {
 		slog.Info("worker blob storage ready", "backend", blobBackend)
 		if prober, ok := blobStore.(interface{ Probe(context.Context) error }); ok && blobBackend == "s3" {
@@ -439,6 +463,27 @@ func buildLiveTaskExecutorWithDeps(
 		if resolver == nil {
 			return nil, 0, nil
 		}
+		if task.SlotCode == "audio.asr_transcribe" {
+			started := time.Now()
+			source, _ := extra["source_media_url"].(string)
+			media, err := speechSource(ctx, httpClient, blobStore, source)
+			if err != nil {
+				return nil, 1, err
+			}
+			response, err := inferSpeech(ctx, resolver, httpClient, task, "funasr", map[string]any{
+				"source_media_url": media, "language": extra["language"], "hotwords": extra["hotwords"], "diarization_enabled": extra["diarization_enabled"],
+			})
+			if err != nil {
+				return nil, 1, err
+			}
+			if response.Segments == nil {
+				return nil, 1, errors.New("识别服务未返回字幕字段")
+			}
+			if err := audio.ValidateTranscriptSegments(response.Segments); err != nil {
+				return nil, 1, err
+			}
+			return map[string]any{"segments": response.Segments, "mode": response.Mode}, int(time.Since(started).Milliseconds()), nil
+		}
 		if isPromptEnhanceSlotCode(task.SlotCode) {
 			execSlot, err := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID)
 			if err != nil {
@@ -566,7 +611,35 @@ func buildLiveTaskExecutorWithDeps(
 				if voice == "" {
 					voice = "Cherry"
 				}
-				mediaRes, err = providers.GenerateShotVoiceWithUsage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
+				if strings.HasPrefix(voice, "voc_") {
+					if audioStore == nil {
+						return nil, 1, errors.New("音色库不可用")
+					}
+					profile, e := audioStore.GetVoice(ctx, voice)
+					if e != nil {
+						return nil, 1, e
+					}
+					if profile == nil {
+						return nil, 1, errors.New("找不到所选音色")
+					}
+					ref, e := speechSource(ctx, httpClient, blobStore, profile.ReferenceAudioURL)
+					if e != nil {
+						return nil, 1, e
+					}
+					out, e := inferSpeech(ctx, resolver, httpClient, task, profile.Engine, map[string]any{
+						"text": req.Prompt, "voice_id": voice, "reference_audio_url": ref, "reference_duration_sec": profile.ReferenceDurationSec,
+						"reference_transcript": profile.ReferenceTranscript, "speed": extra["speed"], "emotion": extra["emotion"], "pause_ms": extra["pause_ms"],
+					})
+					if e != nil {
+						return nil, 1, e
+					}
+					if out.AudioBase64 == "" || !strings.HasPrefix(out.Mime, "audio/") {
+						return nil, 1, errors.New("克隆音色未生成音频")
+					}
+					mediaRes = &providers.MediaGenResult{MediaURL: "data:" + out.Mime + ";base64," + out.AudioBase64}
+				} else {
+					mediaRes, err = providers.GenerateShotVoiceWithUsage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
+				}
 			} else {
 				params, _ := task.Payload["params"].(map[string]any)
 				if params == nil {
@@ -584,27 +657,6 @@ func buildLiveTaskExecutorWithDeps(
 				return nil, int(time.Since(started).Milliseconds()), err
 			}
 			storedURL := "/api/v1/media/" + media.Key
-			if shotVoice && audioStore != nil {
-				dubProjID, _ := extra["dubbing_project_id"].(string)
-				lineID, _ := extra["line_id"].(string)
-				if strings.TrimSpace(dubProjID) != "" && strings.TrimSpace(lineID) != "" {
-					if dubProj, getErr := audioStore.GetDubbingProject(ctx, dubProjID); getErr == nil && dubProj != nil {
-						changed := false
-						for i := range dubProj.Lines {
-							if dubProj.Lines[i].ID == lineID {
-								dubProj.Lines[i].OutputURL = storedURL
-								dubProj.Lines[i].OutputTaskID = task.ID
-								changed = true
-								break
-							}
-						}
-						if changed {
-							dubProj.UpdatedAt = time.Now().UTC()
-							_, _ = audioStore.UpdateDubbingProject(ctx, *dubProj)
-						}
-					}
-				}
-			}
 			latencyMS := int(time.Since(started).Milliseconds())
 			if latencyMS <= 0 {
 				latencyMS = 1
@@ -816,7 +868,6 @@ func persistGeneratedImageOnce(
 	workspaceID, taskID, mediaURL string,
 ) (blob.ObjectInfo, error) {
 	var imgBytes []byte
-	var contentType string
 
 	if strings.HasPrefix(mediaURL, "data:") {
 		comma := strings.IndexByte(mediaURL, ',')
@@ -828,7 +879,6 @@ func persistGeneratedImageOnce(
 		if !strings.Contains(strings.ToLower(meta), ";base64") {
 			return blob.ObjectInfo{}, errors.New("unsupported non-base64 data URI")
 		}
-		contentType = strings.TrimSuffix(meta, ";base64")
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
 			return blob.ObjectInfo{}, fmt.Errorf("decode image data URI: %w", err)
@@ -861,14 +911,14 @@ func persistGeneratedImageOnce(
 			return blob.ObjectInfo{}, errors.New("generated image exceeds 32 MiB limit")
 		}
 		imgBytes = body
-		contentType = strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
 	}
 
 	if len(imgBytes) == 0 {
 		return blob.ObjectInfo{}, errors.New("downloaded image is empty")
 	}
-	if contentType == "" || contentType == "application/octet-stream" {
-		contentType = http.DetectContentType(imgBytes)
+	contentType := http.DetectContentType(imgBytes)
+	if !strings.HasPrefix(contentType, "image/") {
+		return blob.ObjectInfo{}, errors.New("图像服务未返回有效的图片内容")
 	}
 	ext := extForImageContentType(contentType)
 	key := fmt.Sprintf(

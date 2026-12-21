@@ -68,6 +68,15 @@ func (m *memEditorStore) DeleteProject(_ context.Context, projectID string) erro
 	return nil
 }
 
+type testRenderDispatcher struct{}
+
+func (testRenderDispatcher) DispatchRenderTask(_ context.Context, _ iam.SubjectContext, req RenderDispatchRequest) (string, error) {
+	if proj, ok := req.Extra["project"].(editor.Project); !ok || len(proj.Tracks) != 4 || req.Extra["subtitles"] != "embedded" {
+		return "", editor.ErrValidation("project", "缺少导出时的轨道")
+	}
+	return "render_task", nil
+}
+
 func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	store := newMemEditorStore()
 	blob := fakeEditorBlob{
@@ -77,7 +86,7 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 			"outputs/ws_demo/v1.wav": []byte("RIFF\x24\x00\x00\x00WAVEfmt audio1234"),
 		},
 	}
-	svc := NewService(store, jianying.NewBuilderWithBlob(blob), nil, nil)
+	svc := NewService(store, jianying.NewBuilderWithBlob(blob), testRenderDispatcher{}, nil)
 	ctx := context.Background()
 	actor := iam.SubjectContext{
 		UserID:        "u1",
@@ -113,7 +122,7 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 		t.Fatalf("unexpected imported project tracks/duration: %+v dur=%d", proj.Tracks, editor.ComputeTotalDurationMS(*proj))
 	}
 
-	taskID, updated, err := svc.TriggerRenderMP4(ctx, actor, proj.ID)
+	taskID, updated, err := svc.TriggerRenderMP4(ctx, actor, proj.ID, "embedded")
 	if err != nil || taskID == "" || updated.LastRenderURL != "" {
 		t.Fatalf("TriggerRenderMP4 failed: err=%v task=%q renderURL=%q", err, taskID, updated.LastRenderURL)
 	}

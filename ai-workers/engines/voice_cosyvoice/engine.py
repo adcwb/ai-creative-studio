@@ -50,11 +50,12 @@ class CosyVoiceWorker:
     """Clean-room CosyVoice worker adapter with explicit 5-15s clone reference validation."""
 
     def __init__(self, weights_loaded: bool = False) -> None:
-        self.weights_loaded = weights_loaded
+        self.weights_loaded = False  # A flag alone cannot load an inference backend.
 
     def health(self) -> dict:
         return {
-            "status": "online",
+            "status": "unavailable",
+            "mode": "loopback_contract",
             "engine": "cosyvoice_2",
             "license": "Apache-2.0",
             "weights_loaded": self.weights_loaded,
@@ -85,5 +86,5 @@ class CosyVoiceWorker:
 
         est_duration = max(0.4, min(10.0, len(text.strip()) * 0.12 / speed))
         wav = build_pcm16_wav(duration_sec=est_duration, sample_rate=24000)
-        mode = "cosyvoice_live" if self.weights_loaded else "loopback_contract"
+        mode = "loopback_contract"
         return SynthesisResult(wav_bytes=wav, sample_rate=24000, duration_sec=est_duration, mode=mode)

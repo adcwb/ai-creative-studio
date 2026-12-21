@@ -7,11 +7,12 @@ class EchoMimicV2Worker:
     """Clean-room EchoMimicV2 worker adapter using MediaPipe holistic landmarks."""
 
     def __init__(self, weights_loaded: bool = False) -> None:
-        self.weights_loaded = weights_loaded
+        self.weights_loaded = False  # A flag alone cannot load an inference backend.
 
     def health(self) -> dict:
         return {
-            "status": "online",
+            "status": "unavailable",
+            "mode": "loopback_contract",
             "engine": "echomimic_v2",
             "pose_driver": "mediapipe_holistic",
             "license": "Apache-2.0",
@@ -31,7 +32,7 @@ class EchoMimicV2Worker:
             raise ValueError("portrait_image_url is required for EchoMimicV2 synthesis")
         if not audio_url.strip():
             raise ValueError("audio_url is required")
-        mode = "echomimic_live" if self.weights_loaded else "loopback_contract"
+        mode = "loopback_contract"
         return {
             "engine": "echomimic_v2",
             "pose_driver": "mediapipe_holistic",

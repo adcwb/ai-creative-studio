@@ -1,6 +1,11 @@
 package ffmpeg
 
 import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,7 +34,7 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 				Kind: editor.TrackVoice,
 				Name: "Voice",
 				Clips: []editor.TimelineClip{
-					{ID: "vo1", Label: "Narrator", MediaURL: "s3://studio/vo1.wav", StartMS: 500, DurationMS: 2000, Volume: 1},
+					{ID: "vo1", Label: "Narrator", MediaURL: "s3://studio/vo1.wav", StartMS: 500, DurationMS: 2000, Volume: 1.5},
 				},
 			},
 			{
@@ -48,7 +53,10 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildRenderPlan failed: %v", err)
 	}
-	if plan.ExpectedDurationMS != 5500 || !strings.Contains(plan.FilterComplex, "sidechaincompress") {
+	if !strings.Contains(plan.FilterComplex, "volume='clip(1.500000,0,2)'") {
+		t.Fatalf("expected amplified audio: %s", plan.FilterComplex)
+	}
+	if plan.ExpectedDurationMS != 5500 || !strings.Contains(plan.FilterComplex, "between(t,0.380,2.780)") || !strings.Contains(plan.FilterComplex, "fade=t=in:st=0:d=0.500:alpha=1") {
 		t.Fatalf("unexpected render plan: %+v", plan)
 	}
 
@@ -84,7 +92,7 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 		t.Fatalf("BuildRenderPlan for still image failed: %v", err)
 	}
 	joined := strings.Join(imgPlan.Args, " ")
-	if !strings.Contains(joined, "-loop 1 -t 3.000 -i /tmp/poster.png") {
+	if !strings.Contains(joined, "-loop 1 -framerate 25 -t 3.000 -i /tmp/poster.png") {
 		t.Fatalf("expected -loop 1 for still image, got %s", joined)
 	}
 	anullPos := strings.Index(joined, "anullsrc")
@@ -94,5 +102,98 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 	}
 	if !strings.Contains(joined, "-map [vout] -map 1:a") {
 		t.Fatalf("expected explicit null audio mapping, got %s", joined)
+	}
+}
+
+func TestRenderActualTimeline(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " unavailable")
+		}
+	}
+	dir := t.TempDir()
+	run := func(args ...string) []byte {
+		cmd := exec.Command("ffmpeg", append([]string{"-loglevel", "error"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("ffmpeg failed: %s %v", out, err)
+		}
+		return out
+	}
+	run("-f", "lavfi", "-i", "color=c=red:s=320x180:d=2", "-f", "lavfi", "-i", "sine=frequency=220:duration=2", "-c:v", "libx264", "-c:a", "aac", "a.mp4")
+	run("-f", "lavfi", "-i", "sine=frequency=440:duration=2", "tone.wav")
+	p := editor.Project{Title: "Timeline", Width: 320, Height: 180, FPS: 25, Ducking: editor.DefaultDucking(), Tracks: []editor.TimelineTrack{
+		{Kind: editor.TrackVideo, Clips: []editor.TimelineClip{{MediaURL: "a.mp4", DurationMS: 1000, Volume: 1}, {MediaURL: "a.mp4", StartMS: 1500, DurationMS: 1500, Transition: &editor.TransitionSpec{Kind: "fade_black", DurationMS: 200}, Keyframes: []editor.KeyframeSpec{{Property: "opacity", Value: 0.8}, {Property: "opacity", TimeMS: 400, Value: 1}, {Property: "scale", Value: .7}, {Property: "x", TimeMS: 300, Value: 15}}}}},
+		{Kind: editor.TrackVoice, Clips: []editor.TimelineClip{{MediaURL: "tone.wav", StartMS: 500, DurationMS: 500, Volume: 1}, {MediaURL: "tone.wav", StartMS: 800, DurationMS: 400, Volume: .4}}},
+		{Kind: editor.TrackSFX, Clips: []editor.TimelineClip{{MediaURL: "tone.wav", StartMS: 100, DurationMS: 500, Volume: .5}}},
+		{Kind: editor.TrackBGM, Clips: []editor.TimelineClip{{MediaURL: "tone.wav", DurationMS: 2000, Volume: .2}}},
+		{Kind: editor.TrackVoice, Muted: true, Clips: []editor.TimelineClip{{MediaURL: "missing.wav", DurationMS: 2000}}},
+		{Kind: editor.TrackSubtitle, Clips: []editor.TimelineClip{{Text: "Studio", StartMS: 2000, DurationMS: 900}}},
+	}}
+	plan, err := BuildTimeline(p, "out.mp4", map[string]bool{"a.mp4": true}, "burn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.FilterComplex, "amix=inputs=6") || strings.Contains(plan.FilterComplex, "concat=") {
+		t.Fatal(plan.FilterComplex)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "timeline.ass"), []byte(plan.Subtitles), 0600); err != nil {
+		t.Fatal(err)
+	}
+	log := string(run(plan.Args...))
+	if !strings.Contains(log, "black_start:") || !strings.Contains(log, "silence_start:") {
+		t.Fatalf("missing render diagnostics: %s", log)
+	}
+	pcm := run("-ss", "0.540", "-i", "out.mp4", "-t", "0.25", "-vn", "-ac", "1", "-f", "s16le", "-")
+	if len(pcm) < 1000 || bytes.Count(pcm, []byte{0}) > len(pcm)*9/10 {
+		t.Fatal("mix is silent")
+	}
+	summary, err := Probe(context.Background(), filepath.Join(dir, "out.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateProbeSummary(summary, p); err != nil {
+		t.Fatal(err)
+	}
+	if summary.DurationMS < 2900 || summary.DurationMS > 3100 {
+		t.Fatal(summary)
+	}
+	sample := func(at string) []byte {
+		return run("-ss", at, "-i", "out.mp4", "-vframes", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+	}
+	gap := sample("1.28")
+	if len(gap) < 3 || gap[0] > 15 {
+		t.Fatal("missing black gap")
+	}
+	frame := sample("2.32")
+	white := 0
+	for i := 0; i < len(frame)-2; i += 3 {
+		if frame[i] > 185 && frame[i+1] > 185 && frame[i+2] > 185 {
+			white++
+		}
+	}
+	if white < 4 {
+		t.Fatal("subtitle not burned into video")
+	}
+
+	p.Tracks[0].Clips[0].Transition = &editor.TransitionSpec{Kind: "wipe", DurationMS: 800}
+	p.Tracks = []editor.TimelineTrack{p.Tracks[0], p.Tracks[len(p.Tracks)-1]}
+	soft, err := BuildTimeline(p, "soft.mp4", nil, "embedded")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(soft.Args...)
+	info, err := Probe(context.Background(), filepath.Join(dir, "soft.mp4"))
+	if err != nil || info.SubtitleCodec != "mov_text" || strings.Contains(soft.FilterComplex, "subtitles=") {
+		t.Fatalf("expected selectable subtitles: %+v %v", info, err)
+	}
+	wipe := run("-ss", "0.4", "-i", "soft.mp4", "-vframes", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+	if len(wipe) < 320*180*3 || wipe[3*(90*320+50)] < 150 || wipe[3*(90*320+270)] > 20 {
+		t.Fatal("wipe should reveal only the left half at its midpoint")
+	}
+	off, err := BuildTimeline(p, "clean.mp4", nil, "off")
+	if err != nil || off.Subtitles != "" || strings.Contains(off.FilterComplex, "subtitles=") {
+		t.Fatal("expected no subtitles")
 	}
 }

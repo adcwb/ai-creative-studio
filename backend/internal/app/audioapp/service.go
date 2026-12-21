@@ -271,9 +271,9 @@ func (s *Service) SynthesizeDubbingLine(ctx context.Context, actor iam.SubjectCo
 		return "", nil, err
 	}
 	proj.Lines[targetIdx].OutputTaskID = taskID
+	proj.Lines[targetIdx].OutputURL = ""
 	proj.UpdatedAt = s.now()
-	updated, err := s.store.UpdateDubbingProject(ctx, *proj)
-	return taskID, updated, err
+	return taskID, proj, nil
 }
 
 // --- Smart Transcription & Word-Level Alignment ---
@@ -316,30 +316,31 @@ func (s *Service) CreateTranscript(ctx context.Context, actor iam.SubjectContext
 		hotwords = []string{}
 	}
 	now := s.now()
-	// Provide clean initial word-aligned starter segment if dispatcher is optional in dev/test
-	initialSegs := []audio.TranscriptSegment{}
-	taskID := ""
-	if s.dispatcher != nil {
-		idem, err := s.newID("asr_")
-		if err != nil {
-			return nil, "", err
-		}
-		tid, dErr := s.dispatcher.DispatchTask(ctx, actor, TaskDispatchRequest{
-			IdempotencyKey: idem,
-			WorkspaceID:    wsID,
-			SlotCode:       "audio.asr_transcribe",
-			Prompt:         in.Title,
-			Extra: map[string]any{
-				"transcript_id":       id,
-				"source_media_url":    strings.TrimSpace(in.SourceMediaURL),
-				"language":            lang,
-				"hotwords":            hotwords,
-				"diarization_enabled": in.DiarizationEnabled,
-			},
-		})
-		if dErr == nil {
-			taskID = tid
-		}
+	if s.dispatcher == nil {
+		return nil, "", audio.NewError(503, "provider_not_ready", "语音识别未配置")
+	}
+	idem, err := s.newID("asr_")
+	if err != nil {
+		return nil, "", err
+	}
+	tid, dErr := s.dispatcher.DispatchTask(ctx, actor, TaskDispatchRequest{
+		IdempotencyKey: idem,
+		WorkspaceID:    wsID,
+		SlotCode:       "audio.asr_transcribe",
+		Prompt:         in.Title,
+		Extra: map[string]any{
+			"transcript_id":       id,
+			"source_media_url":    strings.TrimSpace(in.SourceMediaURL),
+			"language":            lang,
+			"hotwords":            hotwords,
+			"diarization_enabled": in.DiarizationEnabled,
+		},
+	})
+	if dErr != nil {
+		return nil, "", dErr
+	}
+	if tid == "" {
+		return nil, "", audio.NewError(503, "dispatch_failed", "转写任务未创建")
 	}
 	created, err := s.store.CreateTranscript(ctx, audio.Transcript{
 		ID:                 id,
@@ -350,12 +351,13 @@ func (s *Service) CreateTranscript(ctx context.Context, actor iam.SubjectContext
 		Language:           lang,
 		Hotwords:           hotwords,
 		DiarizationEnabled: in.DiarizationEnabled,
-		Segments:           initialSegs,
-		Status:             "ready",
+		Segments:           []audio.TranscriptSegment{},
+		TaskID:             tid,
+		Status:             "queued",
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	})
-	return created, taskID, err
+	return created, tid, err
 }
 
 func (s *Service) UpdateTranscriptSegments(ctx context.Context, actor iam.SubjectContext, transcriptID string, segs []audio.TranscriptSegment) (*audio.Transcript, error) {
@@ -375,6 +377,9 @@ func (s *Service) ExportSubtitles(ctx context.Context, actor iam.SubjectContext,
 	tr, err := s.store.GetTranscript(ctx, transcriptID)
 	if err != nil {
 		return "", "", err
+	}
+	if tr.Status != "ready" || len(tr.Segments) == 0 {
+		return "", "", audio.ErrInvalidInput("segments", "没有可导出的字幕")
 	}
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "srt":

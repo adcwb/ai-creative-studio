@@ -61,8 +61,11 @@ func (p *Prober) ProbeNode(ctx context.Context, node catalog.ComputeNode) (map[s
 		return nil, err
 	}
 	out := map[string]any{}
-	if len(strings.TrimSpace(string(raw))) > 0 {
-		_ = json.Unmarshal(raw, &out)
+	if err := json.Unmarshal(raw, &out); err != nil || len(out) == 0 {
+		return nil, fmt.Errorf("推理节点没有返回有效状态")
+	}
+	if out["mode"] == "loopback_contract" || out["weights_loaded"] == false || out["status"] == "unavailable" {
+		return nil, fmt.Errorf("推理节点没有可用模型")
 	}
 	return out, nil
 }

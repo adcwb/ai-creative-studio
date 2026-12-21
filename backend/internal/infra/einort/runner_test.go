@@ -64,11 +64,8 @@ func TestEinoRuntime_SkillInterruptAndResume(t *testing.T) {
 		events = append(events, ev)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("Resume failed: %v", err)
-	}
-	if resumed.Status != agentic.RunCompleted || !strings.Contains(resumed.OutputText, "CloudWeGo Eino ADK") {
-		t.Fatalf("expected completed Eino output after resume, got %#v", resumed)
+	if err == nil || !strings.Contains(err.Error(), "未修改任何数据") {
+		t.Fatalf("unsupported write reported success: %+v err=%v", resumed, err)
 	}
 }
 

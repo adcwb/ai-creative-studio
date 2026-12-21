@@ -8,7 +8,9 @@ def test_worker_gateway_heartbeat_and_dispatch():
     hb = gw.heartbeat_payload(active_leases=2)
     assert hb["node_code"] == "gpu-node-a"
     assert hb["active_leases"] == 2
-    assert set(hb["supported_engines"]) == {
+    assert hb["supported_engines"] == []
+    assert hb["status"] == "unavailable"
+    assert set(hb["contract_engines"]) == {
         "cosyvoice_2",
         "funasr",
         "musetalk_1_5",

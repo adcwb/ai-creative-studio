@@ -393,7 +393,7 @@ func (s *Service) ApplyDramaMedia(ctx context.Context, actor iam.SubjectContext,
 	return err
 }
 
-func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext, projectID string) (string, *editor.Project, error) {
+func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext, projectID, subtitles string) (string, *editor.Project, error) {
 	if err := requireWrite(actor); err != nil {
 		return "", nil, err
 	}
@@ -412,38 +412,45 @@ func (s *Service) TriggerRenderMP4(ctx context.Context, actor iam.SubjectContext
 		return "", nil, editor.ErrValidation("tracks_json", "请先向时间轴添加至少一个有效片段后再发起渲染")
 	}
 
+	if subtitles == "" {
+		subtitles = "burn"
+	}
+	if subtitles != "burn" && subtitles != "embedded" && subtitles != "off" {
+		return "", nil, editor.ErrValidation("subtitles", "不支持的字幕导出方式")
+	}
 	tok, err := s.newID("render")
 	if err != nil {
 		return "", nil, err
 	}
-	taskID := "task_" + tok
-	if s.renders != nil {
-		taskID, err = s.renders.DispatchRenderTask(ctx, actor, RenderDispatchRequest{
-			IdempotencyKey: "editor-render-" + tok,
-			WorkspaceID:    p.WorkspaceID,
-			ProjectID:      p.ID,
-			Title:          p.Title,
-			TotalMS:        totalMS,
-			Extra: map[string]any{
-				"project_id":      p.ID,
-				"fps":             p.FPS,
-				"width":           p.Width,
-				"height":          p.Height,
-				"ducking_windows": editor.ComputeBgmDuckingWindows(*p),
-			},
-		})
-		if err != nil {
-			return "", nil, err
-		}
+	if s.renders == nil {
+		return "", nil, editor.ErrValidation("render", "未配置渲染任务执行器")
 	}
-	p.LastRenderTaskID = taskID
-	p.LastRenderURL = ""
-	p.UpdatedAt = time.Now().UTC()
-	updated, err := s.store.UpdateProject(ctx, *p)
+	taskID, err := s.renders.DispatchRenderTask(ctx, actor, RenderDispatchRequest{
+		IdempotencyKey: "editor-render-" + tok,
+		WorkspaceID:    p.WorkspaceID,
+		ProjectID:      p.ID,
+		Title:          p.Title,
+		TotalMS:        totalMS,
+		Extra: map[string]any{
+			"project_id":      p.ID,
+			"fps":             p.FPS,
+			"width":           p.Width,
+			"height":          p.Height,
+			"ducking_windows": editor.ComputeBgmDuckingWindows(*p),
+			"subtitles":       subtitles,
+			"project":         *p,
+		},
+	})
 	if err != nil {
 		return "", nil, err
 	}
-	return taskID, updated, nil
+	if taskID == "" {
+		return "", nil, editor.ErrValidation("render", "渲染任务未创建")
+	}
+	// The queue transaction links the task. Never persist the submission-time tracks here.
+	p.LastRenderTaskID = taskID
+	p.LastRenderURL = ""
+	return taskID, p, nil
 }
 
 func (s *Service) ExportJianYingDraft(ctx context.Context, actor iam.SubjectContext, projectID string) (string, []byte, error) {

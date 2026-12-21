@@ -70,6 +70,8 @@ export interface TranscriptSegment {
 }
 
 export interface Transcript {
+  task_id?: string
+  error_message?: string
   id: string
   workspace_id: string
   owner_user_id: string

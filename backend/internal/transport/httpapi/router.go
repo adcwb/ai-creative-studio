@@ -125,6 +125,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/tasks/{id}", handleGetTask(cfg.CatalogService))
 	mux.HandleFunc("DELETE /api/v1/tasks/{id}", handleDeleteTask(cfg.CatalogService, cfg.MediaStore))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/cancel", handleCancelTask(cfg.CatalogService))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/retry", handleRetryTask(cfg.CatalogService))
 
 	mux.HandleFunc("GET /api/v1/admin/catalog/providers", handleListProviders(cfg.CatalogService))
 	mux.HandleFunc("POST /api/v1/admin/catalog/providers", handleCreateProvider(cfg.CatalogService))

@@ -192,43 +192,34 @@ export function AvatarStudioPage() {
       rtcPeerRef.current?.close()
       rtcPeerRef.current = null
 
-      let sdpOffer = 'v=0\r\no=studio-client 0 0 IN IP4 127.0.0.1\r\n'
-      const PeerCtor =
-        typeof globalThis !== 'undefined'
-          ? (globalThis as { RTCPeerConnection?: typeof RTCPeerConnection }).RTCPeerConnection
-          : undefined
-
-      let peer: RTCPeerConnection | null = null
-      if (PeerCtor) {
-        peer = new PeerCtor({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
-        if (typeof peer.createDataChannel === 'function') {
-          peer.createDataChannel('studio-control')
-        }
-        const offer = await peer.createOffer()
-        await peer.setLocalDescription(offer)
-        if (offer.sdp) {
-          sdpOffer = offer.sdp
-        }
-        rtcPeerRef.current = peer
-      }
-
+      if (typeof RTCPeerConnection === 'undefined') throw new Error(t('浏览器不支持实时对话'))
+      const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+      rtcPeerRef.current = peer
+      peer.createDataChannel('studio-control')
+      const offer = await peer.createOffer()
+      await peer.setLocalDescription(offer)
+      const sdpOffer = offer.sdp ?? ''
       const res = await negotiateAvatarWebRTC({
         avatar_profile_id: profId,
         sdp_offer: sdpOffer,
         barge_in_enabled: bargeInEnabled,
       })
 
-      if (peer && res.sdp_answer) {
-        try {
-          await peer.setRemoteDescription({ type: 'answer', sdp: res.sdp_answer })
-        } catch {
-          // Loopback/mock signaling answer SDP may be a minimal summary; keep channel state usable
-        }
+      if (peer !== rtcPeerRef.current) return
+      const syncConnection = () => {
+        if (peer !== rtcPeerRef.current) return
+        const state = peer.connectionState
+        setRtcConnState(state === 'connected' ? 'connected' :
+          state === 'new' || state === 'connecting' ? 'connecting' : 'closed')
       }
-
+      peer.onconnectionstatechange = syncConnection
+      await peer.setRemoteDescription({ type: 'answer', sdp: res.sdp_answer })
       setRtcState(res)
-      setRtcConnState('connected')
+      syncConnection()
     } catch (err) {
+      rtcPeerRef.current?.close()
+      rtcPeerRef.current = null
+      setRtcState(null)
       setRtcConnState('closed')
       setError(err)
     } finally {

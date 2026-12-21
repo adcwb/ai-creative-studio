@@ -8,11 +8,12 @@ const (
 	TrackVideo    TrackKind = "video"
 	TrackVoice    TrackKind = "voice"
 	TrackBGM      TrackKind = "bgm"
+	TrackSFX      TrackKind = "sfx"
 	TrackSubtitle TrackKind = "subtitle"
 )
 
 type TransitionSpec struct {
-	Kind       string `json:"kind"` // none | cross_dissolve | fade_black
+	Kind       string `json:"kind"` // none | cross_dissolve | fade_black | wipe
 	DurationMS int    `json:"duration_ms"`
 }
 

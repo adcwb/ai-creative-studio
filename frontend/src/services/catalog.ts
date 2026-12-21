@@ -125,6 +125,7 @@ export interface SlotBinding {
 }
 
 export interface ResolvedSlotView {
+  async_supported?: boolean
   binding: SlotBinding
   primary?: ModelCapability | null
   candidates?: ModelCapability[]
@@ -386,6 +387,18 @@ export async function listAllTasks(status?: string): Promise<TaskItem[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   const res = await request<{ items: TaskItem[] }>(`/admin/ops/tasks${query}`)
   return res.items
+}
+
+export function onTaskRetried(handler: (task: TaskItem) => void) {
+  const listener = (event: Event) => handler((event as CustomEvent<TaskItem>).detail)
+  window.addEventListener('studio-task-retried', listener)
+  return () => window.removeEventListener('studio-task-retried', listener)
+}
+
+export async function retryTask(id: string): Promise<TaskItem> {
+  const task = await request<TaskItem>('/tasks/' + encodeURIComponent(id) + '/retry', { method: 'POST' })
+  window.dispatchEvent(new CustomEvent('studio-task-retried', { detail: task }))
+  return task
 }
 
 export function cancelTask(id: string): Promise<TaskItem> {

@@ -24,6 +24,7 @@ import {
   cancelTask,
   deleteTask,
   getTask,
+  onTaskRetried,
   listOwnTasks,
   listPublicSlots,
   submitTask,
@@ -335,6 +336,11 @@ export function ImageStudioPage() {
     setReuseWarnings([])
     void loadTasksForWorkspace(workspaceId, seq)
   }, [loadTasksForWorkspace, workspaceId])
+
+  useEffect(() => onTaskRetried((task) => {
+    if (task.workspace_id !== workspaceId || !isImageGalleryTask(task)) return
+    setTasks((prev) => prev.map((item) => item.id === task.id ? task : item))
+  }), [workspaceId])
 
   const refreshAll = useCallback(async () => {
     const seq = workspaceSeqRef.current

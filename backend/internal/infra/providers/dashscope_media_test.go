@@ -202,3 +202,12 @@ func TestDashScopeRequestRetriesAndJobResilientPoll(t *testing.T) {
 		t.Fatalf("unexpected video URL: %s", out.Output.VideoURL)
 	}
 }
+
+func TestUnknownCloneNeverUsesPreset(t *testing.T) {
+	if normalizeDashScopeVoice("voc_custom") != "" {
+		t.Fatal("unknown cloned voice mapped to a preset")
+	}
+	if got := qwenAudioTTSVoices("custom-provider-id"); len(got) != 1 || got[0] != "custom-provider-id" {
+		t.Fatal(got)
+	}
+}

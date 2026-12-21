@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -314,6 +315,15 @@ func (f *fakeStore) CancelTask(_ context.Context, id, _ string, _ bool) (*catalo
 	f.tasks[id] = t
 	return &t, nil
 }
+
+func (f *fakeStore) RetryTask(_ context.Context, id, _ string, _ bool) (*catalog.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tasks[id]
+	t.Status = catalog.TaskQueued
+	f.tasks[id] = t
+	return &t, nil
+}
 func (f *fakeStore) DeleteTask(_ context.Context, id, userID string, isAdmin bool) (*catalog.Task, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -562,11 +572,29 @@ func TestCatalogService_PreflightHotSwapIdempotencyAndLeaseFencing(t *testing.T)
 		t.Fatalf("expected 403 for denied ResourceModel, got %v", err)
 	}
 
+	// A binding can remain usable by synchronous tools without having a queue worker.
+	chat := *cap1
+	chat.ID, chat.Modality, chat.Spec = "chat", catalog.ModalityTextChat, catalog.CapabilitySpec{}
+	store.caps[chat.ID] = chat
+	store.slots["assistant.chat"] = catalog.SlotBinding{SlotCode: "assistant.chat", Modality: chat.Modality, PrimaryCapabilityID: &chat.ID}
+	if _, _, err := svc.SubmitTask(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "not-queued", WorkspaceID: "ws_1", SlotCode: "assistant.chat", Params: catalog.TaskRequestParams{Prompt: "hi"},
+	}); err == nil || !strings.Contains(err.Error(), "异步任务执行器") {
+		t.Fatalf("expected a missing executor error, got %v", err)
+	}
+
 	// 7) Local execution task (editor.render_mp4) enqueues without slot binding and completes with empty ModelID
 	localWriter := iam.SubjectContext{
 		UserID:        "usr_editor",
 		PrimaryDeptID: "dept_video",
 		Access:        iam.EffectiveAccess{PermissionSet: map[string]bool{"project:workspace:write": true}},
+	}
+	sfx, created, err := svc.SubmitLocalTask(ctx, localWriter, SubmitLocalTaskInput{
+		IdempotencyKey: "idem-sfx-1", WorkspaceID: "ws_1", Kind: "audio.sfx_generate",
+		Params: catalog.TaskRequestParams{Prompt: "test", Extra: map[string]any{"kind": "sfx", "duration_sec": 3}},
+	})
+	if err != nil || !created || sfx.SlotCode != "audio.sfx_generate" || sfx.CapabilityID != nil {
+		t.Fatalf("local synthesis not queued: %+v %v", sfx, err)
 	}
 	renderTask, createdLocal, err := svc.SubmitLocalTask(ctx, localWriter, SubmitLocalTaskInput{
 		IdempotencyKey: "idem-render-1",

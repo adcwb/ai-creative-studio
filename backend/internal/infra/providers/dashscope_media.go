@@ -312,7 +312,7 @@ func normalizeDashScopeVoice(raw string) string {
 		return "Ethan"
 	default:
 		if strings.HasPrefix(trimmed, "voice_") || strings.HasPrefix(trimmed, "voc_") {
-			return "Cherry"
+			return ""
 		}
 		return trimmed
 	}
@@ -330,11 +330,7 @@ func qwenAudioTTSVoices(voice string) []string {
 	case "ethan", "ryan":
 		base = []string{trimmed, "xunanchuan_v3.1", "longanyang", "longcheng"}
 	default:
-		if strings.HasPrefix(lower, "voice_") || strings.HasPrefix(lower, "voc_") {
-			base = []string{"longanlingxin_v3.1", "longanhuan_v3.1", "longcanzhuyue", "longanhuan", "longxiaochun", "Cherry"}
-		} else {
-			base = []string{trimmed, "longanlingxin_v3.1", "longanhuan_v3.1", "longcanzhuyue", "longanhuan", "longxiaochun", "Cherry"}
-		}
+		base = []string{trimmed}
 	}
 	seen := make(map[string]struct{}, len(base))
 	out := make([]string, 0, len(base))
@@ -413,6 +409,9 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 
 func GenerateShotVoiceWithUsage(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (*MediaGenResult, error) {
 	resolvedVoice := normalizeDashScopeVoice(voice)
+	if resolvedVoice == "" {
+		return nil, fmt.Errorf("自定义音色 %q 需要绑定真实音色或参考音频", voice)
+	}
 	endpoint := "services/audio/tts/SpeechSynthesizer"
 	isQwenAudioTTS := strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-")
 	if isQwenAudioTTS {

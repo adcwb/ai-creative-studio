@@ -119,7 +119,7 @@ func mapTrackType(kind editor.TrackKind) string {
 	switch kind {
 	case editor.TrackVideo:
 		return "video"
-	case editor.TrackVoice, editor.TrackBGM:
+	case editor.TrackVoice, editor.TrackBGM, editor.TrackSFX:
 		return "audio"
 	case editor.TrackSubtitle:
 		return "text"
@@ -172,13 +172,13 @@ func detectExtAndMaterialType(mediaURL string, data []byte, trackKind editor.Tra
 	case len(data) >= 4 && bytes.Equal(data[:4], []byte{0x1a, 0x45, 0xdf, 0xa3}):
 		return ".webm", "video"
 	case len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")):
-		if trackKind == editor.TrackVoice || trackKind == editor.TrackBGM || bytes.Equal(data[8:12], []byte("M4A ")) {
+		if trackKind == editor.TrackVoice || trackKind == editor.TrackBGM || trackKind == editor.TrackSFX || bytes.Equal(data[8:12], []byte("M4A ")) {
 			return ".m4a", "sound"
 		}
 		return ".mp4", "video"
 	}
 
-	if trackKind == editor.TrackVoice || trackKind == editor.TrackBGM {
+	if trackKind == editor.TrackVoice || trackKind == editor.TrackBGM || trackKind == editor.TrackSFX {
 		if ext == ".mp3" || ext == ".wav" || ext == ".ogg" || ext == ".m4a" {
 			return ext, "sound"
 		}
@@ -282,7 +282,7 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 					Height:   proj.Height,
 				})
 				embeddedMedia[rel] = data
-			case editor.TrackVoice, editor.TrackBGM:
+			case editor.TrackVoice, editor.TrackBGM, editor.TrackSFX:
 				if strings.TrimSpace(clip.MediaURL) == "" {
 					continue
 				}

@@ -7,11 +7,12 @@ class FlashHeadRTCWorker:
     """Clean-room FlashHead WebRTC worker with Silero VAD barge-in interrupt handling."""
 
     def __init__(self, weights_loaded: bool = False) -> None:
-        self.weights_loaded = weights_loaded
+        self.weights_loaded = False  # A flag alone cannot load an inference backend.
 
     def health(self) -> dict:
         return {
-            "status": "online",
+            "status": "unavailable",
+            "mode": "loopback_contract",
             "engine": "flashhead_rtc",
             "vad": "silero_vad",
             "license": "Apache-2.0 / MIT",
@@ -21,7 +22,7 @@ class FlashHeadRTCWorker:
     def negotiate_offer(self, *, session_id: str, sdp_offer: str, barge_in_enabled: bool = True) -> dict:
         if not sdp_offer.strip():
             raise ValueError("sdp_offer must not be empty")
-        mode = "flashhead_live" if self.weights_loaded else "loopback_contract"
+        mode = "loopback_contract"
         return {
             "session_id": session_id,
             "engine": "flashhead_rtc",

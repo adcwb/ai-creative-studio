@@ -126,7 +126,12 @@ export function SlotsPage() {
                   title: t('业务用途'),
                   key: 'name',
                   width: 150,
-                  render: (_, r) => r.binding.display_name,
+                  render: (_, r) => (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>{r.binding.display_name}</span>
+                      {r.async_supported === false && <StudioTag tone="warning">{t('异步任务不可用')}</StudioTag>}
+                    </div>
+                  ),
                 },
                 {
                   title: t('模态'),

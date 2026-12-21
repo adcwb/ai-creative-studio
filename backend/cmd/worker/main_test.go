@@ -1,17 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/app/catalogapp"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/blob"
+	"github.com/adcwb/ai-creative-studio/backend/internal/infra/mediaengine/ffmpeg"
 	"github.com/adcwb/ai-creative-studio/backend/internal/infra/providers"
 )
 
@@ -99,8 +106,8 @@ func TestWorkerClaimsRenewsAndCompletesTask(t *testing.T) {
 	if err != nil || !worked {
 		t.Fatalf("processNextTask failed: worked=%v err=%v", worked, err)
 	}
-	if !store.renewed || len(store.completed) != 1 || !store.completed[0].Succeeded {
-		t.Fatalf("expected lease renewal and completion ledger entry, got %+v", store)
+	if !store.renewed || len(store.completed) != 1 || store.completed[0].Succeeded || store.completed[0].ErrorCode != "slot_not_implemented" || store.completed[0].Usage.ModelID != "" {
+		t.Fatalf("expected missing executor failure without usage, got %+v", store)
 	}
 }
 
@@ -190,7 +197,7 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		if len(store.completed) != 1 || store.completed[0].Succeeded {
 			t.Fatalf("expected Succeeded=false on upstream failure, got %+v", store.completed)
 		}
-		if store.completed[0].ErrorCode != "upstream_generation_failed" {
+		if store.completed[0].ErrorCode != "upstream_generation_failed" || store.completed[0].Usage.ModelID != "" {
 			t.Fatalf("unexpected ErrorCode: %q", store.completed[0].ErrorCode)
 		}
 	})
@@ -227,7 +234,7 @@ func TestWorkerLiveImageExecutionSuccessAndFailure(t *testing.T) {
 		if len(store.completed) != 1 || store.completed[0].Succeeded {
 			t.Fatalf("expected Succeeded=false when KEK missing, got %+v", store.completed)
 		}
-		if store.completed[0].ErrorCode != "upstream_generation_failed" {
+		if store.completed[0].ErrorCode != "upstream_generation_failed" || store.completed[0].Usage.ModelID != "" {
 			t.Fatalf("unexpected ErrorCode: %q", store.completed[0].ErrorCode)
 		}
 		if !strings.Contains(store.completed[0].ErrorMessage, "STUDIO_KEK_BASE64") {
@@ -501,5 +508,134 @@ func TestWorkerRecordsRealUsageMetricsInLedger(t *testing.T) {
 	u := store.completed[0].Usage
 	if u.InputTokens != 150 || u.OutputTokens != 320 || u.MediaSeconds != 4.5 || u.LatencyMS != 1234 {
 		t.Fatalf("unexpected UsageRecord: %+v", u)
+	}
+}
+
+func TestRejectInvalidArtifacts(t *testing.T) {
+	for _, tc := range []struct {
+		slot   string
+		result map[string]any
+		code   string
+	}{
+		{"unknown", nil, "slot_not_implemented"},
+		{"editor.render_mp4", map[string]any{"media_url": "  "}, "empty_artifact"},
+		{"audio.tts_clone", map[string]any{"mode": "loopback_contract", "media_url": "https://example.org/a.mp3"}, "invalid_artifact"},
+		{"audio.asr_transcribe", map[string]any{"media_url": "https://example.org/a.mp3"}, "empty_artifact"},
+	} {
+		capID := "cap"
+		queue := &fakeWorkerStore{queued: []*catalog.Task{{ID: "task", SlotCode: tc.slot, CapabilityID: &capID}}}
+		_, err := processNextTaskWithExecutor(context.Background(), queue, func(context.Context, *catalog.Task) (map[string]any, int, error) { return tc.result, 0, nil }, time.Now())
+		if err != nil || len(queue.completed) != 1 {
+			t.Fatalf("completion failed: %v", err)
+		}
+		got := queue.completed[0]
+		if got.Succeeded || got.ErrorCode != tc.code || got.Usage.ModelID != "" {
+			t.Fatalf("invalid completion: %+v", got)
+		}
+	}
+}
+
+func TestSpeechGatewayResults(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{"mode":"loopback_contract","segments":[]}`, false},
+		{`{"mode":"live"}`, false},
+		{`{"mode":"live","segments":[{"start_ms":300,"end_ms":10}]}`, false},
+		{`{"mode":"funasr_live","segments":[]}`, true},
+		{`{"mode":"funasr_live","segments":[{"id":"seg","text":"hello","start_ms":100,"end_ms":300}]}`, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/source.mp4" {
+				_, _ = w.Write([]byte("source media"))
+				return
+			}
+			if r.URL.Path != "/v1/tasks/dispatch" || r.Method != "POST" {
+				t.Errorf("unexpected %s %s", r.Method, r.URL)
+			}
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		resolver := &fakeExecutionResolver{slot: &catalogapp.ResolvedSlotExecution{Provider: catalog.Provider{BaseURL: srv.URL}}}
+		task := &catalog.Task{SlotCode: "audio.asr_transcribe", Payload: map[string]any{"extra": map[string]any{"source_media_url": srv.URL + "/source.mp4"}}}
+		res, _, err := buildLiveTaskExecutor(resolver, srv.Client())(context.Background(), task)
+		srv.Close()
+		if (err == nil) != tc.valid {
+			t.Fatalf("result %v error %v", res, err)
+		}
+		if tc.valid {
+			if code, _ := invalidArtifact(task.SlotCode, res); code != "" {
+				t.Fatal(code)
+			}
+		}
+	}
+}
+
+type editedProject struct{ current editor.Project }
+
+func (p editedProject) GetProject(context.Context, string) (*editor.Project, error) {
+	return &p.current, nil
+}
+
+func TestWorkerRendersSubmittedTimeline(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " unavailable")
+		}
+	}
+	ctx := context.Background()
+	store, err := blob.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pngData bytes.Buffer
+	if err = png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 64, 64))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.PutStream(ctx, "assets/ws/start.png", &pngData, "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	p := editor.Project{ID: "p", Title: "At submission", WorkspaceID: "ws", Width: 320, Height: 180, FPS: 25, Tracks: []editor.TimelineTrack{
+		{Kind: editor.TrackVideo, Clips: []editor.TimelineClip{{MediaURL: "/api/v1/media/assets/ws/start.png", DurationMS: 1200}}},
+		{Kind: editor.TrackSubtitle, Clips: []editor.TimelineClip{{Text: "Hello", DurationMS: 900}}},
+	}}
+	current := p
+	current.Tracks = nil
+	task := &catalog.Task{ID: "film", WorkspaceID: "ws", SlotCode: "editor.render_mp4", Attempt: 1}
+	result, _, err := executeEditorRenderMP4(ctx, nil, store, "local", editedProject{current}, task, map[string]any{"project_id": "p", "project": p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["probe"].(ffmpeg.ProbeSummary).DurationMS < 1100 {
+		t.Fatal(result)
+	}
+	key := result["storage_key"].(string)
+	if obj, err := store.Stat(ctx, key); err != nil || obj.SizeBytes < 100 {
+		t.Fatalf("missing render: %+v %v", obj, err)
+	}
+}
+
+func TestLocalSoundTaskPersistsStereoWAV(t *testing.T) {
+	store, err := blob.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute := buildLiveTaskExecutorWithStore(nil, http.DefaultClient, store, "local")
+	for _, kind := range []string{"bgm", "sfx"} {
+		task := &catalog.Task{ID: kind, WorkspaceID: "ws_local", SlotCode: "audio.sfx_generate",
+			Payload: map[string]any{"prompt": "test", "extra": map[string]any{"kind": kind, "duration_sec": 16.0}}}
+		result, _, err := execute(context.Background(), task)
+		if err != nil || result["mode"] != "procedural_wav" {
+			t.Fatalf("synthesis failed: %v %+v", err, result)
+		}
+		stream, err := store.GetStream(context.Background(), result["storage_key"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(stream)
+		stream.Close()
+		if err != nil || len(data) != 44+16*24000*4 || http.DetectContentType(data) != "audio/wave" || bytes.Count(data[44:], []byte{0}) == len(data)-44 {
+			t.Fatalf("invalid %s wav: %d bytes, %s, %v", kind, len(data), http.DetectContentType(data), err)
+		}
 	}
 }
