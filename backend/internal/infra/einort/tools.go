@@ -34,15 +34,25 @@ type interruptSavedState struct {
 }
 
 type readOnlyDomainTool struct {
-	name string
-	desc string
+	name    string
+	desc    string
+	params  map[string]*schema.ParameterInfo
+	spec    agentapp.RunExecutionSpec
+	invoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 }
 
 func (t *readOnlyDomainTool) Info(_ context.Context) (*schema.ToolInfo, error) {
-	return &schema.ToolInfo{Name: t.name, Desc: t.desc}, nil
+	info := &schema.ToolInfo{Name: t.name, Desc: t.desc}
+	if len(t.params) > 0 {
+		info.ParamsOneOf = schema.NewParamsOneOfByParams(t.params)
+	}
+	return info, nil
 }
 
-func (t *readOnlyDomainTool) InvokableRun(_ context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
+func (t *readOnlyDomainTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
+	if t.invoker != nil {
+		return t.invoker(ctx, t.spec, t.name, argumentsInJSON)
+	}
 	return "", fmt.Errorf("%s 尚未接入业务数据，未读取任何内容", t.name)
 }
 
@@ -52,7 +62,9 @@ type writeGuardTool struct {
 	desc     string
 	title    string
 	summary  string
+	params   map[string]*schema.ParameterInfo
 	generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error)
+	invoker  func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 	spec     agentapp.RunExecutionSpec
 }
 
@@ -65,6 +77,8 @@ func (t *writeGuardTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 			"count":          {Type: schema.Integer, Desc: "需要生成的数量，1 到 4，默认 1"},
 			"reference_urls": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "可选参考图 URL 列表，用于图生图/风格参考"},
 		})
+	} else if len(t.params) > 0 {
+		info.ParamsOneOf = schema.NewParamsOneOfByParams(t.params)
 	}
 	return info, nil
 }
@@ -74,6 +88,9 @@ func (t *writeGuardTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	if wasInterrupted && hasState {
 		if t.generate != nil {
 			return t.generate(ctx, t.spec, saved.ArgsJSON)
+		}
+		if t.invoker != nil {
+			return t.invoker(ctx, t.spec, t.name, saved.ArgsJSON)
 		}
 		return "", fmt.Errorf("%s 尚未接入执行器，未修改任何数据", t.name)
 	}
@@ -176,6 +193,7 @@ func (t *studioUIActionTool) InvokableRun(_ context.Context, argumentsInJSON str
 func buildBuiltinTools(
 	spec agentapp.RunExecutionSpec,
 	generate func(context.Context, agentapp.RunExecutionSpec, string) (string, error),
+	domainInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
 	douyinInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
 	connectorInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error),
 ) []einoTool.BaseTool {
@@ -259,16 +277,48 @@ func buildBuiltinTools(
 			},
 		},
 		&readOnlyDomainTool{
-			name: "read_story_bible",
-			desc: "只读读取剧集设定库中的角色设定、三视图版本与连续性规则",
+			name:    "read_story_bible",
+			desc:    "只读读取当前工作区剧集设定库中的角色设定、三视图版本与分镜摘要",
+			spec:    spec,
+			invoker: domainInvoker,
 		},
 		&readOnlyDomainTool{
-			name: "inspect_canvas_layers",
-			desc: "只读检查当前无限设计画布中的节点、比例与品牌 Logo 图层状态",
+			name:    "inspect_canvas_layers",
+			desc:    "只读检查当前工作区无限设计画布中的节点、比例与海报图层状态",
+			spec:    spec,
+			invoker: domainInvoker,
 		},
 		&readOnlyDomainTool{
-			name: "query_compute_nodes",
-			desc: "只读查询算力池中在线 ComfyUI / 语音 GPU 节点状态与可用槽位",
+			name:    "query_compute_nodes",
+			desc:    "只读查询算力池中在线 ComfyUI / 语音 GPU 节点状态与可用槽位",
+			spec:    spec,
+			invoker: domainInvoker,
+		},
+		&readOnlyDomainTool{
+			name:    "list_failed_tasks",
+			desc:    "只读列出当前工作区近期失败或已取消的异步任务及其错误原因",
+			spec:    spec,
+			invoker: domainInvoker,
+		},
+		&readOnlyDomainTool{
+			name: "get_editor_project",
+			desc: "只读读取当前工作区剪辑工程摘要（轨道、片段数、缺失素材、字幕与最新渲染地址）",
+			params: map[string]*schema.ParameterInfo{
+				"project_id": {Type: schema.String, Desc: "可选指定剪辑工程 ID"},
+			},
+			spec:    spec,
+			invoker: domainInvoker,
+		},
+		&writeGuardTool{
+			name:    "retry_failed_task",
+			desc:    "重新投递失败或已取消的异步任务（写操作，需人工确认）",
+			title:   "确认重试失败任务",
+			summary: "AI 导演拟重新执行指定的失败异步任务",
+			params: map[string]*schema.ParameterInfo{
+				"task_id": {Type: schema.String, Required: true, Desc: "需要重试的任务 ID"},
+			},
+			invoker: domainInvoker,
+			spec:    spec,
 		},
 		&writeGuardTool{
 			name:    "batch_update_storyboard",

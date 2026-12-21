@@ -258,3 +258,41 @@ WHERE id = $1`,
 	}
 	return &finalAsset, nil
 }
+
+func (r *AssetRepo) FindAssetReferences(ctx context.Context, workspaceID, mediaURL string) ([]asset.AssetReference, error) {
+	refs := make([]asset.AssetReference, 0)
+	query := `
+SELECT 'canvas' AS module, b.id AS target_id, b.title AS target_title, n.title AS detail
+FROM canvas_nodes n
+JOIN canvas_boards b ON b.id = n.board_id
+WHERE b.workspace_id = $1 AND position($2 in n.data_json::text) > 0
+UNION ALL
+SELECT 'drama_asset' AS module, s.id AS target_id, s.title AS target_title, a.name AS detail
+FROM drama_assets a
+JOIN drama_series s ON s.id = a.series_id
+WHERE s.workspace_id = $1 AND position($2 in a.ref_image_urls::text) > 0
+UNION ALL
+SELECT 'drama_shot' AS module, ep.series_id AS target_id, s.title AS target_title, sh.title AS detail
+FROM drama_shots sh
+JOIN drama_episodes ep ON ep.id = sh.episode_id
+JOIN drama_series s ON s.id = ep.series_id
+WHERE s.workspace_id = $1 AND (position($2 in sh.candidates_json::text) > 0 OR position($2 in sh.pinned_assets_json::text) > 0)
+UNION ALL
+SELECT 'editor' AS module, id AS target_id, title AS target_title, '' AS detail
+FROM editor_projects
+WHERE workspace_id = $1 AND position($2 in tracks_json::text) > 0
+LIMIT 50`
+	rows, err := r.pool.Query(ctx, query, workspaceID, mediaURL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref asset.AssetReference
+		if err := rows.Scan(&ref.Module, &ref.TargetID, &ref.TargetTitle, &ref.Detail); err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
+}

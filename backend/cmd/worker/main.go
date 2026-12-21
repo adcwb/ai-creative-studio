@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -671,6 +672,16 @@ func buildLiveTaskExecutorWithDeps(
 			}
 			if usageMap := mediaRes.Usage.ToResultMap(); usageMap != nil {
 				outMap["usage"] = usageMap
+			}
+			if shotVoice {
+				if rc, gErr := blobStore.GetStream(ctx, media.Key); gErr == nil {
+					if audioBytes, rErr := io.ReadAll(io.LimitReader(rc, 64<<20)); rErr == nil {
+						if durMS := probeAudioDurationMS(ctx, audioBytes, path.Ext(media.Key)); durMS > 0 {
+							outMap["duration_ms"] = durMS
+						}
+					}
+					_ = rc.Close()
+				}
 			}
 			return outMap, latencyMS, nil
 		}

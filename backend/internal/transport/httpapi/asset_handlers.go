@@ -150,6 +150,25 @@ func handleDeleteAsset(svc *assetapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleListAssetReferences(svc *assetapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAssetService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListAssetReferences(r.Context(), subj, r.URL.Query().Get("id"))
+		if err != nil {
+			writeAssetError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
 func handleInitUpload(svc *assetapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireAssetService(w, svc) {

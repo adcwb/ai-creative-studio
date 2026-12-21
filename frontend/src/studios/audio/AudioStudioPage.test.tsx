@@ -234,6 +234,8 @@ describe('AudioStudioPage', () => {
     await waitFor(() => expect(screen.getByText(/task_tts_99/)).toBeTruthy())
     const pushBtn = await waitFor(() => screen.getByRole('button', { name: '发送至快剪时间轴' }))
     fireEvent.click(pushBtn)
+    await waitFor(() => expect(screen.getByTestId('handoff-dialog-editor')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('handoff-confirm-btn'))
     await waitFor(() => expect(screen.getByText(/已发送至快剪时间轴: 春季快剪工程/)).toBeTruthy())
 
     // Switch to ASR Transcription tab, export SRT, and push subtitles to editor
@@ -242,6 +244,8 @@ describe('AudioStudioPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '导出 SRT' }))
     await waitFor(() => expect(screen.getByText(/00:00:00,000 --> 00:00:02,200/)).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '字幕推入剪辑台' }))
+    await waitFor(() => expect(screen.getByTestId('handoff-dialog-editor')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('handoff-confirm-btn'))
     await waitFor(() => expect(screen.getByText(/已将字幕推入剪辑台: 春季快剪工程/)).toBeTruthy())
   }, 15000)
 

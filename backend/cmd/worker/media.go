@@ -623,6 +623,50 @@ func synthesizeProceduralWAV(kind, style, prompt string, durationSec float64) []
 	return buf
 }
 
+func probeAudioDurationMS(ctx context.Context, data []byte, ext string) int {
+	if len(data) >= 44 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE" {
+		byteRate := binary.LittleEndian.Uint32(data[28:32])
+		if byteRate > 0 {
+			offset := 12
+			for offset+8 <= len(data) {
+				chunkID := string(data[offset : offset+4])
+				chunkSize := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
+				if chunkID == "data" && chunkSize >= 0 {
+					return int(math.Round(float64(chunkSize) * 1000.0 / float64(byteRate)))
+				}
+				step := chunkSize
+				if step%2 == 1 {
+					step++
+				}
+				offset += 8 + step
+			}
+		}
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil || len(data) == 0 {
+		return 0
+	}
+	cleanExt := strings.ToLower(strings.TrimSpace(ext))
+	if cleanExt == "" || !strings.HasPrefix(cleanExt, ".") {
+		cleanExt = ".audio"
+	}
+	tmp, err := os.CreateTemp("", "studio-audio-*"+cleanExt)
+	if err != nil {
+		return 0
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return 0
+	}
+	_ = tmp.Close()
+	probe, err := ffmpeg.Probe(ctx, tmpPath)
+	if err != nil || probe.DurationMS <= 0 {
+		return 0
+	}
+	return probe.DurationMS
+}
+
 func executeSoundFXGenerate(
 	ctx context.Context,
 	blobStore blob.Store,
@@ -658,6 +702,7 @@ func executeSoundFXGenerate(
 		"slot_code":       task.SlotCode,
 		"mode":            "procedural_wav",
 		"duration_sec":    durationSec,
+		"duration_ms":     int(math.Round(durationSec * 1000)),
 		"storage_backend": blobBackend,
 		"storage_key":     info.Key,
 		"size_bytes":      info.SizeBytes,

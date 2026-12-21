@@ -87,6 +87,11 @@ type AssetManageStore interface {
 	DeleteAsset(ctx context.Context, id string) error
 }
 
+// ReferenceFinder optionally locates cross-studio references to an asset's media URL.
+type ReferenceFinder interface {
+	FindAssetReferences(ctx context.Context, workspaceID, mediaURL string) ([]asset.AssetReference, error)
+}
+
 // UploadStore persists resumable chunk upload sessions and part manifests.
 type UploadStore interface {
 	CreateUploadSession(ctx context.Context, s asset.UploadSession) (*asset.UploadSession, error)

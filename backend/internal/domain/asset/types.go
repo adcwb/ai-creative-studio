@@ -98,3 +98,11 @@ type UploadSessionDetail struct {
 	UploadedParts []UploadPart  `json:"uploaded_parts"`
 	Asset         *Asset        `json:"asset,omitempty"`
 }
+
+// AssetReference records where a library asset media URL is referenced across creative studios.
+type AssetReference struct {
+	Module      string `json:"module"` // canvas | drama_asset | drama_shot | editor
+	TargetID    string `json:"target_id"`
+	TargetTitle string `json:"target_title"`
+	Detail      string `json:"detail,omitempty"`
+}

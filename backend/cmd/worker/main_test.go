@@ -628,6 +628,9 @@ func TestLocalSoundTaskPersistsStereoWAV(t *testing.T) {
 		if err != nil || result["mode"] != "procedural_wav" {
 			t.Fatalf("synthesis failed: %v %+v", err, result)
 		}
+		if gotMS, _ := result["duration_ms"].(int); gotMS != 16000 {
+			t.Fatalf("expected duration_ms=16000, got %+v", result["duration_ms"])
+		}
 		stream, err := store.GetStream(context.Background(), result["storage_key"].(string))
 		if err != nil {
 			t.Fatal(err)
@@ -636,6 +639,9 @@ func TestLocalSoundTaskPersistsStereoWAV(t *testing.T) {
 		stream.Close()
 		if err != nil || len(data) != 44+16*24000*4 || http.DetectContentType(data) != "audio/wave" || bytes.Count(data[44:], []byte{0}) == len(data)-44 {
 			t.Fatalf("invalid %s wav: %d bytes, %s, %v", kind, len(data), http.DetectContentType(data), err)
+		}
+		if got := probeAudioDurationMS(context.Background(), data, ".wav"); got != 16000 {
+			t.Fatalf("expected probeAudioDurationMS=16000, got %d", got)
 		}
 	}
 }

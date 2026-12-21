@@ -223,8 +223,11 @@ func run(parent context.Context) (resultErr error) {
 		dramaService.SetWorkspaceChecker(wsChecker)
 		dramaService.SetTaskStatusReader(dramaTB)
 		avatarService = avatarapp.NewService(postgres.NewAvatarRepo(pool), avatarTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
-		assetService = assetapp.NewService(postgres.NewAssetRepo(pool), cryptoTokenGenerator{})
+		assetRepo := postgres.NewAssetRepo(pool)
+		assetService = assetapp.NewService(assetRepo, cryptoTokenGenerator{})
+		assetService.SetReferenceFinder(assetRepo)
 		assetService.SetWorkspaceChecker(wsChecker)
+		einoRuntime.SetDomainTools(directorDomainTools(canvasService, dramaService, editorService, catalogService))
 		catalogService.SetAssetMediaAuthorizer(assetService.AuthorizeMediaKey)
 		einoRuntime.SetImageResolver(directorImageResolver(blobStore, assetService, catalogService))
 		if blobStore != nil {

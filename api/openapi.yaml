@@ -2583,6 +2583,21 @@ paths:
         "200":
           description: Asset deleted
 
+  /api/v1/assets/references:
+    get:
+      tags: [Assets]
+      operationId: listAssetReferences
+      summary: List cross-studio references using an enterprise library asset
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Asset reference items
+
   /api/v1/assets/uploads:
     post:
       tags: [Assets]

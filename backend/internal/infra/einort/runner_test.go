@@ -69,6 +69,32 @@ func TestEinoRuntime_SkillInterruptAndResume(t *testing.T) {
 	}
 }
 
+func TestDomainToolsInvokeConfiguredHandlers(t *testing.T) {
+	ctx := context.Background()
+	var called string
+	invoker := func(_ context.Context, _ agentapp.RunExecutionSpec, name, args string) (string, error) {
+		called = name + ":" + args
+		return `{"ok":true}`, nil
+	}
+	spec := agentapp.RunExecutionSpec{
+		Run: agentic.CopilotRun{ID: "run_dom", WorkspaceID: "ws_1"},
+	}
+	tools := buildBuiltinTools(spec, nil, invoker, nil, nil)
+	var listFailed *readOnlyDomainTool
+	for _, tl := range tools {
+		if r, ok := tl.(*readOnlyDomainTool); ok && r.name == "list_failed_tasks" {
+			listFailed = r
+		}
+	}
+	if listFailed == nil {
+		t.Fatal("missing list_failed_tasks tool")
+	}
+	out, err := listFailed.InvokableRun(ctx, `{}`)
+	if err != nil || out != `{"ok":true}` || called != "list_failed_tasks:{}" {
+		t.Fatalf("unexpected read tool result: out=%s err=%v called=%s", out, err, called)
+	}
+}
+
 func TestEinoRuntime_StudioAutopilotDispatchesUIAction(t *testing.T) {
 	ctx := context.Background()
 	rt := NewRuntime(nil, nil)

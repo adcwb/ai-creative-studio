@@ -85,6 +85,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	// Workspaces & Enterprise Asset Library routes
 	mux.HandleFunc("GET /api/v1/workspaces", handleListWorkspaces(cfg.IAMService))
 	mux.HandleFunc("GET /api/v1/assets", handleListAssets(cfg.AssetService))
+	mux.HandleFunc("GET /api/v1/assets/references", handleListAssetReferences(cfg.AssetService))
 	mux.HandleFunc("POST /api/v1/assets", handleCreateAsset(cfg.AssetService))
 	mux.HandleFunc("DELETE /api/v1/assets/{id}", handleDeleteAsset(cfg.AssetService))
 	mux.HandleFunc("POST /api/v1/assets/uploads", handleInitUpload(cfg.AssetService))

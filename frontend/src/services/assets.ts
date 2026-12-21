@@ -52,3 +52,17 @@ export async function deleteLibraryAsset(id: string): Promise<void> {
     method: 'DELETE',
   })
 }
+
+export interface AssetReferenceItem {
+  module: 'canvas' | 'drama_asset' | 'drama_shot' | 'editor'
+  target_id: string
+  target_title: string
+  detail?: string
+}
+
+export async function listAssetReferences(id: string): Promise<AssetReferenceItem[]> {
+  const res = await request<{ items: AssetReferenceItem[] }>(
+    `/assets/references?id=${encodeURIComponent(id)}`,
+  )
+  return res.items ?? []
+}

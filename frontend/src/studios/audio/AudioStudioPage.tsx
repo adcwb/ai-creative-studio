@@ -11,6 +11,7 @@ import { StudioField } from '../../design-system/components/StudioField'
 import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
 import { StudioSegmented } from '../../design-system/components/StudioSegmented'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
+import { SendToTargetDialog, type HandoffSelection } from '../../design-system/components/SendToTargetDialog'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import { startCopilotRun } from '../../services/agent'
@@ -36,12 +37,9 @@ import {
 } from '../../services/audio'
 import { createLibraryAsset } from '../../services/assets'
 import { getTask, onTaskRetried, retryTask, listPublicSlots, type ResolvedSlotView } from '../../services/catalog'
-import {
-  createEditorProject,
-  listEditorProjects,
-  updateEditorProject,
-  type TimelineTrack,
-} from '../../services/editor'
+import { type TimelineTrack } from '../../services/editor'
+import { handoffClipsToEditor } from '../../services/handoff'
+import { normalizeDurationMS, resolveAudioDurationMS } from '../../utils/mediaDuration'
 import { useShellStore } from '../../stores/shell'
 import '../canvas/canvas.css'
 import { downloadBlob } from '../download'
@@ -120,6 +118,13 @@ export function AudioStudioPage() {
   const [savingLineId, setSavingLineId] = useState<string | null>(null)
   const [resolvedTaskIds, setResolvedTaskIds] = useState<Record<string, boolean>>({})
   const [lineTaskErrors, setLineTaskErrors] = useState<Record<string, string>>({})
+  const [lineDurations, setLineDurations] = useState<Record<string, number>>({})
+  const [handoffReq, setHandoffReq] = useState<
+    | { kind: 'sfx'; item: SoundFXGenerationItem; trackKind: TimelineTrack['kind'] }
+    | { kind: 'line'; line: DubbingLine; trackKind: 'voice' }
+    | { kind: 'transcript'; trackKind: 'subtitle' }
+    | null
+  >(null)
 
   // BGM / SFX Studio state
   const [sfxKind, setSfxKind] = useState<'bgm' | 'sfx'>('bgm')
@@ -303,6 +308,10 @@ export function AudioStudioPage() {
           }
           if (task.status === 'succeeded') {
             const url = String(task.result_json?.output_url ?? task.result_json?.media_url ?? '').trim()
+            const durMS = normalizeDurationMS(task.result_json?.duration_ms)
+            if (durMS !== undefined) {
+              setLineDurations((prev) => ({ ...prev, [line.id]: durMS }))
+            }
             setResolvedTaskIds((prev) => ({ ...prev, [taskId]: true }))
             if (url) {
               setDraftLines((prev) =>
@@ -511,61 +520,145 @@ export function AudioStudioPage() {
     }
   }
 
-  const handlePushSfxToEditor = async (item: SoundFXGenerationItem) => {
+  const handlePushSfxToEditor = (item: SoundFXGenerationItem) => {
     if (!item.outputUrl || !isRenderableMediaUrl(item.outputUrl)) return
-    setPushingSfxId(item.id)
+    setHandoffReq({ kind: 'sfx', item, trackKind: item.kind === 'bgm' ? 'bgm' : 'sfx' })
+  }
+
+  const executeHandoffToEditor = async (selection: HandoffSelection) => {
+    if (!handoffReq) return
     setError(null)
-    try {
-      const existingProjects = await listEditorProjects(workspaceId)
-      let targetProject = existingProjects[0]
-      if (!targetProject) {
-        targetProject = await createEditorProject({
-          workspace_id: workspaceId,
-          title: item.prompt.slice(0, 24) || t('配音快剪工程'),
-        })
-      }
-      const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
-      const targetKind: TimelineTrack['kind'] = item.kind === 'bgm' ? 'bgm' : 'sfx'
-      const hasTrack = currentTracks.some((tr) => tr.kind === targetKind)
-      const baseTracks: TimelineTrack[] = hasTrack
-        ? currentTracks
-        : [
-            ...currentTracks,
-            {
-              id: targetKind === 'bgm' ? 'tr_bgm' : 'tr_sfx',
-              kind: targetKind,
-              name: targetKind === 'bgm' ? t('背景音乐轨') : t('音效轨'),
-              muted: false,
-              clips: [],
-            },
-          ]
-      const durMs = Math.round(item.durationSec * 1000)
-      const updatedTracks = baseTracks.map((tr) => {
-        if (tr.kind !== targetKind) return tr
-        const startMs = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
-        return {
-          ...tr,
+    if (handoffReq.kind === 'sfx') {
+      const { item, trackKind } = handoffReq
+      setPushingSfxId(item.id)
+      try {
+        const durMs = Math.max(200, Math.round(item.durationSec * 1000))
+        const updated = await handoffClipsToEditor({
+          workspaceId,
+          project: selection.project,
+          newProjectTitle: selection.newTitle,
+          fallbackProjectTitle: item.prompt.slice(0, 24) || t('配音快剪工程'),
+          trackKind,
+          trackId: selection.trackId,
+          trackName: trackKind === 'bgm' ? t('背景音乐轨') : t('音效轨'),
+          insertMode: selection.insertMode,
+          customStartMs: selection.customStartMs,
           clips: [
-            ...tr.clips,
             {
               id: `sfx_${item.id}_${Date.now()}`,
               label: item.prompt.slice(0, 24) || item.style,
               media_url: item.outputUrl,
-              start_ms: startMs,
               duration_ms: durMs,
               trim_in_ms: 0,
               trim_out_ms: durMs,
-              volume: targetKind === 'bgm' ? 0.8 : 1,
+              volume: trackKind === 'bgm' ? 0.8 : 1,
             },
           ],
-        }
-      })
-      const updated = await updateEditorProject(targetProject.id, { tracks_json: updatedTracks })
-      setNotice(`${t('已发送至快剪时间轴')}: ${updated.title}`)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setPushingSfxId(null)
+        })
+        setHandoffReq(null)
+        setNotice(`${t('已发送至快剪时间轴')}: ${updated.title}`)
+      } catch (err) {
+        setError(err)
+        throw err
+      } finally {
+        setPushingSfxId(null)
+      }
+      return
+    }
+
+    if (handoffReq.kind === 'line') {
+      const { line } = handoffReq
+      setPushingLineId(line.id)
+      try {
+        const activeDubbing = dubbingProjects.find((p) => p.id === selectedDubbingId)
+        const mediaUrl = line.output_url || `s3://studio/dubbing/${line.id}.wav`
+        const durMs = await resolveAudioDurationMS(mediaUrl, lineDurations[line.id], 2500)
+        const updated = await handoffClipsToEditor({
+          workspaceId,
+          project: selection.project,
+          newProjectTitle: selection.newTitle,
+          fallbackProjectTitle: activeDubbing?.title || t('配音快剪工程'),
+          trackKind: 'voice',
+          trackId: selection.trackId,
+          trackName: t('配音轨'),
+          insertMode: selection.insertMode,
+          customStartMs: selection.customStartMs,
+          clips: [
+            {
+              id: `dub_${line.id}_${Date.now()}`,
+              label: line.character_name || t('配音角色'),
+              media_url: mediaUrl,
+              voice_id: line.voice_id,
+              duration_ms: durMs,
+              trim_in_ms: 0,
+              trim_out_ms: durMs,
+              volume: 1,
+              text: line.text,
+            },
+          ],
+          subtitleTrackName: t('字幕轨'),
+          subtitleClips: line.text.trim()
+            ? [
+                {
+                  id: `dub_sub_${line.id}_${Date.now()}`,
+                  label: line.character_name || t('旁白'),
+                  duration_ms: durMs,
+                  trim_in_ms: 0,
+                  trim_out_ms: durMs,
+                  volume: 1,
+                  text: line.text,
+                },
+              ]
+            : undefined,
+        })
+        setHandoffReq(null)
+        setNotice(`${t('已发送至快剪时间轴')}: ${updated.title}`)
+      } catch (err) {
+        setError(err)
+        throw err
+      } finally {
+        setPushingLineId(null)
+      }
+      return
+    }
+
+    if (handoffReq.kind === 'transcript') {
+      if (!selectedTranscriptId || draftSegments.length === 0) return
+      setPushingAsr(true)
+      try {
+        const activeTranscript = transcripts.find((item) => item.id === selectedTranscriptId)
+        const updated = await handoffClipsToEditor({
+          workspaceId,
+          project: selection.project,
+          newProjectTitle: selection.newTitle,
+          fallbackProjectTitle: activeTranscript?.title || t('配音快剪工程'),
+          trackKind: 'subtitle',
+          trackId: selection.trackId,
+          trackName: t('字幕轨'),
+          insertMode: selection.insertMode,
+          customStartMs: selection.customStartMs,
+          clips: draftSegments.map((seg, idx) => {
+            const duration = Math.max(200, seg.end_ms - seg.start_ms)
+            return {
+              id: `asr_sub_${seg.id || idx}_${Date.now()}`,
+              label: seg.speaker || t('旁白'),
+              relative_start_ms: Math.max(0, seg.start_ms),
+              duration_ms: duration,
+              trim_in_ms: 0,
+              trim_out_ms: duration,
+              volume: 1,
+              text: seg.text,
+            }
+          }),
+        })
+        setHandoffReq(null)
+        setNotice(`${t('已将字幕推入剪辑台')}: ${updated.title}`)
+      } catch (err) {
+        setError(err)
+        throw err
+      } finally {
+        setPushingAsr(false)
+      }
     }
   }
 
@@ -671,94 +764,8 @@ export function AudioStudioPage() {
     rec.start()
   }
 
-  const handlePushLineToEditor = async (line: DubbingLine) => {
-    setPushingLineId(line.id)
-    setError(null)
-    try {
-      const existingProjects = await listEditorProjects(workspaceId)
-      const activeDubbing = dubbingProjects.find((p) => p.id === selectedDubbingId)
-      let targetProject = existingProjects[0]
-      if (!targetProject) {
-        targetProject = await createEditorProject({
-          workspace_id: workspaceId,
-          title: activeDubbing?.title || t('配音快剪工程'),
-        })
-      }
-
-      const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
-      const hasVoiceTrack = currentTracks.some((tr) => tr.kind === 'voice')
-      const baseTracks: TimelineTrack[] = hasVoiceTrack
-        ? currentTracks
-        : [
-            ...currentTracks,
-            { id: 'tr_voice', kind: 'voice', name: t('配音轨'), muted: false, clips: [] },
-            { id: 'tr_subtitle', kind: 'subtitle', name: t('字幕轨'), muted: false, clips: [] },
-          ]
-
-      let voiceStart = 0
-      const updatedTracks = baseTracks.map((tr) => {
-        if (tr.kind === 'voice') {
-          voiceStart = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
-          return {
-            ...tr,
-            clips: [
-              ...tr.clips,
-              {
-                id: `dub_${line.id}_${Date.now()}`,
-                label: line.character_name || t('配音角色'),
-                media_url: line.output_url || `s3://studio/dubbing/${line.id}.wav`,
-                voice_id: line.voice_id,
-                start_ms: voiceStart,
-                duration_ms: 2500,
-                trim_in_ms: 0,
-                trim_out_ms: 2500,
-                volume: 1,
-                text: line.text,
-              },
-            ],
-          }
-        }
-        return tr
-      })
-
-      const subMaxEnd = baseTracks
-        .filter((tr) => tr.kind === 'subtitle')
-        .flatMap((tr) => tr.clips)
-        .reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
-      const subStart = Math.max(voiceStart, subMaxEnd)
-
-      const tracksWithSubtitles = line.text.trim()
-        ? updatedTracks.map((tr) =>
-            tr.kind === 'subtitle'
-              ? {
-                  ...tr,
-                  clips: [
-                    ...tr.clips,
-                    {
-                      id: `dub_sub_${line.id}_${Date.now()}`,
-                      label: line.character_name || t('旁白'),
-                      start_ms: subStart,
-                      duration_ms: 2500,
-                      trim_in_ms: 0,
-                      trim_out_ms: 2500,
-                      volume: 1,
-                      text: line.text,
-                    },
-                  ],
-                }
-              : tr,
-          )
-        : updatedTracks
-
-      const updated = await updateEditorProject(targetProject.id, {
-        tracks_json: tracksWithSubtitles,
-      })
-      setNotice(`${t('已发送至快剪时间轴')}: ${updated.title}`)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setPushingLineId(null)
-    }
+  const handlePushLineToEditor = (line: DubbingLine) => {
+    setHandoffReq({ kind: 'line', line, trackKind: 'voice' })
   }
 
   useEffect(() => onTaskRetried((task) => {
@@ -870,58 +877,9 @@ export function AudioStudioPage() {
     }
   }
 
-  const handlePushTranscriptToEditor = async () => {
+  const handlePushTranscriptToEditor = () => {
     if (!selectedTranscriptId || draftSegments.length === 0) return
-    setPushingAsr(true)
-    setError(null)
-    try {
-      const existingProjects = await listEditorProjects(workspaceId)
-      const activeTranscript = transcripts.find((item) => item.id === selectedTranscriptId)
-      let targetProject = existingProjects[0]
-      if (!targetProject) {
-        targetProject = await createEditorProject({
-          workspace_id: workspaceId,
-          title: activeTranscript?.title || t('配音快剪工程'),
-        })
-      }
-      const currentTracks: TimelineTrack[] = targetProject.tracks_json ?? []
-      const hasSubTrack = currentTracks.some((tr) => tr.kind === 'subtitle')
-      const baseTracks: TimelineTrack[] = hasSubTrack
-        ? currentTracks
-        : [
-            ...currentTracks,
-            { id: 'tr_subtitle', kind: 'subtitle', name: t('字幕轨'), muted: false, clips: [] },
-          ]
-      const updatedTracks = baseTracks.map((tr) => {
-        if (tr.kind !== 'subtitle') return tr
-        const subOffset = tr.clips.reduce((acc, c) => Math.max(acc, c.start_ms + c.duration_ms), 0)
-        return {
-          ...tr,
-          clips: [
-            ...tr.clips,
-            ...draftSegments.map((seg, idx) => {
-              const duration = Math.max(200, seg.end_ms - seg.start_ms)
-              return {
-                id: `asr_sub_${seg.id || idx}_${Date.now()}`,
-                label: seg.speaker || t('旁白'),
-                start_ms: subOffset + Math.max(0, seg.start_ms),
-                duration_ms: duration,
-                trim_in_ms: 0,
-                trim_out_ms: duration,
-                volume: 1,
-                text: seg.text,
-              }
-            }),
-          ],
-        }
-      })
-      const updated = await updateEditorProject(targetProject.id, { tracks_json: updatedTracks })
-      setNotice(`${t('已将字幕推入剪辑台')}: ${updated.title}`)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setPushingAsr(false)
-    }
+    setHandoffReq({ kind: 'transcript', trackKind: 'subtitle' })
   }
 
   return (
@@ -1882,6 +1840,24 @@ export function AudioStudioPage() {
             </div>
           </div>
         </StudioDialog>
+      )}
+      {handoffReq && (
+        <SendToTargetDialog
+          mode="editor"
+          workspaceId={workspaceId}
+          title={t('发送至剪辑台')}
+          defaultNewTitle={
+            handoffReq.kind === 'sfx'
+              ? handoffReq.item.prompt.slice(0, 24) || t('配音快剪工程')
+              : handoffReq.kind === 'line'
+                ? dubbingProjects.find((p) => p.id === selectedDubbingId)?.title || t('配音快剪工程')
+                : transcripts.find((item) => item.id === selectedTranscriptId)?.title || t('配音快剪工程')
+          }
+          defaultTrackKind={handoffReq.trackKind}
+          busy={Boolean(pushingSfxId || pushingLineId || pushingAsr)}
+          onConfirm={executeHandoffToEditor}
+          onClose={() => setHandoffReq(null)}
+        />
       )}
     </div>
   )

@@ -199,6 +199,10 @@ export function CanvasStudioPage() {
   const [draftPosterBaseUrl, setDraftPosterBaseUrl] = useState('')
   const [draftLayers, setDraftLayers] = useState<PosterLayer[]>([])
   const [posterModalError, setPosterModalError] = useState<unknown>(null)
+  const [posterExportPreset, setPosterExportPreset] = useState('1280x720')
+  const [posterExportScale, setPosterExportScale] = useState('1')
+  const [posterExportWidth, setPosterExportWidth] = useState('1280')
+  const [posterExportHeight, setPosterExportHeight] = useState('720')
   const [exportPkg, setExportPkg] = useState<LayeredExportPackage | null>(null)
   const [inpaintingNode, setInpaintingNode] = useState<CanvasNode | null>(null)
   const [inpaintError, setInpaintError] = useState<unknown>(null)
@@ -1212,9 +1216,36 @@ export function CanvasStudioPage() {
         }
       }
 
+      let baseW = 1280
+      let baseH = 720
+      if (posterExportPreset === '1920x1080') {
+        baseW = 1920
+        baseH = 1080
+      } else if (posterExportPreset === '1080x1920') {
+        baseW = 1080
+        baseH = 1920
+      } else if (posterExportPreset === '1080x1080') {
+        baseW = 1080
+        baseH = 1080
+      } else if (posterExportPreset === 'original') {
+        if (baseDrawable && 'naturalWidth' in baseDrawable && baseDrawable.naturalWidth > 0 && baseDrawable.naturalHeight > 0) {
+          baseW = baseDrawable.naturalWidth
+          baseH = baseDrawable.naturalHeight
+        }
+      } else if (posterExportPreset === 'custom') {
+        baseW = Math.max(64, Math.min(4096, Math.round(Number(posterExportWidth) || 1280)))
+        baseH = Math.max(64, Math.min(4096, Math.round(Number(posterExportHeight) || 720)))
+      }
+      const scale = Math.max(1, Math.min(3, Number(posterExportScale) || 1))
+      const targetW = Math.max(64, Math.min(4096, Math.round(baseW * scale)))
+      const targetH = Math.max(64, Math.min(4096, Math.round(baseH * scale)))
+      const sx = targetW / 1280
+      const sy = targetH / 720
+      const fontScale = Math.min(sx, sy)
+
       const offscreen = document.createElement('canvas')
-      offscreen.width = 1280
-      offscreen.height = 720
+      offscreen.width = targetW
+      offscreen.height = targetH
       const ctx = offscreen.getContext('2d')
       if (ctx) {
         ctx.fillStyle = '#0f172a'
@@ -1228,27 +1259,33 @@ export function CanvasStudioPage() {
             if (img) {
               ctx.drawImage(
                 img,
-                layer.x || 48,
-                layer.y || 48,
-                layer.width > 0 ? layer.width : 160,
-                layer.height > 0 ? layer.height : 64,
+                (layer.x || 48) * sx,
+                (layer.y || 48) * sy,
+                (layer.width > 0 ? layer.width : 160) * sx,
+                (layer.height > 0 ? layer.height : 64) * sy,
               )
             }
           } else if (layer.kind === 'shape') {
             ctx.fillStyle = layer.color || 'rgba(15, 23, 42, 0.72)'
-            ctx.fillRect(layer.x || 40, layer.y || 40, layer.width || 240, layer.height || 80)
+            ctx.fillRect(
+              (layer.x || 40) * sx,
+              (layer.y || 40) * sy,
+              (layer.width || 240) * sx,
+              (layer.height || 80) * sy,
+            )
           } else if (layer.text) {
+            const fs = Math.max(10, Math.round((layer.font_size || 28) * fontScale))
             ctx.fillStyle = layer.color || '#ffffff'
-            ctx.font = `600 ${layer.font_size || 28}px sans-serif`
-            ctx.fillText(layer.text, layer.x || 48, (layer.y || 48) + (layer.font_size || 28))
+            ctx.font = `600 ${fs}px sans-serif`
+            ctx.fillText(layer.text, (layer.x || 48) * sx, (layer.y || 48) * sy + fs)
           }
         }
         const dataUrl = offscreen.toDataURL('image/png')
         if (dataUrl) {
-          downloadDataUrl(dataUrl, `poster-${editingPosterNode.id}.png`)
+          downloadDataUrl(dataUrl, `poster-${editingPosterNode.id}-${targetW}x${targetH}.png`)
         }
       }
-      setNotice(`${t('已导出合成海报 PNG')}: poster-${editingPosterNode.id}.png`)
+      setNotice(`${t('已导出合成海报 PNG')}: poster-${editingPosterNode.id}-${targetW}x${targetH}.png`)
     } catch (err) {
       setPosterModalError(err)
     } finally {
@@ -1696,7 +1733,56 @@ export function CanvasStudioPage() {
                   {t('新增 Logo 图层')}
                 </StudioButton>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ width: 138 }}>
+                  <StudioSelect
+                    size="small"
+                    aria-label={t('导出尺寸')}
+                    value={posterExportPreset}
+                    onChange={setPosterExportPreset}
+                    options={[
+                      { label: '1280×720 (HD)', value: '1280x720' },
+                      { label: '1920×1080 (FHD)', value: '1920x1080' },
+                      { label: '1080×1920 (竖屏)', value: '1080x1920' },
+                      { label: '1080×1080 (方图)', value: '1080x1080' },
+                      { label: t('原始尺寸'), value: 'original' },
+                      { label: t('自定义尺寸'), value: 'custom' },
+                    ]}
+                  />
+                </div>
+                {posterExportPreset === 'custom' && (
+                  <>
+                    <div style={{ width: 84 }}>
+                      <StudioInput
+                        type="number"
+                        aria-label={t('导出宽度')}
+                        value={posterExportWidth}
+                        onChange={setPosterExportWidth}
+                      />
+                    </div>
+                    <div style={{ width: 84 }}>
+                      <StudioInput
+                        type="number"
+                        aria-label={t('导出高度')}
+                        value={posterExportHeight}
+                        onChange={setPosterExportHeight}
+                      />
+                    </div>
+                  </>
+                )}
+                <div style={{ width: 72 }}>
+                  <StudioSelect
+                    size="small"
+                    aria-label={t('导出倍率')}
+                    value={posterExportScale}
+                    onChange={setPosterExportScale}
+                    options={[
+                      { label: '1x', value: '1' },
+                      { label: '2x', value: '2' },
+                      { label: '3x', value: '3' },
+                    ]}
+                  />
+                </div>
                 <StudioButton onClick={() => void handleDownloadPosterPng()} loading={exportingPng}>
                   {t('下载合成 PNG')}
                 </StudioButton>

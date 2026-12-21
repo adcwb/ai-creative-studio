@@ -2,19 +2,24 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../api'
 import { MediaUploadButton } from '../components/MediaUploadButton'
 import { StudioButton } from '../design-system/components/StudioButton'
+import { ConfirmDialog } from '../design-system/components/ConfirmDialog'
 import { StudioEmpty } from '../design-system/components/StudioEmpty'
 import { StudioError } from '../design-system/components/StudioError'
 import { StudioInput } from '../design-system/components/StudioInput'
 import { StudioSegmented } from '../design-system/components/StudioSegmented'
 import { StudioSelect } from '../design-system/components/StudioSelect'
+import { SendToTargetDialog, type HandoffSelection } from '../design-system/components/SendToTargetDialog'
 import { StudioTag } from '../design-system/components/StudioTag'
 import { useI18n } from '../i18n'
 import {
   deleteLibraryAsset,
+  listAssetReferences,
   listLibraryAssets,
+  type AssetReferenceItem,
   type LibraryAssetKind,
   type LibraryAssetScope,
 } from '../services/assets'
+import { handoffClipsToEditor, handoffImageToCanvas } from '../services/handoff'
 import { useShellStore } from '../stores/shell'
 
 export const STUDIO_ASSET_DRAG_MIME = 'application/x-studio-asset'
@@ -34,10 +39,16 @@ export interface StudioAssetItem {
 export function DraggableAssetCard({
   item,
   onDelete,
+  onSend,
+  isFavorite = false,
+  onToggleFavorite,
   deleting,
 }: {
   item: StudioAssetItem
   onDelete?: (id: string) => void
+  onSend?: (item: StudioAssetItem) => void
+  isFavorite?: boolean
+  onToggleFavorite?: (id: string) => void
   deleting?: boolean
 }) {
   const { t } = useI18n()
@@ -103,8 +114,28 @@ export function DraggableAssetCard({
           </div>
         )}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
         {legacy && <StudioTag tone="warning">s3://</StudioTag>}
+        {onToggleFavorite && (
+          <StudioButton
+            size="small"
+            variant="text"
+            ariaLabel={`${isFavorite ? t('取消收藏') : t('收藏资产')} ${item.name}`}
+            onClick={() => onToggleFavorite(item.id)}
+          >
+            {isFavorite ? '★' : '☆'}
+          </StudioButton>
+        )}
+        {onSend && renderable && (
+          <StudioButton
+            size="small"
+            variant="text"
+            ariaLabel={`${t('发送')} ${item.name}`}
+            onClick={() => onSend(item)}
+          >
+            {t('发送')}
+          </StudioButton>
+        )}
         <StudioButton
           size="small"
           ariaLabel={`${t('插入引用')} ${item.name}`}
@@ -141,12 +172,27 @@ export function AssetDrawer({
   const open = useShellStore((state) => state.assetDrawerOpen)
   const setAssetDrawerOpen = useShellStore((state) => state.setAssetDrawerOpen)
   const [scope, setScope] = useState<AssetScopeFilter>('all')
+  const [kindFilter, setKindFilter] = useState<'all' | LibraryAssetKind>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
+    try {
+      const raw = window.localStorage.getItem(`studio.assets.favorites.${workspaceId}`)
+      if (raw) return new Set(JSON.parse(raw) as string[])
+    } catch {
+      // ignore unavailable localStorage
+    }
+    return new Set()
+  })
   const [remoteItems, setRemoteItems] = useState<StudioAssetItem[]>([])
   const [uploadName, setUploadName] = useState('')
   const [uploadKind, setUploadKind] = useState<LibraryAssetKind>('image')
   const [uploadScope, setUploadScope] = useState<LibraryAssetScope>('self')
   const [uploadError, setUploadError] = useState<unknown>(undefined)
   const [deletingId, setDeletingId] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState<{ item: StudioAssetItem; refs: AssetReferenceItem[] } | null>(null)
+  const [sendingItem, setSendingItem] = useState<StudioAssetItem | null>(null)
+  const [sendingBusy, setSendingBusy] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
 
   const refreshAssets = useCallback(() => {
@@ -188,17 +234,41 @@ export function AssetDrawer({
 
   const effectiveItems = useMemo(() => items ?? remoteItems, [items, remoteItems])
 
-  const filtered = useMemo(
-    () => (scope === 'all' ? effectiveItems : effectiveItems.filter((item) => item.scope === scope)),
-    [effectiveItems, scope],
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return effectiveItems.filter((item) => {
+      if (scope !== 'all' && item.scope !== scope) return false
+      if (kindFilter !== 'all' && item.kind !== kindFilter) return false
+      if (favoritesOnly && !favoriteIds.has(item.id)) return false
+      if (q && !item.name.toLowerCase().includes(q) && !(item.meta ?? '').toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [effectiveItems, favoriteIds, favoritesOnly, kindFilter, scope, searchQuery])
+
+  const toggleFavorite = useCallback(
+    (id: string) => {
+      setFavoriteIds((prev) => {
+        const next = new Set(prev)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        try {
+          window.localStorage.setItem(`studio.assets.favorites.${workspaceId}`, JSON.stringify([...next]))
+        } catch {
+          // ignore unavailable localStorage
+        }
+        return next
+      })
+    },
+    [workspaceId],
   )
 
-  const handleDeleteAsset = async (assetId: string) => {
+  const performDeleteAsset = async (assetId: string) => {
     setDeletingId(assetId)
     setUploadError(undefined)
     try {
       await deleteLibraryAsset(assetId)
       setRemoteItems((prev) => prev.filter((it) => it.id !== assetId))
+      setConfirmDelete(null)
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('studio-assets-updated', { detail: { deletedId: assetId } }))
       }
@@ -206,6 +276,76 @@ export function AssetDrawer({
       setUploadError(err)
     } finally {
       setDeletingId('')
+    }
+  }
+
+  const handleDeleteAsset = async (assetId: string) => {
+    const target = effectiveItems.find((it) => it.id === assetId)
+    if (items === undefined && target) {
+      try {
+        const refs = await listAssetReferences(assetId)
+        if (refs.length > 0) {
+          setConfirmDelete({ item: target, refs })
+          return
+        }
+      } catch {
+        // proceed with normal delete when reference check fails
+      }
+    }
+    await performDeleteAsset(assetId)
+  }
+
+  const handleConfirmSendAsset = async (selection: HandoffSelection) => {
+    if (!sendingItem) return
+    setSendingBusy(true)
+    setUploadError(undefined)
+    try {
+      const isMediaTimeline = sendingItem.kind === 'audio' || sendingItem.kind === 'video'
+      if (isMediaTimeline) {
+        await handoffClipsToEditor({
+          workspaceId,
+          project: selection.project,
+          newProjectTitle: selection.newTitle,
+          fallbackProjectTitle: sendingItem.name || t('配音快剪工程'),
+          trackKind: sendingItem.kind === 'audio' ? 'voice' : 'video',
+          trackId: selection.trackId,
+          trackName: sendingItem.kind === 'audio' ? t('配音轨') : t('视频轨'),
+          insertMode: selection.insertMode,
+          customStartMs: selection.customStartMs,
+          clips: [
+            {
+              id: `asset_${sendingItem.id}_${Date.now()}`,
+              label: sendingItem.name,
+              media_url: sendingItem.media_url,
+              duration_ms: 3000,
+              trim_in_ms: 0,
+              trim_out_ms: 3000,
+              volume: 1,
+            },
+          ],
+        })
+      } else {
+        await handoffImageToCanvas({
+          workspaceId,
+          boardId: selection.targetId,
+          newBoardTitle: selection.newTitle,
+          fallbackBoardTitle: t('默认创作画板'),
+          nodeTitle: sendingItem.name,
+          mediaUrl: sendingItem.media_url,
+          dataJson: {
+            asset_id: sendingItem.id,
+            asset_name: sendingItem.name,
+            asset_url: sendingItem.media_url,
+            image_url: sendingItem.media_url,
+          },
+        })
+      }
+      setSendingItem(null)
+    } catch (err) {
+      setUploadError(err)
+      throw err
+    } finally {
+      setSendingBusy(false)
     }
   }
 
@@ -291,6 +431,43 @@ export function AssetDrawer({
         </div>
       )}
 
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <StudioInput
+          aria-label={t('搜索素材')}
+          placeholder={t('搜索名称或描述')}
+          value={searchQuery}
+          onChange={setSearchQuery}
+        />
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ flex: 1 }}>
+            <StudioSelect
+              size="small"
+              aria-label={t('素材类型筛选')}
+              value={kindFilter}
+              options={[
+                { label: t('全部类型'), value: 'all' },
+                { label: 'image', value: 'image' },
+                { label: 'video', value: 'video' },
+                { label: 'audio', value: 'audio' },
+                { label: 'character', value: 'character' },
+                { label: 'scene', value: 'scene' },
+                { label: 'prop', value: 'prop' },
+                { label: 'brand', value: 'brand' },
+              ]}
+              onChange={(v) => setKindFilter(v as 'all' | LibraryAssetKind)}
+            />
+          </div>
+          <StudioButton
+            size="small"
+            variant={favoritesOnly ? 'primary' : 'default'}
+            active={favoritesOnly}
+            onClick={() => setFavoritesOnly((prev) => !prev)}
+          >
+            {favoritesOnly ? t('已收藏') : t('收藏')}
+          </StudioButton>
+        </div>
+      </div>
+
       <StudioSegmented<AssetScopeFilter>
         size="small"
         value={scope}
@@ -312,6 +489,9 @@ export function AssetDrawer({
               key={item.id}
               item={item}
               deleting={deletingId === item.id}
+              isFavorite={favoriteIds.has(item.id)}
+              onToggleFavorite={toggleFavorite}
+              onSend={items === undefined ? (it) => setSendingItem(it) : undefined}
               onDelete={items === undefined ? (id) => void handleDeleteAsset(id) : undefined}
             />
           ))}
@@ -321,6 +501,31 @@ export function AssetDrawer({
           icon="folder"
           title={t('暂无企业资产')}
           description={t('拖拽素材至画布或时间轴')}
+        />
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t('素材正在被引用')}
+          message={`${confirmDelete.item.name} (${confirmDelete.refs.length}): ${confirmDelete.refs
+            .map((ref) => `${ref.module}: ${ref.target_title}${ref.detail ? ` (${ref.detail})` : ''}`)
+            .join('；')}`}
+          confirmLabel={t('仍然删除')}
+          busy={deletingId === confirmDelete.item.id}
+          error={uploadError ? (uploadError instanceof Error ? uploadError.message : String(uploadError)) : undefined}
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={() => void performDeleteAsset(confirmDelete.item.id)}
+        />
+      )}
+      {sendingItem && (
+        <SendToTargetDialog
+          mode={sendingItem.kind === 'audio' || sendingItem.kind === 'video' ? 'editor' : 'canvas'}
+          workspaceId={workspaceId}
+          title={t('发送素材')}
+          defaultNewTitle={sendingItem.name}
+          defaultTrackKind={sendingItem.kind === 'audio' ? 'voice' : 'video'}
+          busy={sendingBusy}
+          onConfirm={handleConfirmSendAsset}
+          onClose={() => setSendingItem(null)}
         />
       )}
     </aside>

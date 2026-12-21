@@ -11,15 +11,11 @@ import { StudioError } from '../../design-system/components/StudioError'
 import { StudioField } from '../../design-system/components/StudioField'
 import { StudioInput, StudioTextArea } from '../../design-system/components/StudioInput'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
+import { SendToTargetDialog, type HandoffSelection } from '../../design-system/components/SendToTargetDialog'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import { createLibraryAsset } from '../../services/assets'
-import {
-  createCanvasBoard,
-  createCanvasNode,
-  getCanvasBoardSnapshot,
-  listCanvasBoards,
-} from '../../services/canvas'
+import { handoffImageToCanvas } from '../../services/handoff'
 import {
   cancelTask,
   deleteTask,
@@ -238,6 +234,7 @@ export function ImageStudioPage() {
   } | null>(null)
   const [reuseWarnings, setReuseWarnings] = useState<string[]>([])
   const [sendingTaskId, setSendingTaskId] = useState<string | null>(null)
+  const [handoffTask, setHandoffTask] = useState<TaskItem | null>(null)
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null)
   const [previewTaskId, setPreviewTaskId] = useState<string | null>(null)
   const previewTask = useMemo(
@@ -843,7 +840,18 @@ export function ImageStudioPage() {
     }
   }
 
-  const handleSendToCanvas = async (task: TaskItem) => {
+  const handleSendToCanvas = (task: TaskItem) => {
+    const resultUrl = extractTaskMediaUrl(task)
+    if (!resultUrl || task.status !== 'succeeded') {
+      setNotice(t('图像生成完成后才可送入无限画布'))
+      return
+    }
+    setHandoffTask(task)
+  }
+
+  const handleConfirmSendToCanvas = async (selection: HandoffSelection) => {
+    const task = handoffTask
+    if (!task) return
     const startSeq = workspaceSeqRef.current
     const payload = (task.payload_json ?? {}) as Record<string, unknown>
     const params = (payload.params as Record<string, unknown> | undefined) ?? payload
@@ -852,6 +860,7 @@ export function ImageStudioPage() {
     const res = String(params.resolution ?? '1K')
     const resultUrl = extractTaskMediaUrl(task)
     if (!resultUrl || task.status !== 'succeeded') {
+      setHandoffTask(null)
       setNotice(t('图像生成完成后才可送入无限画布'))
       return
     }
@@ -860,48 +869,15 @@ export function ImageStudioPage() {
     setSendingTaskId(task.id)
     setError(null)
     try {
-      const boards = await listCanvasBoards(workspaceId)
-      const existingBoard = boards[0]
-      const targetBoard =
-        existingBoard ?? (await createCanvasBoard({ workspace_id: workspaceId, title: t('默认创作画板') }))
-      let posX = 120 + (taskIdx % 4) * 60
-      let posY = 100 + (taskIdx % 3) * 60
-      if (existingBoard) {
-        try {
-          const snap = await getCanvasBoardSnapshot(existingBoard.id)
-          const existingNodes = snap.nodes ?? []
-          const overlaps = (x: number, y: number) =>
-            existingNodes.some((n) => {
-              const nw = n.width > 0 ? n.width : 320
-              const nh = n.height > 0 ? n.height : 280
-              return x < n.pos_x + nw + 24 && x + 344 > n.pos_x && y < n.pos_y + nh + 24 && y + 304 > n.pos_y
-            })
-          let candidateX = 120
-          let candidateY = 100
-          for (let col = 0; col < 12; col += 1) {
-            if (!overlaps(candidateX, candidateY)) {
-              posX = candidateX
-              posY = candidateY
-              break
-            }
-            candidateX += 360
-            if (col % 3 === 2) {
-              candidateX = 120
-              candidateY += 320
-            }
-          }
-        } catch {
-          // keep fallback coordinates if snapshot fetch fails
-        }
-      }
-      await createCanvasNode(targetBoard.id, {
-        node_type: 'image_artboard',
-        title: taskPrompt.slice(0, 28) || task.id,
-        pos_x: posX,
-        pos_y: posY,
-        width: 320,
-        height: 280,
-        data_json: {
+      const { board: targetBoard } = await handoffImageToCanvas({
+        workspaceId,
+        boardId: selection.targetId,
+        newBoardTitle: selection.newTitle,
+        fallbackBoardTitle: t('默认创作画板'),
+        nodeTitle: taskPrompt.slice(0, 28) || task.id,
+        mediaUrl: resultUrl,
+        fallbackIndex: taskIdx,
+        dataJson: {
           task_id: task.id,
           slot_code: task.slot_code,
           model_label: task.slot_code,
@@ -910,14 +886,17 @@ export function ImageStudioPage() {
           aspect_ratio: ratio,
           resolution: res,
           asset_name: taskPrompt.slice(0, 40),
-          ...(resultUrl ? { asset_url: resultUrl, image_url: resultUrl } : {}),
+          asset_url: resultUrl,
+          image_url: resultUrl,
         },
       })
       if (!mountedRef.current || startSeq !== workspaceSeqRef.current) return
+      setHandoffTask(null)
       setPreviewTaskId(null)
       navigate(`/studio/canvas?boardId=${encodeURIComponent(targetBoard.id)}`)
     } catch (err) {
       setError(err)
+      throw err
     } finally {
       setSendingTaskId(null)
     }
@@ -1846,6 +1825,17 @@ export function ImageStudioPage() {
           promptVersionRef.current += 1
         }}
       />
+      {handoffTask && (
+        <SendToTargetDialog
+          mode="canvas"
+          workspaceId={workspaceId}
+          title={t('送入无限画布')}
+          defaultNewTitle={t('默认创作画板')}
+          busy={sendingTaskId === handoffTask.id}
+          onConfirm={handleConfirmSendToCanvas}
+          onClose={() => setHandoffTask(null)}
+        />
+      )}
     </div>
   )
 }

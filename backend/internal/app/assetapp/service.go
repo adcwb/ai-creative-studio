@@ -48,6 +48,7 @@ type Service struct {
 	uploads   UploadStore
 	blob      BlobTransfer
 	mirror    MediaMirror
+	refFinder ReferenceFinder
 	ids       IDGenerator
 	wsChecker WorkspaceAccessChecker
 }
@@ -74,6 +75,48 @@ func (s *Service) SetMediaMirror(mirror MediaMirror) {
 
 func (s *Service) SetUploadStore(uploads UploadStore) {
 	s.uploads = uploads
+}
+
+func (s *Service) SetReferenceFinder(finder ReferenceFinder) {
+	s.refFinder = finder
+}
+
+func (s *Service) ListAssetReferences(ctx context.Context, actor iam.SubjectContext, assetID string) ([]asset.AssetReference, error) {
+	if actor.UserID == "" {
+		return nil, iam.NewError(401, "authentication_required", "需要登录")
+	}
+	if !canReadAssets(actor) {
+		return nil, iam.NewError(403, "permission_denied", "缺少企业资产读取权限")
+	}
+	id := strings.TrimSpace(assetID)
+	if id == "" {
+		return nil, asset.ErrValidation("id", "资产编号不能为空")
+	}
+	mgr, ok := s.store.(AssetManageStore)
+	if !ok {
+		return []asset.AssetReference{}, nil
+	}
+	item, err := mgr.GetAssetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if item == nil {
+		return nil, asset.ErrNotFound("未找到指定资产")
+	}
+	if !CanAccessAsset(actor, *item) {
+		return nil, iam.NewError(403, "permission_denied", "当前账号无权读取该资产")
+	}
+	if s.refFinder == nil || strings.TrimSpace(item.MediaURL) == "" {
+		return []asset.AssetReference{}, nil
+	}
+	refs, err := s.refFinder.FindAssetReferences(ctx, item.WorkspaceID, item.MediaURL)
+	if err != nil {
+		return nil, &StorageError{Stage: "list_references", Cause: err}
+	}
+	if refs == nil {
+		return []asset.AssetReference{}, nil
+	}
+	return refs, nil
 }
 
 func (s *Service) checkWorkspaceAccess(ctx context.Context, actor iam.SubjectContext, workspaceID string) error {

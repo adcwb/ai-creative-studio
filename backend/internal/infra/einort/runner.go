@@ -83,6 +83,7 @@ type Runtime struct {
 	checkpoints      adk.CheckPointStore
 	imageResolver    ImageResolver
 	generateImages   func(context.Context, agentapp.RunExecutionSpec, string) (string, error)
+	domainInvoker    func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 	douyinInvoker    func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 	connectorInvoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 }
@@ -110,6 +111,10 @@ func (r *Runtime) SetImageGenerator(generate func(context.Context, agentapp.RunE
 	r.generateImages = generate
 }
 
+func (r *Runtime) SetDomainTools(invoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)) {
+	r.domainInvoker = invoker
+}
+
 func (r *Runtime) SetDouyinTools(invoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)) {
 	r.douyinInvoker = invoker
 }
@@ -120,7 +125,7 @@ func (r *Runtime) SetConnectorTools(invoker func(context.Context, agentapp.RunEx
 
 func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpec, resumed bool) (*adk.Runner, error) {
 	var allTools []einoTool.BaseTool
-	allTools = append(allTools, buildBuiltinTools(spec, r.generateImages, r.douyinInvoker, r.connectorInvoker)...)
+	allTools = append(allTools, buildBuiltinTools(spec, r.generateImages, r.domainInvoker, r.douyinInvoker, r.connectorInvoker)...)
 	for _, mcp := range spec.AllowedMCPs {
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}

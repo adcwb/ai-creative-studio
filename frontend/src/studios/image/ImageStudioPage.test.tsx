@@ -236,6 +236,8 @@ describe('ImageStudioPage', () => {
     fireEvent.click(screen.getByTestId('image-detail-btn-tsk_img_202'))
     await waitFor(() => expect(screen.getByTestId('image-preview-dialog')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '送入无限画布' }))
+    await waitFor(() => expect(screen.getByTestId('handoff-dialog-canvas')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('handoff-confirm-btn'))
     await waitFor(() => expect(screen.getByTestId('canvas-route-landing')).toBeTruthy())
 
     const nodeCall = fetchMock.mock.calls.find(
