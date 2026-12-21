@@ -325,6 +325,26 @@ func buildBuiltinTools(
 			desc:    "批量改写当前剧集的分镜描述与导演十要素字段（写操作，需人工确认）",
 			title:   "确认批量更新分镜卡",
 			summary: "AI 导演拟批量修改当前工作区分镜卡片内容",
+			params: map[string]*schema.ParameterInfo{
+				"episode_id":  {Type: schema.String, Required: true, Desc: "目标分集 ID"},
+				"shot_id":     {Type: schema.String, Desc: "要更新的分镜 ID（留空则新建）"},
+				"sequence_no": {Type: schema.Integer, Desc: "镜头序号"},
+				"title":       {Type: schema.String, Required: true, Desc: "分镜标题"},
+			},
+			invoker: domainInvoker,
+			spec:    spec,
+		},
+		&writeGuardTool{
+			name:    "trigger_editor_render",
+			desc:    "提交剪辑工程的 MP4 渲染任务（写操作，需人工确认）",
+			title:   "确认提交 MP4 渲染",
+			summary: "AI 导演拟向渲染队列提交成片合成任务",
+			params: map[string]*schema.ParameterInfo{
+				"project_id": {Type: schema.String, Required: true, Desc: "目标剪辑工程 ID"},
+				"subtitles":  {Type: schema.String, Desc: "字幕模式：burn、embedded 或 off"},
+			},
+			invoker: domainInvoker,
+			spec:    spec,
 		},
 		&writeGuardTool{
 			name:     "batch_generate_assets",

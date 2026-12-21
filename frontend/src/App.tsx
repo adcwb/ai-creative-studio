@@ -31,7 +31,9 @@ import { ObsCleanStagePage } from './studios/avatar/ObsCleanStagePage'
 import { CanvasStudioPage } from './studios/canvas/CanvasStudioPage'
 import { ConnectorsStudioPage } from './studios/connectors/ConnectorsStudioPage'
 import { CopywritingStudioPage } from './studios/copywriting/CopywritingStudioPage'
+import { DeliveryCenterPage } from './studios/delivery/DeliveryCenterPage'
 import { DramaStudioPage } from './studios/drama/DramaStudioPage'
+import { WorkflowsStudioPage } from './studios/workflows/WorkflowsStudioPage'
 import { EditorStudioPage } from './studios/editor/EditorStudioPage'
 import { ImageStudioPage } from './studios/image/ImageStudioPage'
 import { StudioHomePage } from './studios/StudioPages'
@@ -166,6 +168,22 @@ const router = createBrowserRouter([
                 element: (
                   <StudioRouteGuard domain="copywriting">
                     <CopywritingStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'workflows',
+                element: (
+                  <StudioRouteGuard domain="workflows">
+                    <WorkflowsStudioPage />
+                  </StudioRouteGuard>
+                ),
+              },
+              {
+                path: 'delivery',
+                element: (
+                  <StudioRouteGuard domain="delivery">
+                    <DeliveryCenterPage />
                   </StudioRouteGuard>
                 ),
               },

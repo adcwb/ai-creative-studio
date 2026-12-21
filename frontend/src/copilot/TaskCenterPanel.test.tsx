@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { StudioTheme } from '../design-system/StudioTheme'
 import { TaskCenterPanel } from './TaskCenterPanel'
@@ -19,7 +20,7 @@ it('retries a failed task, refreshes the detail and shows the correct media play
     }
     return Response.json({ items: [retried ? renewed : task] })
   }))
-  render(<StudioTheme><TaskCenterPanel /></StudioTheme>)
+  render(<StudioTheme><MemoryRouter><TaskCenterPanel /></MemoryRouter></StudioTheme>)
   fireEvent.click(await screen.findByTestId('task-center-detail-render-1'))
   const actions = screen.getAllByRole('button', { name: '重试' })
   fireEvent.click(actions[actions.length - 1])

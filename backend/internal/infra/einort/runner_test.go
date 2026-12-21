@@ -93,6 +93,15 @@ func TestDomainToolsInvokeConfiguredHandlers(t *testing.T) {
 	if err != nil || out != `{"ok":true}` || called != "list_failed_tasks:{}" {
 		t.Fatalf("unexpected read tool result: out=%s err=%v called=%s", out, err, called)
 	}
+	var renderTool *writeGuardTool
+	for _, tl := range tools {
+		if w, ok := tl.(*writeGuardTool); ok && w.name == "trigger_editor_render" {
+			renderTool = w
+		}
+	}
+	if renderTool == nil {
+		t.Fatal("missing trigger_editor_render tool")
+	}
 }
 
 func TestEinoRuntime_StudioAutopilotDispatchesUIAction(t *testing.T) {

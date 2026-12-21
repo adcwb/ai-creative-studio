@@ -67,5 +67,10 @@ func (p *Prober) ProbeNode(ctx context.Context, node catalog.ComputeNode) (map[s
 	if out["mode"] == "loopback_contract" || out["weights_loaded"] == false || out["status"] == "unavailable" {
 		return nil, fmt.Errorf("推理节点没有可用模型")
 	}
+	if node.NodeType != catalog.NodeTypeComfyUI {
+		if engines, ok := out["supported_engines"].([]any); ok && len(engines) == 0 {
+			return nil, fmt.Errorf("推理节点未加载任何可用模型引擎")
+		}
+	}
 	return out, nil
 }

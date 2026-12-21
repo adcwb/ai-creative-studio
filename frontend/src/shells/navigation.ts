@@ -3,7 +3,7 @@ import { canAccessAvatarStudio, hasPermission } from '../permissions'
 import type { SessionPayload } from '../services/iam'
 
 export interface StudioDomainNavItem {
-  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'copywriting' | 'connectors' | 'avatar'
+  id: 'home' | 'image' | 'canvas' | 'drama' | 'editor' | 'audio' | 'copywriting' | 'workflows' | 'delivery' | 'connectors' | 'avatar'
   path: string
   label: string
   icon: IconName
@@ -19,6 +19,8 @@ export const STUDIO_DOMAINS: readonly StudioDomainNavItem[] = [
   { id: 'editor', path: '/studio/editor', label: '剪辑合成', icon: 'timeline', phase: 'Phase 4' },
   { id: 'audio', path: '/studio/audio', label: '声音实验室', icon: 'wave', phase: 'Phase 3' },
   { id: 'copywriting', path: '/studio/copywriting', label: '文案工坊', icon: 'script', phase: 'Phase 5' },
+  { id: 'workflows', path: '/studio/workflows', label: '模板与工作流', icon: 'grid', phase: 'Phase 6' },
+  { id: 'delivery', path: '/studio/delivery', label: '成品交付', icon: 'publish', phase: 'Phase 6' },
   { id: 'connectors', path: '/studio/connectors', label: '连接器中心', icon: 'plug', phase: 'Phase 5' },
   {
     id: 'avatar',
@@ -40,7 +42,7 @@ export function canAccessStudioDomain(
   if (domainId === 'avatar') {
     return canAccessAvatarStudio(session)
   }
-  if (domainId === 'connectors' || domainId === 'copywriting') {
+  if (domainId === 'connectors' || domainId === 'copywriting' || domainId === 'workflows' || domainId === 'delivery') {
     return (
       session.is_super_admin === true ||
       hasPermission(session, 'menu:studio:home') ||

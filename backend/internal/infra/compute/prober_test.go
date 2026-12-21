@@ -32,7 +32,7 @@ func TestProbeNode_ComfyUI(t *testing.T) {
 }
 
 func TestRejectSimulatedNodes(t *testing.T) {
-	for _, body := range []string{"", `{"mode":"loopback_contract","weights_loaded":true}`, `{"status":"online","weights_loaded":false}`} {
+	for _, body := range []string{"", `{"mode":"loopback_contract","weights_loaded":true}`, `{"status":"online","weights_loaded":false}`, `{"status":"online","supported_engines":[]}`} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 		_, err := NewProber(srv.Client()).ProbeNode(context.Background(), catalog.ComputeNode{EndpointURL: srv.URL})
 		srv.Close()

@@ -1,5 +1,6 @@
 import { Table } from 'antd'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { isRenderableMediaUrl, resolveMediaUrl } from '../api'
 import { StudioButton } from '../design-system/components/StudioButton'
 import { StudioDialog } from '../design-system/components/StudioDialog'
@@ -42,11 +43,44 @@ function extractTaskMedia(task: TaskItem): string {
   return ''
 }
 
+function resolveTaskSourceRoute(task: TaskItem): string {
+  const slot = task.slot_code
+  const extra = (task.payload_json?.extra ?? {}) as Record<string, unknown>
+  if (slot.startsWith('editor.')) {
+    const pid = typeof extra.project_id === 'string' ? extra.project_id : ''
+    return pid ? `/studio/editor?project=${encodeURIComponent(pid)}` : '/studio/editor'
+  }
+  if (slot.startsWith('canvas.')) {
+    const bid = typeof extra.board_id === 'string' ? extra.board_id : ''
+    return bid ? `/studio/canvas?boardId=${encodeURIComponent(bid)}` : '/studio/canvas'
+  }
+  if (slot.startsWith('drama.')) return '/studio/drama'
+  if (slot.startsWith('audio.')) return '/studio/audio'
+  if (slot.startsWith('avatar.')) return '/studio/avatar'
+  return '/studio/image'
+}
+
 export function TaskCenterPanel() {
   const { t, formatDate } = useI18n()
-  const loadTasks = useCallback(() => listOwnTasks(), [])
+  const navigate = useNavigate()
+  const prevActiveIdsRef = useRef<Set<string>>(new Set())
+  const [completionNotice, setCompletionNotice] = useState('')
+  const loadTasks = useCallback(async () => {
+    const list = await listOwnTasks()
+    const prev = prevActiveIdsRef.current
+    const finished = list.filter((item) => prev.has(item.id) && (item.status === 'succeeded' || item.status === 'failed'))
+    if (finished.length > 0) {
+      setCompletionNotice(`${finished.length}`)
+    }
+    prevActiveIdsRef.current = new Set(
+      list.filter((item) => item.status === 'queued' || item.status === 'leased' || item.status === 'running').map((item) => item.id),
+    )
+    return list
+  }, [])
   const { data, error, loading, reload } = useLoad(loadTasks)
   const [busyID, setBusyID] = useState<string | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'succeeded' | 'active' | 'failed'>('all')
@@ -57,6 +91,15 @@ export function TaskCenterPanel() {
     const timer = window.setTimeout(reload, 2500)
     return () => window.clearTimeout(timer)
   }, [data, loading, reload])
+
+  const queueRanks = useMemo(() => {
+    const ranks = new Map<string, number>()
+    let idx = 1
+    for (const item of data ?? []) {
+      if (item.status === 'queued') ranks.set(item.id, idx++)
+    }
+    return ranks
+  }, [data])
 
   const filteredData = useMemo(() => {
     const list = data ?? []
@@ -133,6 +176,82 @@ export function TaskCenterPanel() {
         </div>
       </div>
 
+      {completionNotice && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <StudioTag tone="success">{`${t('任务状态已更新')} · ${completionNotice}`}</StudioTag>
+          <StudioButton size="small" variant="text" onClick={() => setCompletionNotice('')}>
+            {t('关闭')}
+          </StudioButton>
+        </div>
+      )}
+
+      {selectedIds.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '8px 10px',
+            borderRadius: 8,
+            border: '1px solid var(--studio-hairline)',
+            background: 'var(--studio-surface-2)',
+          }}
+        >
+          <span className="studio-tabular" style={{ fontSize: 12 }}>
+            {`${t('已选')} ${selectedIds.length}`}
+          </span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <StudioButton
+              size="small"
+              loading={batchBusy}
+              onClick={async () => {
+                const targets = (data ?? []).filter((item) => selectedIds.includes(item.id) && (item.status === 'failed' || item.status === 'cancelled'))
+                if (!targets.length) return
+                setBatchBusy(true)
+                setActionError(undefined)
+                try {
+                  for (const item of targets) await retryTask(item.id)
+                  setSelectedIds([])
+                  await reload()
+                } catch (err) {
+                  setActionError(err)
+                } finally {
+                  setBatchBusy(false)
+                }
+              }}
+            >
+              {t('批量重试')}
+            </StudioButton>
+            <StudioButton
+              size="small"
+              loading={batchBusy}
+              onClick={async () => {
+                const targets = (data ?? []).filter((item) => selectedIds.includes(item.id) && ['queued', 'leased', 'running'].includes(item.status))
+                if (!targets.length) return
+                setBatchBusy(true)
+                setActionError(undefined)
+                try {
+                  for (const item of targets) await cancelTask(item.id)
+                  setSelectedIds([])
+                  await reload()
+                } catch (err) {
+                  setActionError(err)
+                } finally {
+                  setBatchBusy(false)
+                }
+              }}
+            >
+              {t('批量取消')}
+            </StudioButton>
+            <StudioButton size="small" variant="text" onClick={() => setSelectedIds([])}>
+              {t('清空选择')}
+            </StudioButton>
+          </div>
+        </div>
+      )}
+
       {error !== undefined && <StudioError error={error} />}
       {actionError !== undefined && <StudioError error={actionError} />}
       {loading && !data && <StudioSkeleton shape="card" rows={4} />}
@@ -142,7 +261,11 @@ export function TaskCenterPanel() {
           rowKey="id"
           size="small"
           pagination={{ pageSize: 8, showSizeChanger: true, pageSizeOptions: ['8', '15', '30'], size: 'small' }}
-          scroll={{ x: 720, y: 400 }}
+          scroll={{ x: 780, y: 400 }}
+          rowSelection={{
+            selectedRowKeys: selectedIds,
+            onChange: (keys) => setSelectedIds(keys.map(String)),
+          }}
           dataSource={filteredData}
           columns={[
             {
@@ -160,8 +283,17 @@ export function TaskCenterPanel() {
             {
               title: t('状态'),
               dataIndex: 'status',
-              width: 100,
-              render: (val: TaskItem['status']) => <StudioStatusTag status={mapStatus(val)} />,
+              width: 120,
+              render: (val: TaskItem['status'], r) => (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <StudioStatusTag status={mapStatus(val)} />
+                  {val === 'queued' && queueRanks.has(r.id) && (
+                    <span className="studio-tabular" style={{ fontSize: 11, color: 'var(--studio-muted)' }}>
+                      #{queueRanks.get(r.id)}
+                    </span>
+                  )}
+                </div>
+              ),
             },
             {
               title: t('Token / 用量'),
@@ -196,6 +328,13 @@ export function TaskCenterPanel() {
                       onClick={() => setDetailID(r.id)}
                     >
                       {t('详情')}
+                    </StudioButton>
+                    <StudioButton
+                      size="small"
+                      variant="text"
+                      onClick={() => navigate(resolveTaskSourceRoute(r))}
+                    >
+                      {t('来源')}
                     </StudioButton>
                     {(r.status === 'failed' || r.status === 'cancelled') && (
                       <StudioButton size="small" disabled={busyID === r.id} onClick={() => void changeTask(r.id, retryTask)}>

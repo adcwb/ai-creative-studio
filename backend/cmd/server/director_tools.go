@@ -283,6 +283,57 @@ func directorDomainTools(
 				"attempt":   requeued.Attempt,
 			})
 
+		case "batch_update_storyboard":
+			if dramaSvc == nil {
+				return "", fmt.Errorf("漫剧服务尚未就绪")
+			}
+			var in struct {
+				EpisodeID  string `json:"episode_id"`
+				ShotID     string `json:"shot_id"`
+				SequenceNo int    `json:"sequence_no"`
+				Title      string `json:"title"`
+			}
+			if err := json.Unmarshal([]byte(argsJSON), &in); err != nil || strings.TrimSpace(in.EpisodeID) == "" || strings.TrimSpace(in.Title) == "" {
+				return "", fmt.Errorf("请提供有效的 episode_id 与 title")
+			}
+			if in.SequenceNo <= 0 {
+				in.SequenceNo = 1
+			}
+			updated, err := dramaSvc.UpsertShot(ctx, spec.Actor, strings.TrimSpace(in.EpisodeID), dramaapp.UpsertShotInput{
+				ID:         strings.TrimSpace(in.ShotID),
+				SequenceNo: in.SequenceNo,
+				Title:      strings.TrimSpace(in.Title),
+			})
+			if err != nil {
+				return "", err
+			}
+			return marshalToolJSON(map[string]any{
+				"status":      "updated",
+				"shot_id":     updated.ID,
+				"sequence_no": updated.SequenceNo,
+				"title":       updated.Title,
+			})
+
+		case "trigger_editor_render":
+			if editorSvc == nil {
+				return "", fmt.Errorf("剪辑服务尚未就绪")
+			}
+			projectID, _ := args["project_id"].(string)
+			projectID = strings.TrimSpace(projectID)
+			if projectID == "" {
+				return "", fmt.Errorf("请提供需要渲染的 project_id")
+			}
+			subtitles, _ := args["subtitles"].(string)
+			taskID, _, err := editorSvc.TriggerRenderMP4(ctx, spec.Actor, projectID, strings.TrimSpace(subtitles))
+			if err != nil {
+				return "", err
+			}
+			return marshalToolJSON(map[string]any{
+				"status":     "queued",
+				"task_id":    taskID,
+				"project_id": projectID,
+			})
+
 		default:
 			return "", fmt.Errorf("不支持的业务工具: %s", toolName)
 		}

@@ -974,6 +974,16 @@ export function AudioStudioPage() {
         <div className="studio-audio-grid">
           <StudioCard title={t('5-15 秒零样本声音克隆')} eyebrow={t('零样本克隆')}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <StudioTag>
+                {(() => {
+                  const ttsSlot = audioSlots.find((s) => s.binding.slot_code === 'audio.tts_clone')
+                  const spec = (ttsSlot?.primary?.capability_spec ?? {}) as Record<string, unknown>
+                  const minSec = Number(spec.min_clone_sec) || 5
+                  const maxSec = Number(spec.max_clone_sec) || 15
+                  const modelLabel = ttsSlot?.model_code || 'cosyvoice_2'
+                  return `${modelLabel} · ${minSec}–${maxSec}s · WAV/MP3/M4A · 16–48kHz`
+                })()}
+              </StudioTag>
               <StudioField label={t('音色名称')} required>
                 {(props) => (
                   <StudioInput
