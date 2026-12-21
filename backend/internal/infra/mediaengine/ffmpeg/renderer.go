@@ -98,6 +98,8 @@ func subtitles(p editor.Project) string {
 	if lines.Len() == 0 {
 		return ""
 	}
+	fontSize := max(14, p.Height/20)
+	outline := max(1, fontSize/24)
 	return fmt.Sprintf(`[Script Info]
 ScriptType: v4.00+
 PlayResX: %d
@@ -105,11 +107,11 @@ PlayResY: %d
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Default,Noto Sans CJK SC,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,%d,1
+Style: Default,Noto Sans CJK SC,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,%d,0,2,10,10,%d,1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
-%s`, p.Width, p.Height, max(10, p.Height/20), p.Height/14, lines.String())
+%s`, p.Width, p.Height, fontSize, outline, p.Height/14, lines.String())
 }
 
 func BuildRenderPlan(p editor.Project, outputPath string) (*RenderPlan, error) {

@@ -121,9 +121,9 @@ func TestRenderActualTimeline(t *testing.T) {
 		}
 		return out
 	}
-	run("-f", "lavfi", "-i", "color=c=red:s=320x180:d=2", "-f", "lavfi", "-i", "sine=frequency=220:duration=2", "-c:v", "libx264", "-c:a", "aac", "a.mp4")
+	run("-f", "lavfi", "-i", "color=c=red:s=640x360:d=2", "-f", "lavfi", "-i", "sine=frequency=220:duration=2", "-c:v", "libx264", "-c:a", "aac", "a.mp4")
 	run("-f", "lavfi", "-i", "sine=frequency=440:duration=2", "tone.wav")
-	p := editor.Project{Title: "Timeline", Width: 320, Height: 180, FPS: 25, Ducking: editor.DefaultDucking(), Tracks: []editor.TimelineTrack{
+	p := editor.Project{Title: "Timeline", Width: 640, Height: 360, FPS: 25, Ducking: editor.DefaultDucking(), Tracks: []editor.TimelineTrack{
 		{Kind: editor.TrackVideo, Clips: []editor.TimelineClip{{MediaURL: "a.mp4", DurationMS: 1000, Volume: 1}, {MediaURL: "a.mp4", StartMS: 1500, DurationMS: 1500, Transition: &editor.TransitionSpec{Kind: "fade_black", DurationMS: 200}, Keyframes: []editor.KeyframeSpec{{Property: "opacity", Value: 0.8}, {Property: "opacity", TimeMS: 400, Value: 1}, {Property: "scale", Value: .7}, {Property: "x", TimeMS: 300, Value: 15}}}}},
 		{Kind: editor.TrackVoice, Clips: []editor.TimelineClip{{MediaURL: "tone.wav", StartMS: 500, DurationMS: 500, Volume: 1}, {MediaURL: "tone.wav", StartMS: 800, DurationMS: 400, Volume: .4}}},
 		{Kind: editor.TrackSFX, Clips: []editor.TimelineClip{{MediaURL: "tone.wav", StartMS: 100, DurationMS: 500, Volume: .5}}},
@@ -174,7 +174,7 @@ func TestRenderActualTimeline(t *testing.T) {
 		}
 	}
 	if white < 4 {
-		t.Fatal("subtitle not burned into video")
+		t.Fatalf("subtitle not burned into video (white=%d)", white)
 	}
 
 	p.Tracks[0].Clips[0].Transition = &editor.TransitionSpec{Kind: "wipe", DurationMS: 800}
@@ -189,7 +189,7 @@ func TestRenderActualTimeline(t *testing.T) {
 		t.Fatalf("expected selectable subtitles: %+v %v", info, err)
 	}
 	wipe := run("-ss", "0.4", "-i", "soft.mp4", "-vframes", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
-	if len(wipe) < 320*180*3 || wipe[3*(90*320+50)] < 150 || wipe[3*(90*320+270)] > 20 {
+	if len(wipe) < 640*360*3 || wipe[3*(180*640+100)] < 150 || wipe[3*(180*640+540)] > 20 {
 		t.Fatal("wipe should reveal only the left half at its midpoint")
 	}
 	off, err := BuildTimeline(p, "clean.mp4", nil, "off")
