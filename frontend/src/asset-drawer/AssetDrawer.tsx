@@ -73,49 +73,66 @@ export function DraggableAssetCard({
         }
       }}
     >
-      {isImageLike && renderable && (
-        <img
-          src={resolveMediaUrl(item.media_url)}
-          alt={item.name}
-          style={{
-            width: 36,
-            height: 36,
-            objectFit: 'cover',
-            borderRadius: 4,
-            flexShrink: 0,
-            border: '1px solid var(--studio-hairline)',
-          }}
-        />
-      )}
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 600,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {item.name}
-        </div>
-        {item.meta && (
-          <div
-            title={item.meta}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        {isImageLike && renderable && (
+          <img
+            src={resolveMediaUrl(item.media_url)}
+            alt={item.name}
             style={{
-              fontSize: 11,
-              color: 'var(--studio-muted)',
+              width: 36,
+              height: 36,
+              objectFit: 'cover',
+              borderRadius: 4,
+              flexShrink: 0,
+              border: '1px solid var(--studio-hairline)',
+            }}
+          />
+        )}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div
+            title={item.name}
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
             }}
           >
-            {item.meta}
+            {item.name}
           </div>
+          {item.meta && (
+            <div
+              title={item.meta}
+              style={{
+                fontSize: 11,
+                color: 'var(--studio-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {item.meta}
+            </div>
+          )}
+        </div>
+        {legacy && (
+          <StudioTag tone="warning" className="studio-tag-nowrap">
+            s3://
+          </StudioTag>
         )}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-        {legacy && <StudioTag tone="warning">s3://</StudioTag>}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          gap: 4,
+          flexWrap: 'wrap',
+          paddingTop: 6,
+          borderTop: '1px solid var(--studio-hairline)',
+        }}
+      >
         {onToggleFavorite && (
           <StudioButton
             size="small"

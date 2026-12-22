@@ -261,7 +261,7 @@ export function TaskCenterPanel() {
           rowKey="id"
           size="small"
           pagination={{ pageSize: 8, showSizeChanger: true, pageSizeOptions: ['8', '15', '30'], size: 'small' }}
-          scroll={{ x: 780, y: 400 }}
+          scroll={{ x: 980, y: 400 }}
           rowSelection={{
             selectedRowKeys: selectedIds,
             onChange: (keys) => setSelectedIds(keys.map(String)),
@@ -271,12 +271,13 @@ export function TaskCenterPanel() {
             {
               title: t('业务槽位'),
               dataIndex: 'slot_code',
-              width: 150,
+              width: 140,
               ellipsis: true,
             },
             {
               title: t('提示词 / 摘要'),
               key: 'summary',
+              width: 220,
               ellipsis: true,
               render: (_, r) => extractTaskPrompt(r) || r.error_message || '—',
             },
@@ -298,7 +299,7 @@ export function TaskCenterPanel() {
             {
               title: t('Token / 用量'),
               key: 'usage',
-              width: 180,
+              width: 150,
               ellipsis: true,
               render: (_, r) => (
                 <span className="studio-tabular">
@@ -309,13 +310,13 @@ export function TaskCenterPanel() {
             {
               title: t('创建时间'),
               dataIndex: 'created_at',
-              width: 150,
+              width: 140,
               render: (val: string) => <span className="studio-tabular">{formatDate(val)}</span>,
             },
             {
               title: t('操作'),
               key: 'actions',
-              width: 140,
+              width: 156,
               fixed: 'right',
               render: (_, r) => {
                 const isActive =

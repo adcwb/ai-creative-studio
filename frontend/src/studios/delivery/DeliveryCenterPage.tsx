@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
 import { StudioButton } from '../../design-system/components/StudioButton'
@@ -54,16 +54,35 @@ export function DeliveryCenterPage() {
   const [namePrefix, setNamePrefix] = useState('delivery')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [exportingId, setExportingId] = useState<string | null>(null)
+  const loadSeqRef = useRef(0)
+  const hasItemsRef = useRef(false)
 
   const loadDeliverables = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setLoading(true)
     setError(undefined)
     try {
-      const [projects, tasks, assets] = await Promise.all([
-        listEditorProjects(workspaceId).catch(() => []),
-        listOwnTasks().catch(() => []),
-        listLibraryAssets(workspaceId).catch(() => []),
+      const [projectsRes, tasksRes, assetsRes] = await Promise.allSettled([
+        listEditorProjects(workspaceId),
+        listOwnTasks(),
+        listLibraryAssets(workspaceId),
       ])
+      if (seq !== loadSeqRef.current) return
+
+      const allRejected =
+        projectsRes.status === 'rejected' &&
+        tasksRes.status === 'rejected' &&
+        assetsRes.status === 'rejected'
+      if (allRejected) {
+        if (!hasItemsRef.current) {
+          setError(projectsRes.reason)
+        }
+        return
+      }
+
+      const projects = projectsRes.status === 'fulfilled' ? projectsRes.value : []
+      const tasks = tasksRes.status === 'fulfilled' ? tasksRes.value : []
+      const assets = assetsRes.status === 'fulfilled' ? assetsRes.value : []
       const collected: DeliverableItem[] = []
       const seenUrls = new Set<string>()
 
@@ -118,11 +137,16 @@ export function DeliveryCenterPage() {
         })
       }
 
+      hasItemsRef.current = collected.length > 0
       setItems(collected)
     } catch (err) {
-      setError(err)
+      if (seq === loadSeqRef.current && !hasItemsRef.current) {
+        setError(err)
+      }
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) {
+        setLoading(false)
+      }
     }
   }, [workspaceId])
 
@@ -256,6 +280,7 @@ export function DeliveryCenterPage() {
             <div
               key={item.id}
               style={{
+                minWidth: 0,
                 border: '1px solid var(--studio-hairline)',
                 borderRadius: 8,
                 padding: 12,
@@ -266,10 +291,10 @@ export function DeliveryCenterPage() {
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                <strong style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <strong style={{ minWidth: 0, flex: 1, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {item.title}
                 </strong>
-                <StudioTag tone={item.healthy ? 'success' : 'warning'}>
+                <StudioTag tone={item.healthy ? 'success' : 'warning'} className="studio-tag-nowrap">
                   {item.legacy ? t('旧版外链') : item.healthy ? t('可交付') : t('需检查')}
                 </StudioTag>
               </div>

@@ -1209,7 +1209,7 @@ export function EditorStudioPage() {
             new Blob([srt], { type: 'text/plain;charset=utf-8' }), (activeProject?.title || 'subtitles') + '.srt',
           )}>{t('导出字幕')} SRT</StudioButton>
           {srt && (
-            <div style={{ width: 118 }}>
+            <div style={{ width: 128 }}>
               <StudioSelect size="small" aria-label={t('成片字幕')} value={subtitleMode}
                 onChange={(value) => setSubtitleMode(value as SubtitleMode)}
                 options={[
@@ -1585,7 +1585,7 @@ export function EditorStudioPage() {
 
           <div className="studio-editor-nle-toolbar" data-testid="editor-nle-toolbar">
             <div className="studio-editor-nle-group">
-              <div style={{ width: 112 }}>
+              <div style={{ width: 118 }}>
                 <StudioSelect size="small" aria-label={t('轨道类型')} value={newTrack}
                   onChange={(kind) => setNewTrack(kind as TimelineTrack['kind'])}
                   options={[
@@ -1660,7 +1660,7 @@ export function EditorStudioPage() {
               >
                 {t('字幕偏移')}
               </StudioButton>
-              <div style={{ width: 88 }}>
+              <div style={{ width: 106 }}>
                 <StudioSelect
                   size="small"
                   aria-label={t('节拍 BPM')}

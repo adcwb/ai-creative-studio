@@ -174,7 +174,7 @@ export function CopywritingStudioPage() {
           <h1>{t('文案与脚本工作台')}</h1>
           <p>{t('面向营销文案、短视频脚本、口播稿与漫剧剧本，一键送入声音实验室或漫剧工坊。')}</p>
         </div>
-        <StudioTag>{`${outputText.length} ${t('字')}`}</StudioTag>
+        <StudioTag className="studio-tabular studio-tag-nowrap">{`${outputText.length} ${t('字')}`}</StudioTag>
       </header>
 
       {error !== undefined && <StudioError error={error} />}
@@ -184,7 +184,7 @@ export function CopywritingStudioPage() {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 420px) 1fr', gap: 16, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 380px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
         <StudioCard title={t('创作参数')}>
           <div className="studio-form-stack">
             <StudioField label={t('文案体裁')}>
@@ -290,13 +290,15 @@ export function CopywritingStudioPage() {
                       border: '1px solid var(--studio-hairline)',
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{d.topic}</div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.topic}</div>
                       <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t(d.template)}</div>
                     </div>
-                    <StudioButton size="small" onClick={() => setOutputText(d.output)}>
-                      {t('载入')}
-                    </StudioButton>
+                    <div style={{ flexShrink: 0 }}>
+                      <StudioButton size="small" onClick={() => setOutputText(d.output)}>
+                        {t('载入')}
+                      </StudioButton>
+                    </div>
                   </div>
                 ))}
               </div>

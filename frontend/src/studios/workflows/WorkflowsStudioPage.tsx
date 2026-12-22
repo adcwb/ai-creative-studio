@@ -292,14 +292,16 @@ export function WorkflowsStudioPage() {
           <h1>{t('创作模板与自动化工作流')}</h1>
           <p>{t('复用成熟创作模板，一键串行执行文案、生图、配音与剪辑工程创建。')}</p>
         </div>
-        <StudioSegmented<WorkflowTab>
-          value={tab}
-          onChange={setTab}
-          options={[
-            { label: t('创作模板中心'), value: 'templates' },
-            { label: t('自动化创作工作流'), value: 'pipeline' },
-          ]}
-        />
+        <div style={{ flexShrink: 0 }}>
+          <StudioSegmented<WorkflowTab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              { label: t('创作模板中心'), value: 'templates' },
+              { label: t('自动化创作工作流'), value: 'pipeline' },
+            ]}
+          />
+        </div>
       </header>
 
       {error !== undefined && <StudioError error={error} />}
@@ -310,7 +312,7 @@ export function WorkflowsStudioPage() {
       )}
 
       {tab === 'templates' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 360px) 1fr', gap: 16, alignItems: 'start' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 340px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
           <StudioCard title={t('保存自定义模板')}>
             <div className="studio-form-stack">
               <StudioField label={t('模板名称')} required>
@@ -344,22 +346,24 @@ export function WorkflowsStudioPage() {
 
           <StudioCard title={t('模板库')}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-              <div style={{ flex: '1 1 200px' }}>
+              <div style={{ flex: '1 1 200px', minWidth: 160 }}>
                 <StudioInput aria-label={t('搜索模板')} placeholder={t('搜索模板名称或内容')} value={query} onChange={setQuery} />
               </div>
-              <StudioSegmented<TemplateCategory>
-                size="small"
-                value={category}
-                onChange={setCategory}
-                options={[
-                  { label: t('全部类型'), value: 'all' },
-                  { label: t('图像提示词'), value: 'image' },
-                  { label: t('电商海报'), value: 'poster' },
-                  { label: t('短视频脚本'), value: 'script' },
-                  { label: t('漫剧分镜'), value: 'drama' },
-                  { label: t('口播配音'), value: 'audio' },
-                ]}
-              />
+              <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
+                <StudioSegmented<TemplateCategory>
+                  size="small"
+                  value={category}
+                  onChange={setCategory}
+                  options={[
+                    { label: t('全部类型'), value: 'all' },
+                    { label: t('图像提示词'), value: 'image' },
+                    { label: t('电商海报'), value: 'poster' },
+                    { label: t('短视频脚本'), value: 'script' },
+                    { label: t('漫剧分镜'), value: 'drama' },
+                    { label: t('口播配音'), value: 'audio' },
+                  ]}
+                />
+              </div>
             </div>
 
             {filteredTemplates.length === 0 ? (
@@ -370,6 +374,7 @@ export function WorkflowsStudioPage() {
                   <div
                     key={tpl.id}
                     style={{
+                      minWidth: 0,
                       border: '1px solid var(--studio-hairline)',
                       borderRadius: 8,
                       padding: 12,
@@ -379,8 +384,8 @@ export function WorkflowsStudioPage() {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <strong style={{ fontSize: 13 }}>{tpl.custom ? tpl.title : t(tpl.title)}</strong>
-                      <StudioTag>{tpl.custom ? t('自定义') : t('内置')}</StudioTag>
+                      <strong style={{ minWidth: 0, flex: 1, fontSize: 13 }}>{tpl.custom ? tpl.title : t(tpl.title)}</strong>
+                      <StudioTag className="studio-tag-nowrap">{tpl.custom ? t('自定义') : t('内置')}</StudioTag>
                     </div>
                     <p style={{ margin: 0, fontSize: 12, color: 'var(--studio-muted)' }}>
                       {tpl.custom ? tpl.prompt : t(tpl.prompt)}
@@ -408,7 +413,7 @@ export function WorkflowsStudioPage() {
       )}
 
       {tab === 'pipeline' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 380px) 1fr', gap: 16, alignItems: 'start' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 360px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
           <StudioCard title={t('工作流输入')}>
             <div className="studio-form-stack">
               <StudioField label={t('产品或主题名称')} required>
@@ -496,7 +501,7 @@ export function WorkflowsStudioPage() {
                           {idx + 1}
                         </span>
                         <strong style={{ fontSize: 13 }}>{t(label)}</strong>
-                        <StudioTag tone={tone}>{statusLabel}</StudioTag>
+                        <StudioTag tone={tone} className="studio-tag-nowrap">{statusLabel}</StudioTag>
                       </div>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <StudioButton
@@ -516,7 +521,7 @@ export function WorkflowsStudioPage() {
                       </div>
                     </div>
                     {state.output && (
-                      <div className="studio-mono" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
+                      <div style={{ fontSize: 12, color: 'var(--studio-muted)', overflowWrap: 'anywhere' }}>
                         {state.output}
                       </div>
                     )}

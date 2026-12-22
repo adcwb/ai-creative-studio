@@ -47,6 +47,11 @@
   white-space: normal;
 }
 
+.studio-root .studio-tag-nowrap {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .studio-empty {
   display: flex;
   flex-direction: column;
@@ -276,6 +281,7 @@
 }
 
 .studio-root .studio-segmented {
+  max-width: 100%;
   background: var(--studio-surface-input);
   border: 1px solid var(--studio-hairline);
   border-radius: var(--radius-sm);

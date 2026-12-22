@@ -72,14 +72,14 @@
   gap: 8px;
 }
 
-.studio-drama-group .studio-select,
-.studio-editor-group .studio-select {
+.studio-drama-group > .studio-select,
+.studio-editor-group > .studio-select {
   width: 200px;
   flex: 0 0 auto;
 }
 
-.studio-drama-group .studio-input,
-.studio-editor-group .studio-input {
+.studio-drama-group > .studio-input,
+.studio-editor-group > .studio-input {
   width: 210px;
   flex: 0 0 auto;
 }
