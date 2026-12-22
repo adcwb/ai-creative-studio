@@ -261,7 +261,9 @@ func generateQwenCutout(ctx context.Context, client *http.Client, provider catal
 	return result, nil
 }
 
-// Remove the solid green Qwen backdrop only where it is connected to the image boundary.
+// Remove the solid green Qwen backdrop with flood fill, interior pure-green hole keying,
+// soft edge alpha feathering, and green-spill suppression (despill).
+// If the upstream model already returned a real transparent PNG (alpha matting model), pass through unchanged.
 func keyCutoutBackground(ctx context.Context, client *http.Client, rawURL string) (string, error) {
 	data, err := readGeneratedImage(ctx, client, rawURL)
 	if err != nil {
@@ -289,13 +291,19 @@ func keyCutoutBackground(ctx context.Context, client *http.Client, rawURL string
 		return cutoutPNG(out)
 	}
 	queue := make([]int, 0)
+	visited := make([]bool, cfg.Width*cfg.Height)
 	clearPixel := func(x, y int) {
-		pixel := out.NRGBAAt(x, y)
-		if pixel.A == 0 || pixel.G < 140 || int(pixel.G)-max(int(pixel.R), int(pixel.B)) < 70 {
+		idx := y*cfg.Width + x
+		if visited[idx] {
 			return
 		}
+		pixel := out.NRGBAAt(x, y)
+		if pixel.A == 0 || pixel.G < 130 || int(pixel.G)-max(int(pixel.R), int(pixel.B)) < 60 {
+			return
+		}
+		visited[idx] = true
 		out.SetNRGBA(x, y, color.NRGBA{})
-		queue = append(queue, y*cfg.Width+x)
+		queue = append(queue, idx)
 	}
 	for x := 0; x < cfg.Width; x++ {
 		clearPixel(x, 0)
@@ -320,8 +328,52 @@ func keyCutoutBackground(ctx context.Context, client *http.Client, rawURL string
 			clearPixel(x, y+1)
 		}
 	}
+	// Key out enclosed pure chroma-green holes (e.g. between arm and torso or hair loops).
+	for y := 1; y < cfg.Height-1; y++ {
+		for x := 1; x < cfg.Width-1; x++ {
+			idx := y*cfg.Width + x
+			if visited[idx] {
+				continue
+			}
+			pixel := out.NRGBAAt(x, y)
+			if pixel.G >= 210 && pixel.R <= 55 && pixel.B <= 55 {
+				visited[idx] = true
+				out.SetNRGBA(x, y, color.NRGBA{})
+				queue = append(queue, idx)
+			}
+		}
+	}
 	if len(queue) == 0 || len(queue) == cfg.Width*cfg.Height {
 		return "", errors.New("模型未能分离主体和背景，请调整参考图或更换抠图模型")
+	}
+	// Edge feathering + green spill suppression on pixels touching transparent background.
+	for y := 0; y < cfg.Height; y++ {
+		for x := 0; x < cfg.Width; x++ {
+			if visited[y*cfg.Width+x] {
+				continue
+			}
+			touchesBG := (x > 0 && visited[y*cfg.Width+x-1]) ||
+				(x+1 < cfg.Width && visited[y*cfg.Width+x+1]) ||
+				(y > 0 && visited[(y-1)*cfg.Width+x]) ||
+				(y+1 < cfg.Height && visited[(y+1)*cfg.Width+x])
+			if !touchesBG {
+				continue
+			}
+			p := out.NRGBAAt(x, y)
+			maxRB := max(int(p.R), int(p.B))
+			excess := int(p.G) - maxRB
+			if excess > 18 {
+				// Clamp green spill down to max(R,B) and gently soften alpha on fringe pixels.
+				newG := uint8(min(255, maxRB+10))
+				alphaScale := max(0.25, 1.0-float64(excess)/180.0)
+				out.SetNRGBA(x, y, color.NRGBA{
+					R: p.R,
+					G: newG,
+					B: p.B,
+					A: uint8(float64(p.A) * alphaScale),
+				})
+			}
+		}
 	}
 	return cutoutPNG(out)
 }
@@ -687,9 +739,39 @@ func executeSoundFXGenerate(
 	if (kind != "bgm" && kind != "sfx") || durationSec < 2 || durationSec > 30 {
 		return nil, 1, errors.New("请指定本地音频类型和 2 至 30 秒的时长")
 	}
-	// Route through a live music/SFX provider when bound; otherwise explicitly report procedural_wav.
+	// Route through a live music/SFX provider (cloud HTTP /audio/generations or GPU worker audio_gen) when bound.
 	if resolver != nil {
 		if execSlot, rErr := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID); rErr == nil && execSlot != nil && strings.TrimSpace(execSlot.Provider.BaseURL) != "" {
+			if mediaRes, pErr := providers.GenerateProviderAudioFX(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, kind, style, req.Prompt, durationSec); pErr == nil && mediaRes != nil && mediaRes.MediaURL != "" {
+				if media, sErr := persistGeneratedMedia(ctx, httpClient, blobStore, task.WorkspaceID, task.ID, mediaRes.MediaURL, "audio"); sErr == nil {
+					storedURL := "/api/v1/media/" + media.Key
+					durMS := int(math.Round(durationSec * 1000))
+					if rc, gErr := blobStore.GetStream(ctx, media.Key); gErr == nil {
+						if raw, rdErr := io.ReadAll(io.LimitReader(rc, 64<<20)); rdErr == nil {
+							if probed := probeAudioDurationMS(ctx, raw, path.Ext(media.Key)); probed > 0 {
+								durMS = probed
+							}
+						}
+						_ = rc.Close()
+					}
+					latencyMS := int(time.Since(started).Milliseconds())
+					if latencyMS <= 0 {
+						latencyMS = 1
+					}
+					return map[string]any{
+						"media_url":       storedURL,
+						"output_url":      storedURL,
+						"slot_code":       task.SlotCode,
+						"mode":            "live_audio_model",
+						"model_code":      execSlot.Model.ModelCode,
+						"duration_sec":    float64(durMS) / 1000.0,
+						"duration_ms":     durMS,
+						"storage_backend": blobBackend,
+						"storage_key":     media.Key,
+						"size_bytes":      media.SizeBytes,
+					}, latencyMS, nil
+				}
+			}
 			if out, iErr := inferSpeech(ctx, resolver, httpClient, task, "audio_gen", map[string]any{
 				"kind": kind, "style": style, "prompt": req.Prompt, "duration_sec": durationSec,
 			}); iErr == nil && out != nil && out.AudioBase64 != "" && strings.HasPrefix(out.Mime, "audio/") {
@@ -736,14 +818,15 @@ func executeSoundFXGenerate(
 		latencyMS = 1
 	}
 	return map[string]any{
-		"media_url":       storedURL,
-		"output_url":      storedURL,
-		"slot_code":       task.SlotCode,
-		"mode":            "procedural_wav",
-		"duration_sec":    durationSec,
-		"duration_ms":     int(math.Round(durationSec * 1000)),
-		"storage_backend": blobBackend,
-		"storage_key":     info.Key,
-		"size_bytes":      info.SizeBytes,
+		"media_url":           storedURL,
+		"output_url":          storedURL,
+		"slot_code":           task.SlotCode,
+		"mode":                "procedural_wav",
+		"procedural_fallback": true,
+		"duration_sec":        durationSec,
+		"duration_ms":         int(math.Round(durationSec * 1000)),
+		"storage_backend":     blobBackend,
+		"storage_key":         info.Key,
+		"size_bytes":          info.SizeBytes,
 	}, latencyMS, nil
 }

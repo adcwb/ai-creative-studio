@@ -189,6 +189,47 @@ func handleSynthesizeDubbingLine(svc *audioapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleDeleteDubbingProject(svc *audioapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAudioService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		id := r.PathValue("id")
+		if err := svc.DeleteDubbingProject(r.Context(), subj, id); err != nil {
+			writeAudioError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	}
+}
+
+func handleExportDubbingBundle(svc *audioapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAudioService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		filename, zipBytes, err := svc.ExportDubbingBundle(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeAudioError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(zipBytes)
+	}
+}
+
 func handleListTranscripts(svc *audioapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireAudioService(w, svc) {

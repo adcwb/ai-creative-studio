@@ -1,7 +1,13 @@
 package audioapp
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -20,7 +26,12 @@ type Service struct {
 	store      Store
 	dispatcher TaskDispatcher
 	idGen      IDGenerator
+	blobReader BlobReader
 	now        func() time.Time
+}
+
+func (s *Service) SetBlobReader(reader BlobReader) {
+	s.blobReader = reader
 }
 
 func NewService(store Store, dispatcher TaskDispatcher, idGen IDGenerator) *Service {
@@ -274,6 +285,122 @@ func (s *Service) SynthesizeDubbingLine(ctx context.Context, actor iam.SubjectCo
 	proj.Lines[targetIdx].OutputURL = ""
 	proj.UpdatedAt = s.now()
 	return taskID, proj, nil
+}
+
+func (s *Service) DeleteDubbingProject(ctx context.Context, actor iam.SubjectContext, id string) error {
+	if err := requireWrite(actor); err != nil {
+		return err
+	}
+	proj, err := s.store.GetDubbingProject(ctx, id)
+	if err != nil {
+		return err
+	}
+	if proj.OwnerUserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return iam.NewError(403, "permission_denied", "无权删除他人创建的配音工程")
+	}
+	deleter, ok := s.store.(DubbingDeleteStore)
+	if !ok {
+		return audio.NewError(501, "unsupported", "当前存储不支持删除配音工程")
+	}
+	return deleter.DeleteDubbingProject(ctx, id)
+}
+
+// ExportDubbingBundle packages all synthesized line audio files, aligned SRT subtitles, and manifest.json into a ZIP archive.
+func (s *Service) ExportDubbingBundle(ctx context.Context, actor iam.SubjectContext, projectID string) (string, []byte, error) {
+	if err := requireRead(actor); err != nil {
+		return "", nil, err
+	}
+	proj, err := s.store.GetDubbingProject(ctx, projectID)
+	if err != nil {
+		return "", nil, err
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	writeEntry := func(name string, data []byte) error {
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	}
+
+	var segs []audio.TranscriptSegment
+	cursorMS := 0
+	type exportedLine struct {
+		ID            string `json:"id"`
+		CharacterName string `json:"character_name"`
+		VoiceID       string `json:"voice_id"`
+		Text          string `json:"text"`
+		File          string `json:"file,omitempty"`
+		StartMS       int    `json:"start_ms"`
+		EndMS         int    `json:"end_ms"`
+	}
+	var manifestLines []exportedLine
+
+	const prefix = "/api/v1/media/"
+	for idx, line := range proj.Lines {
+		// Estimate speech duration (~240ms per CJK rune, min 1200ms) for aligned SRT timeline.
+		estDur := max(1200, len([]rune(strings.TrimSpace(line.Text)))*240)
+		if line.Speed > 0 {
+			estDur = int(float64(estDur) / line.Speed)
+		}
+		startMS := cursorMS
+		endMS := startMS + estDur
+		cursorMS = endMS + max(0, line.PauseMS)
+
+		entry := exportedLine{
+			ID:            line.ID,
+			CharacterName: line.CharacterName,
+			VoiceID:       line.VoiceID,
+			Text:          line.Text,
+			StartMS:       startMS,
+			EndMS:         endMS,
+		}
+		if s.blobReader != nil && strings.Contains(line.OutputURL, prefix) {
+			key := path.Clean(strings.TrimLeft(line.OutputURL[strings.Index(line.OutputURL, prefix)+len(prefix):], "/"))
+			if strings.HasPrefix(key, "assets/") || strings.HasPrefix(key, "outputs/") {
+				if rc, gErr := s.blobReader.GetStream(ctx, key); gErr == nil {
+					if data, rdErr := io.ReadAll(io.LimitReader(rc, 64<<20)); rdErr == nil && len(data) > 0 {
+						ext := path.Ext(key)
+						if ext == "" {
+							ext = ".mp3"
+						}
+						rel := fmt.Sprintf("lines/%02d_%s%s", idx+1, line.ID, ext)
+						if writeEntry(rel, data) == nil {
+							entry.File = rel
+						}
+					}
+					_ = rc.Close()
+				}
+			}
+		}
+		manifestLines = append(manifestLines, entry)
+		if strings.TrimSpace(line.Text) != "" {
+			segs = append(segs, audio.TranscriptSegment{
+				ID:      line.ID,
+				Speaker: line.CharacterName,
+				Text:    line.Text,
+				StartMS: startMS,
+				EndMS:   endMS,
+			})
+		}
+	}
+	if len(segs) > 0 {
+		_ = writeEntry("subtitles.srt", []byte(audio.FormatSRT(segs)))
+	}
+	manifestBytes, _ := json.MarshalIndent(map[string]any{
+		"project_id": proj.ID,
+		"title":      proj.Title,
+		"lines":      manifestLines,
+	}, "", "  ")
+	if err := writeEntry("manifest.json", manifestBytes); err != nil {
+		return "", nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("dubbing-%s.zip", proj.ID), buf.Bytes(), nil
 }
 
 // --- Smart Transcription & Word-Level Alignment ---

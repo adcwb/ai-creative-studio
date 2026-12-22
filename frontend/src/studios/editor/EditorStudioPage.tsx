@@ -29,6 +29,7 @@ import {
   type TimelineClip,
   type TimelineTrack,
   type SubtitleMode,
+  type SubtitleStyle,
   type TransitionSpec,
 } from '../../services/editor'
 import { useShellStore } from '../../stores/shell'
@@ -122,8 +123,14 @@ export function EditorStudioPage() {
   const [clipTrimInMs, setClipTrimInMs] = useState('0')
   const [clipTrimOutMs, setClipTrimOutMs] = useState('3000')
   const [clipVolume, setClipVolume] = useState('1')
+  const [clipSpeed, setClipSpeed] = useState('1')
   const [clipText, setClipText] = useState('')
   const [subtitleMode, setSubtitleMode] = useState<SubtitleMode>('burn')
+  const [subFontSize, setSubFontSize] = useState('42')
+  const [subPrimaryColor, setSubPrimaryColor] = useState('#FFFFFF')
+  const [subOutlineColor, setSubOutlineColor] = useState('#000000')
+  const [subAlignment, setSubAlignment] = useState('2')
+  const [subMarginV, setSubMarginV] = useState('48')
   const [clipTransitionKind, setClipTransitionKind] = useState<TransitionSpec['kind']>('none')
   const [clipTransitionMs, setClipTransitionMs] = useState('400')
 
@@ -161,6 +168,11 @@ export function EditorStudioPage() {
         if (workspaceSeqRef.current !== seq) return
         setActiveProject(p)
         setSelectedClipRef(null)
+        setSubFontSize(String(p.subtitle_style?.font_size ?? Math.max(14, Math.round(p.height / 20))))
+        setSubPrimaryColor(p.subtitle_style?.primary_color ?? '#FFFFFF')
+        setSubOutlineColor(p.subtitle_style?.outline_color ?? '#000000')
+        setSubAlignment(String(p.subtitle_style?.alignment ?? 2))
+        setSubMarginV(String(p.subtitle_style?.margin_v ?? Math.round(p.height / 14)))
         setPlayheadMs(0)
         setPlaying(false)
         setMediaDecodeError('')
@@ -354,6 +366,7 @@ export function EditorStudioPage() {
     setKeyProperty('volume')
     setKeyValue(String(clip.volume ?? 1))
     setClipVolume(String(clip.volume ?? 1))
+    setClipSpeed(String(clip.speed && clip.speed > 0 ? clip.speed : 1))
     setClipText(clip.text ?? '')
     setClipTransitionKind(clip.transition?.kind ?? 'none')
     setClipTransitionMs(String(clip.transition?.duration_ms ?? 400))
@@ -519,6 +532,7 @@ export function EditorStudioPage() {
     const nextTrimIn = Math.max(0, Number(clipTrimInMs) || 0)
     const nextTrimOut = Math.max(nextTrimIn + MIN_CLIP_DURATION_MS, Number(clipTrimOutMs) || nextTrimIn + nextDur)
     const nextVol = Math.max(0, Math.min(2, Number(clipVolume) || 0))
+    const nextSpeed = Math.max(0.25, Math.min(4, Number(clipSpeed) || 1))
     const transDur = Math.max(100, Math.min(3000, Number(clipTransitionMs) || 400))
     const transition: TransitionSpec | undefined =
       clipTransitionKind === 'none'
@@ -540,6 +554,7 @@ export function EditorStudioPage() {
                 trim_in_ms: nextTrimIn,
                 trim_out_ms: nextTrimOut,
                 volume: nextVol,
+                speed: nextSpeed,
                 transition,
                 text: tr.kind === 'subtitle' || c.text !== undefined ? clipText : c.text,
               }
@@ -798,6 +813,32 @@ export function EditorStudioPage() {
       origTrimOutMs: clip.trim_out_ms ?? clip.duration_ms,
       baselineTracks: baseline,
       latestTracks: baseline,
+    }
+  }
+
+  const handleSaveSubtitleStyle = async () => {
+    if (!activeProject || activeProject.workspace_id !== workspaceId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const style: SubtitleStyle = {
+        font_name: activeProject.subtitle_style?.font_name || 'Noto Sans CJK SC',
+        font_size: Math.max(12, Math.min(160, Number(subFontSize) || 42)),
+        primary_color: subPrimaryColor.trim() || '#FFFFFF',
+        outline_color: subOutlineColor.trim() || '#000000',
+        alignment: Math.max(1, Math.min(9, Number(subAlignment) || 2)),
+        margin_v: Math.max(0, Math.min(activeProject.height, Number(subMarginV) || 48)),
+      }
+      const updated = await updateEditorProject(activeProject.id, {
+        tracks_json: activeProject.tracks_json,
+        subtitle_style: style,
+      })
+      setActiveProject(updated)
+      setNotice(t('字幕样式已保存'))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1339,9 +1380,10 @@ export function EditorStudioPage() {
                 })}
                 {!activeVideos.length && <div aria-hidden="true" data-testid="editor-preview-canvas"
                   style={{ position: 'absolute', inset: 0, background: 'black' }} />}
-                <div style={{ position: 'absolute', bottom: '7.14%', width: '96%', textAlign: 'center',
-                  font: '5cqh "Noto Sans CJK SC", sans-serif', color: 'white', whiteSpace: 'pre-wrap',
-                  textShadow: '0 0 2px black, 0 0 3px black', overflowWrap: 'anywhere' }}>
+                <div style={{ position: 'absolute', bottom: `${Math.round(((activeProject?.subtitle_style?.margin_v ?? 48) / Math.max(1, activeProject?.height ?? 1080)) * 100)}%`, width: '96%', textAlign: 'center',
+                  font: `${Math.max(12, Math.round(((activeProject?.subtitle_style?.font_size ?? 42) / Math.max(1, activeProject?.height ?? 1080)) * 100))}cqh "${activeProject?.subtitle_style?.font_name || 'Noto Sans CJK SC'}", sans-serif`,
+                  color: activeProject?.subtitle_style?.primary_color || 'white', whiteSpace: 'pre-wrap',
+                  textShadow: `0 0 2px ${activeProject?.subtitle_style?.outline_color || 'black'}, 0 0 3px ${activeProject?.subtitle_style?.outline_color || 'black'}`, overflowWrap: 'anywhere' }}>
                   {preview?.subtitles.map((clip) => <div key={clip.id}>{clip.text}</div>)}
                 </div>
               </div>
@@ -1469,6 +1511,25 @@ export function EditorStudioPage() {
                       <StudioField label={t('音量 (0-2)')}>
                         {(props) => <StudioInput {...props} type="number" value={clipVolume} onChange={setClipVolume} />}
                       </StudioField>
+                      {selectedTrack?.kind !== 'subtitle' && (
+                        <StudioField label={t('片段倍速')}>
+                          {(props) => (
+                            <StudioSelect
+                              {...props}
+                              value={clipSpeed}
+                              onChange={setClipSpeed}
+                              options={[
+                                { label: '0.5x', value: '0.5' },
+                                { label: '0.75x', value: '0.75' },
+                                { label: '1x', value: '1' },
+                                { label: '1.25x', value: '1.25' },
+                                { label: '1.5x', value: '1.5' },
+                                { label: '2x', value: '2' },
+                              ]}
+                            />
+                          )}
+                        </StudioField>
+                      )}
                       {selectedTrack?.kind !== 'subtitle' && keyClip && (() => {
                         const matchingKeys = keyClip.keyframes?.filter((key) => key.property === keyProperty) ?? []
                         return (
@@ -1478,7 +1539,7 @@ export function EditorStudioPage() {
                                 options={[
                                   { label: t('音量'), value: 'volume' }, { label: t('透明度'), value: 'opacity' },
                                   { label: t('缩放'), value: 'scale' }, { label: 'X (px)', value: 'x' }, { label: 'Y (px)', value: 'y' },
-                                ].filter((entry) => selectedTrack?.kind === 'video' || entry.value === 'volume')} />
+                                ].filter((entry) => selectedTrack?.kind === 'video' || selectedTrack?.kind === 'overlay' || entry.value === 'volume')} />
                               <StudioInput type="number" aria-label={t('关键帧数值')} value={keyValue} onChange={setKeyValue} />
                             </div>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1579,6 +1640,42 @@ export function EditorStudioPage() {
                     </div>
                   </>
                 )}
+                {activeProject && (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--studio-hairline)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <strong style={{ fontSize: 12 }}>{t('字幕样式设置')}</strong>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <StudioField label={t('字号 (px)')}>
+                        {(props) => <StudioInput {...props} type="number" value={subFontSize} onChange={setSubFontSize} />}
+                      </StudioField>
+                      <StudioField label={t('底部边距 (px)')}>
+                        {(props) => <StudioInput {...props} type="number" value={subMarginV} onChange={setSubMarginV} />}
+                      </StudioField>
+                      <StudioField label={t('字幕主色')}>
+                        {(props) => <StudioInput {...props} value={subPrimaryColor} onChange={setSubPrimaryColor} />}
+                      </StudioField>
+                      <StudioField label={t('描边颜色')}>
+                        {(props) => <StudioInput {...props} value={subOutlineColor} onChange={setSubOutlineColor} />}
+                      </StudioField>
+                      <StudioField label={t('对齐位置')}>
+                        {(props) => (
+                          <StudioSelect
+                            {...props}
+                            value={subAlignment}
+                            onChange={setSubAlignment}
+                            options={[
+                              { label: t('底部居中'), value: '2' },
+                              { label: t('屏幕居中'), value: '5' },
+                              { label: t('顶部居中'), value: '8' },
+                            ]}
+                          />
+                        )}
+                      </StudioField>
+                    </div>
+                    <StudioButton size="small" loading={busy} onClick={() => void handleSaveSubtitleStyle()}>
+                      {t('保存字幕样式')}
+                    </StudioButton>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1590,6 +1687,7 @@ export function EditorStudioPage() {
                   onChange={(kind) => setNewTrack(kind as TimelineTrack['kind'])}
                   options={[
                     { label: t('音效轨'), value: 'sfx' }, { label: t('视频轨'), value: 'video' },
+                    { label: t('画中画/贴纸轨'), value: 'overlay' },
                     { label: t('配音轨'), value: 'voice' }, { label: t('背景音乐轨'), value: 'bgm' },
                     { label: t('字幕轨'), value: 'subtitle' },
                   ]} />

@@ -6,11 +6,21 @@ type TrackKind string
 
 const (
 	TrackVideo    TrackKind = "video"
+	TrackOverlay  TrackKind = "overlay"
 	TrackVoice    TrackKind = "voice"
 	TrackBGM      TrackKind = "bgm"
 	TrackSFX      TrackKind = "sfx"
 	TrackSubtitle TrackKind = "subtitle"
 )
+
+type SubtitleStyle struct {
+	FontName     string `json:"font_name,omitempty"`
+	FontSize     int    `json:"font_size,omitempty"`
+	PrimaryColor string `json:"primary_color,omitempty"` // #RRGGBB
+	OutlineColor string `json:"outline_color,omitempty"` // #RRGGBB
+	Alignment    int    `json:"alignment,omitempty"`     // ASS 1..9 (default 2 = bottom center)
+	MarginV      int    `json:"margin_v,omitempty"`
+}
 
 type TransitionSpec struct {
 	Kind       string `json:"kind"` // none | cross_dissolve | fade_black | wipe
@@ -39,6 +49,7 @@ type TimelineClip struct {
 	TrimInMS   int             `json:"trim_in_ms"`
 	TrimOutMS  int             `json:"trim_out_ms"`
 	Volume     float64         `json:"volume"`
+	Speed      float64         `json:"speed,omitempty"`
 	Text       string          `json:"text,omitempty"`
 	VoiceID    string          `json:"voice_id,omitempty"`
 	Transition *TransitionSpec `json:"transition,omitempty"`
@@ -64,6 +75,7 @@ type Project struct {
 	Height           int             `json:"height"`
 	Tracks           []TimelineTrack `json:"tracks_json"`
 	Ducking          DuckingConfig   `json:"ducking_json"`
+	SubtitleStyle    *SubtitleStyle  `json:"subtitle_style,omitempty"`
 	LastRenderTaskID string          `json:"last_render_task_id,omitempty"`
 	LastRenderURL    string          `json:"last_render_url,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`

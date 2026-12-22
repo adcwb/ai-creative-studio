@@ -15,6 +15,7 @@ import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
 import {
+  batchGenerateDramaEpisode,
   checkDramaContinuity,
   createDramaEpisode,
   createDramaSeries,
@@ -31,8 +32,10 @@ import {
   listDramaSeries,
   listDramaShots,
   pushEpisodeToEditor,
+  reorderDramaShots,
   repairDramaContinuity,
   selectShotCandidate,
+  updateDramaEpisode,
   updateDramaSeries,
   upsertBibleAsset,
   upsertDramaShot,
@@ -119,9 +122,12 @@ export function DramaStudioPage() {
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
 
-  // New episode inputs
+  // New & edit episode inputs
   const [epTitle, setEpTitle] = useState('')
   const [epScript, setEpScript] = useState('')
+  const [editingEpisode, setEditingEpisode] = useState(false)
+  const [editEpTitle, setEditEpTitle] = useState('')
+  const [editEpScript, setEditEpScript] = useState('')
 
   // Story Bible asset form
   const [voices, setVoices] = useState<VoiceProfile[]>([])
@@ -580,25 +586,11 @@ export function DramaStudioPage() {
         return
       }
       setEngineNotice(t('正在提交分镜素材任务'))
-      let submitted = 0
-      const failed: string[] = []
-      for (const shot of targets) {
-        if (!isCurrent()) return
-        try {
-          const res = await generateShotCandidate(episodeId, shot.id, { kind })
-          if (!isCurrent()) return
-          items = items.map((item) => item.id === res.shot.id ? res.shot : item)
-          setShots((current) => current.map((item) => item.id === res.shot.id ? res.shot : item))
-          submitted++
-        } catch (err) {
-          if (!isCurrent()) return
-          failed.push(shot.title)
-          setError(err)
-        }
-      }
-      setShots(items)
-      setEngineNotice(submitted ? `${t('已提交镜头任务')} · ${submitted}/${targets.length}` : '')
-      setBatchFailures(failed)
+      const batchRes = await batchGenerateDramaEpisode(episodeId, kind)
+      if (!isCurrent()) return
+      await loadEpisodeShots(episodeId, seq)
+      setEngineNotice(batchRes.submitted ? `${t('已提交镜头任务')} · ${batchRes.submitted}/${batchRes.submitted + batchRes.skipped + batchRes.failed.length}` : t('当前没有待提交的镜头'))
+      setBatchFailures(batchRes.failed ?? [])
     } catch (err) {
       if (isCurrent()) {
         setError(err)
@@ -606,6 +598,46 @@ export function DramaStudioPage() {
       }
     } finally {
       if (isCurrent()) setBatchKind(null)
+    }
+  }
+
+  const handleSaveEpisodeEdit = async () => {
+    if (!activeEpisodeId) return
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await updateDramaEpisode(activeEpisodeId, {
+        title: editEpTitle.trim(),
+        script_text: editEpScript,
+      })
+      setEpisodes((prev) => prev.map((ep) => (ep.id === updated.id ? updated : ep)))
+      setActiveParagraphId(updated.paragraphs_json?.[0]?.id ?? '')
+      setEditingEpisode(false)
+      setEngineNotice(t('分集脚本已保存'))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleMoveShot = async (shotId: string, direction: -1 | 1) => {
+    if (!activeEpisodeId) return
+    const idx = shots.findIndex((item) => item.id === shotId)
+    const targetIdx = idx + direction
+    if (idx < 0 || targetIdx < 0 || targetIdx >= shots.length) return
+    const nextOrder = [...shots]
+    const [moved] = nextOrder.splice(idx, 1)
+    nextOrder.splice(targetIdx, 0, moved)
+    setBusy(true)
+    setError(null)
+    try {
+      const saved = await reorderDramaShots(activeEpisodeId, nextOrder.map((item) => item.id))
+      setShots(saved)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1174,7 +1206,8 @@ export function DramaStudioPage() {
               <span className="studio-drama-batch-title">{t('批量生成分镜素材')}</span>
               <div className="studio-drama-group">
                 {([{ kind: 'image', label: t('批量生成分镜图') },
-                  { kind: 'audio', label: t('批量生成对白配音') }] as const).map(({ kind, label }) => (
+                  { kind: 'audio', label: t('批量生成对白配音') },
+                  { kind: 'video', label: t('批量生成镜头视频') }] as const).map(({ kind, label }) => (
                   <StudioButton key={kind} size="small" variant={kind === 'image' ? 'primary' : 'default'}
                     disabled={productionBusy || eligibleShots(kind).length === 0}
                     loading={batchKind === kind} onClick={() => void handleBatchGenerate(kind)}>
@@ -1397,6 +1430,43 @@ export function DramaStudioPage() {
                     )
                   })}
                 </div>
+                {activeEpisode && (
+                  <div className="studio-drama-subpanel">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className="studio-drama-subpanel-label">{t('编辑当前分集脚本')}</span>
+                      <StudioButton
+                        size="small"
+                        onClick={() => {
+                          if (!editingEpisode) {
+                            setEditEpTitle(activeEpisode.title)
+                            setEditEpScript(activeEpisode.script_text)
+                          }
+                          setEditingEpisode((v) => !v)
+                        }}
+                      >
+                        {editingEpisode ? t('取消编辑') : t('编辑脚本')}
+                      </StudioButton>
+                    </div>
+                    {editingEpisode && (
+                      <>
+                        <StudioInput
+                          value={editEpTitle}
+                          onChange={setEditEpTitle}
+                          aria-label={t('输入分集标题')}
+                        />
+                        <StudioTextArea
+                          rows={4}
+                          value={editEpScript}
+                          onChange={setEditEpScript}
+                          aria-label={t('剧本正文')}
+                        />
+                        <StudioButton size="small" variant="primary" loading={busy} onClick={() => void handleSaveEpisodeEdit()}>
+                          {t('保存分集修改')}
+                        </StudioButton>
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="studio-drama-subpanel">
                   <span className="studio-drama-subpanel-label">{t('新增分集脚本')}</span>
                   <StudioInput
@@ -1585,7 +1655,7 @@ export function DramaStudioPage() {
                   tabIndex={0}
                   aria-label={t('十要素导演分镜板')}
                 >
-                {shots.map((sh) => {
+                {shots.map((sh, shotIdx) => {
                   const isLinked = sh.source_paragraph_id !== '' && sh.source_paragraph_id === activeParagraphId
                   return (
                     <div
@@ -1636,6 +1706,12 @@ export function DramaStudioPage() {
                         )}
                         <StudioButton size="small" onClick={() => setDetailShot(sh)}>
                           {t('详情')}
+                        </StudioButton>
+                        <StudioButton size="small" disabled={productionBusy || shotIdx === 0} onClick={() => void handleMoveShot(sh.id, -1)}>
+                          {t('上移')}
+                        </StudioButton>
+                        <StudioButton size="small" disabled={productionBusy || shotIdx === shots.length - 1} onClick={() => void handleMoveShot(sh.id, 1)}>
+                          {t('下移')}
                         </StudioButton>
                         <StudioButton size="small" onClick={() => handleStartEditShot(sh)}>
                           {t('编辑')}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
@@ -9,17 +9,17 @@ import { StudioInput, StudioTextArea } from '../../design-system/components/Stud
 import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
-import { startCopilotRun } from '../../services/agent'
+import {
+  checkCopywritingCompliance,
+  createCopywritingDraft,
+  deleteCopywritingDraft,
+  listCopywritingDrafts,
+  startCopilotRun,
+  type ComplianceIssue,
+  type CopywritingDraft,
+} from '../../services/agent'
 import { createDubbingProject, listVoices } from '../../services/audio'
 import { useShellStore } from '../../stores/shell'
-
-interface CopyDraft {
-  id: string
-  template: string
-  topic: string
-  output: string
-  createdAt: string
-}
 
 const TEMPLATES = [
   { value: 'marketing', label: '营销文案' },
@@ -46,38 +46,37 @@ export function CopywritingStudioPage() {
   const [referenceText, setReferenceText] = useState('')
   const [outputText, setOutputText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [complianceIssues, setComplianceIssues] = useState<ComplianceIssue[] | null>(null)
   const [pushingAudio, setPushingAudio] = useState(false)
   const [error, setError] = useState<unknown>(undefined)
   const [notice, setNotice] = useState('')
-  const [drafts, setDrafts] = useState<CopyDraft[]>(() => {
+  const [drafts, setDrafts] = useState<CopywritingDraft[]>([])
+
+  const loadDrafts = useCallback(async () => {
     try {
-      const raw = window.localStorage.getItem(`studio.copywriting.drafts.${workspaceId}`)
-      if (raw) return JSON.parse(raw) as CopyDraft[]
+      const items = await listCopywritingDrafts(workspaceId)
+      setDrafts(items)
     } catch {
-      // ignore unavailable localStorage
+      // keep silent if backend unavailable during initial mount
     }
-    return []
-  })
+  }, [workspaceId])
+
+  useEffect(() => {
+    void loadDrafts()
+  }, [loadDrafts])
 
   const templateLabel = useMemo(
     () => TEMPLATES.find((item) => item.value === template)?.label ?? template,
     [template],
   )
 
-  const persistDrafts = (next: CopyDraft[]) => {
-    setDrafts(next)
-    try {
-      window.localStorage.setItem(`studio.copywriting.drafts.${workspaceId}`, JSON.stringify(next))
-    } catch {
-      // ignore storage quota errors
-    }
-  }
-
   const handleGenerate = async () => {
     if (!topic.trim()) return
     setBusy(true)
     setError(undefined)
     setNotice('')
+    setComplianceIssues(null)
     try {
       const prompt = [
         `请按「${templateLabel}」体裁创作中文文案。`,
@@ -99,19 +98,47 @@ export function CopywritingStudioPage() {
         throw new Error(t('未返回有效文案内容'))
       }
       setOutputText(text)
-      const entry: CopyDraft = {
-        id: `draft_${Date.now()}`,
+      const saved = await createCopywritingDraft({
+        workspace_id: workspaceId,
         template: templateLabel,
-        topic: topic.trim().slice(0, 32),
-        output: text,
-        createdAt: new Date().toISOString(),
-      }
-      persistDrafts([entry, ...drafts].slice(0, 20))
-      setNotice(t('文案生成完成'))
+        topic: topic.trim().slice(0, 80),
+        audience: audience.trim(),
+        target_length: Math.max(50, Number(targetLength) || 300),
+        reference_text: referenceText,
+        output_text: text,
+      })
+      setDrafts((prev) => [saved, ...prev.filter((d) => d.id !== saved.id)].slice(0, 50))
+      setNotice(t('文案生成并已保存至云端草稿'))
     } catch (err) {
       setError(err)
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleComplianceCheck = async () => {
+    if (!outputText.trim()) return
+    setChecking(true)
+    setError(undefined)
+    try {
+      const res = await checkCopywritingCompliance(outputText)
+      setComplianceIssues(res.issues)
+      setNotice(res.passed ? t('广告法合规检测通过') : `${t('发现合规风险项')}: ${res.issues.length}`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const handleDeleteDraft = async (id: string) => {
+    setError(undefined)
+    try {
+      await deleteCopywritingDraft(id)
+      setDrafts((prev) => prev.filter((d) => d.id !== id))
+      setNotice(t('已删除草稿'))
+    } catch (err) {
+      setError(err)
     }
   }
 
@@ -172,7 +199,7 @@ export function CopywritingStudioPage() {
       <header className="studio-page-header">
         <div>
           <h1>{t('文案与脚本工作台')}</h1>
-          <p>{t('面向营销文案、短视频脚本、口播稿与漫剧剧本，一键送入声音实验室或漫剧工坊。')}</p>
+          <p>{t('面向营销文案、短视频脚本、口播稿与漫剧剧本，支持广告法合规检查并云端持久化保存。')}</p>
         </div>
         <StudioTag className="studio-tabular studio-tag-nowrap">{`${outputText.length} ${t('字')}`}</StudioTag>
       </header>
@@ -246,6 +273,9 @@ export function CopywritingStudioPage() {
             title={t('正文编辑与跨模块交接')}
             extra={
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <StudioButton size="small" loading={checking} disabled={!outputText.trim()} onClick={() => void handleComplianceCheck()}>
+                  {t('广告法合规检查')}
+                </StudioButton>
                 <StudioButton size="small" disabled={!outputText.trim()} onClick={() => void handleCopy()}>
                   {t('复制文案')}
                 </StudioButton>
@@ -267,14 +297,44 @@ export function CopywritingStudioPage() {
               aria-label={t('文案正文')}
               rows={12}
               value={outputText}
-              onChange={setOutputText}
+              onChange={(val) => {
+                setOutputText(val)
+                setComplianceIssues(null)
+              }}
               placeholder={t('生成的文案将显示在这里，可自由编辑后一键送入配音或漫剧分镜')}
             />
+            {complianceIssues !== null && (
+              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {complianceIssues.length === 0 ? (
+                  <StudioTag tone="success">{t('未检测到常见广告法禁用/绝对化用语')}</StudioTag>
+                ) : (
+                  complianceIssues.map((issue, idx) => (
+                    <div
+                      key={`${issue.term}_${issue.position}_${idx}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        fontSize: 12,
+                        padding: '6px 10px',
+                        borderRadius: 6,
+                        border: '1px solid var(--studio-hairline)',
+                      }}
+                    >
+                      <StudioTag tone={issue.severity === 'error' ? 'error' : 'warning'}>{issue.term}</StudioTag>
+                      <span style={{ color: 'var(--studio-muted)' }}>{issue.category}</span>
+                      <span>{issue.suggestion}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </StudioCard>
 
-          <StudioCard title={t('最近草稿')}>
+          <StudioCard title={t('云端草稿')}>
             {drafts.length === 0 ? (
-              <StudioEmpty title={t('暂无草稿')} description={t('生成文案后会自动保留在本地历史中')} />
+              <StudioEmpty title={t('暂无草稿')} description={t('生成文案后会自动保存至服务端数据库')} />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {drafts.map((d) => (
@@ -292,11 +352,14 @@ export function CopywritingStudioPage() {
                   >
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.topic}</div>
-                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t(d.template)}</div>
+                      <div style={{ fontSize: 12, color: 'var(--studio-muted)' }}>{t(d.template || 'short_video')}</div>
                     </div>
-                    <div style={{ flexShrink: 0 }}>
-                      <StudioButton size="small" onClick={() => setOutputText(d.output)}>
+                    <div style={{ flexShrink: 0, display: 'flex', gap: 6 }}>
+                      <StudioButton size="small" onClick={() => { setOutputText(d.output_text); setTopic(d.topic) }}>
                         {t('载入')}
+                      </StudioButton>
+                      <StudioButton size="small" variant="text" onClick={() => void handleDeleteDraft(d.id)}>
+                        {t('删除')}
                       </StudioButton>
                     </div>
                   </div>

@@ -205,11 +205,19 @@ func run(parent context.Context) (resultErr error) {
 			cryptoTokenGenerator{},
 		)
 		agentService.SetAuditWriter(iamRepo)
+		agentService.SetStudioOpsStore(postgres.NewWorkflowRepo(pool))
+		agentService.SetWorkflowDispatcher(workflowTaskBridge{svc: catalogService})
 
 		canvasService = canvasapp.NewService(postgres.NewCanvasRepo(pool), catalogTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
 		canvasService.SetWorkspaceChecker(wsChecker)
 		canvasService.SetTaskStatusReader(canvasTaskStatusAdapter{svc: catalogService})
+		if blobStore != nil {
+			canvasService.SetBlobReader(blobStore)
+		}
 		audioService = audioapp.NewService(postgres.NewAudioRepo(pool), audioTaskBridge{svc: catalogService}, cryptoTokenGenerator{})
+		if blobStore != nil {
+			audioService.SetBlobReader(blobStore)
+		}
 		var zipExporter editorapp.DraftExporter = jianying.NewBuilder()
 		if blobStore != nil {
 			zipExporter = jianying.NewBuilderWithBlob(blobStore)
@@ -634,6 +642,31 @@ func (a canvasTaskStatusAdapter) GetTaskStatus(ctx context.Context, actor iam.Su
 		}
 	}
 	return snap, nil
+}
+
+type workflowTaskBridge struct {
+	svc *catalogapp.Service
+}
+
+func (b workflowTaskBridge) DispatchWorkflowTask(ctx context.Context, actor iam.SubjectContext, workspaceID, workflowRunID, title, brief, aspectRatio string, enabledSteps []string) (string, error) {
+	t, _, err := b.svc.SubmitLocalTask(ctx, actor, catalogapp.SubmitLocalTaskInput{
+		IdempotencyKey: "wf-run-" + workflowRunID,
+		WorkspaceID:    workspaceID,
+		Kind:           "workflow.execute",
+		Params: catalog.TaskRequestParams{
+			Prompt:      brief,
+			AspectRatio: aspectRatio,
+			Extra: map[string]any{
+				"workflow_run_id": workflowRunID,
+				"title":           title,
+				"enabled_steps":   enabledSteps,
+			},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	return t.ID, nil
 }
 
 type audioTaskBridge struct {

@@ -198,6 +198,54 @@ export async function createDramaEpisode(
   })
 }
 
+export async function updateDramaEpisode(
+  episodeId: string,
+  input: { episode_number?: number; title?: string; script_text?: string },
+): Promise<DramaEpisode> {
+  return request<DramaEpisode>(`/drama/episodes/${encodeURIComponent(episodeId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function reorderDramaShots(
+  episodeId: string,
+  shotIds: string[],
+): Promise<DramaShot[]> {
+  const res = await request<{ items: DramaShot[] }>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/shots/reorder`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shot_ids: shotIds }),
+    },
+  )
+  return res.items ?? []
+}
+
+export interface BatchGenerateEpisodeResult {
+  submitted: number
+  skipped: number
+  task_ids: string[]
+  failed: string[]
+}
+
+export async function batchGenerateDramaEpisode(
+  episodeId: string,
+  kind: ShotMediaKind,
+  slotCode?: string,
+): Promise<BatchGenerateEpisodeResult> {
+  return request<BatchGenerateEpisodeResult>(
+    `/drama/episodes/${encodeURIComponent(episodeId)}/batch-generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, slot_code: slotCode }),
+    },
+  )
+}
+
 export async function listDramaShots(episodeId: string): Promise<DramaShot[]> {
   const res = await request<{ items: DramaShot[] }>(
     `/drama/episodes/${encodeURIComponent(episodeId)}/shots`,

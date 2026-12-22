@@ -147,6 +147,23 @@ export async function updateDubbingProject(
   })
 }
 
+export async function deleteDubbingProject(projectId: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/audio/dubbing/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function exportDubbingBundle(projectId: string): Promise<Blob> {
+  const response = await fetch(
+    `${baseURL}/api/v1/audio/dubbing/${encodeURIComponent(projectId)}/export`,
+    { credentials: 'include' },
+  )
+  if (!response.ok) {
+    throw new Error(`dubbing bundle export failed (${response.status})`)
+  }
+  return response.blob()
+}
+
 export async function synthesizeDubbingLine(
   projectId: string,
   lineId: string,

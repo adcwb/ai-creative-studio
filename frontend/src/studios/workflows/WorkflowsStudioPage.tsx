@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
@@ -10,18 +10,23 @@ import { StudioSegmented } from '../../design-system/components/StudioSegmented'
 import { StudioSelect } from '../../design-system/components/StudioSelect'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
-import { startCopilotRun } from '../../services/agent'
-import { createDubbingProject, listVoices } from '../../services/audio'
-import { listPublicSlots, submitTask } from '../../services/catalog'
-import { createEditorProject } from '../../services/editor'
+import {
+  createCreativeTemplate,
+  deleteCreativeTemplate,
+  listCreativeTemplates,
+  listWorkflowRuns,
+  startBatchWorkflowRuns,
+  startWorkflowRun,
+  type CreativeTemplateRecord,
+  type WorkflowRunRecord,
+} from '../../services/agent'
 import { useShellStore } from '../../stores/shell'
 
-type WorkflowTab = 'templates' | 'pipeline'
+type WorkflowTab = 'templates' | 'pipeline' | 'batch'
 type TemplateCategory = 'all' | 'image' | 'poster' | 'script' | 'drama' | 'audio'
 type StepKey = 'copy' | 'image' | 'audio' | 'editor'
-type StepStatus = 'idle' | 'running' | 'succeeded' | 'failed'
 
-interface CreativeTemplate {
+interface TemplateView {
   id: string
   category: Exclude<TemplateCategory, 'all'>
   title: string
@@ -30,13 +35,7 @@ interface CreativeTemplate {
   custom?: boolean
 }
 
-interface StepState {
-  status: StepStatus
-  output: string
-  error?: string
-}
-
-const BUILTIN_TEMPLATES: CreativeTemplate[] = [
+const BUILTIN_TEMPLATES: TemplateView[] = [
   {
     id: 'tpl_ecom_hero',
     category: 'image',
@@ -73,12 +72,12 @@ const BUILTIN_TEMPLATES: CreativeTemplate[] = [
   },
 ]
 
-const STEP_ORDER: Array<{ key: StepKey; label: string }> = [
-  { key: 'copy', label: '生成营销文案' },
-  { key: 'image', label: '提交主视觉生图' },
-  { key: 'audio', label: '创建配音工程' },
-  { key: 'editor', label: '创建剪辑工程' },
-]
+const STEP_LABELS: Record<StepKey, string> = {
+  copy: '生成营销文案',
+  image: '提交主视觉生图',
+  audio: '合成旁白配音',
+  editor: '创建剪辑工程',
+}
 
 export function WorkflowsStudioPage() {
   const { t } = useI18n()
@@ -93,21 +92,11 @@ export function WorkflowsStudioPage() {
   const [error, setError] = useState<unknown>(undefined)
   const [notice, setNotice] = useState('')
 
-  // Custom templates stored in localStorage
-  const [customTemplates, setCustomTemplates] = useState<CreativeTemplate[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(`studio.templates.custom.${workspaceId}`)
-      if (raw) return JSON.parse(raw) as CreativeTemplate[]
-    } catch {
-      // ignore unavailable localStorage
-    }
-    return []
-  })
+  const [customTemplates, setCustomTemplates] = useState<CreativeTemplateRecord[]>([])
   const [tplTitle, setTplTitle] = useState('')
   const [tplCat, setTplCat] = useState<Exclude<TemplateCategory, 'all'>>('image')
   const [tplPrompt, setTplPrompt] = useState('')
 
-  // Automated workflow pipeline state
   const [productName, setProductName] = useState('')
   const [sellingPoints, setSellingPoints] = useState('')
   const [aspectRatio, setAspectRatio] = useState('9:16')
@@ -117,16 +106,58 @@ export function WorkflowsStudioPage() {
     audio: true,
     editor: true,
   })
-  const [generatedCopy, setGeneratedCopy] = useState('')
   const [runningPipeline, setRunningPipeline] = useState(false)
-  const [steps, setSteps] = useState<Record<StepKey, StepState>>({
-    copy: { status: 'idle', output: '' },
-    image: { status: 'idle', output: '' },
-    audio: { status: 'idle', output: '' },
-    editor: { status: 'idle', output: '' },
-  })
+  const [runs, setRuns] = useState<WorkflowRunRecord[]>([])
+  const [batchText, setBatchText] = useState('')
 
-  const allTemplates = useMemo(() => [...customTemplates, ...BUILTIN_TEMPLATES], [customTemplates])
+  const loadTemplates = useCallback(async () => {
+    try {
+      const items = await listCreativeTemplates(workspaceId)
+      setCustomTemplates(items)
+    } catch {
+      // ignore initial offline error
+    }
+  }, [workspaceId])
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const items = await listWorkflowRuns(workspaceId)
+      setRuns(items)
+    } catch {
+      // ignore initial offline error
+    }
+  }, [workspaceId])
+
+  useEffect(() => {
+    void loadTemplates()
+    void loadRuns()
+  }, [loadTemplates, loadRuns])
+
+  const hasActiveRuns = useMemo(
+    () => runs.some((r) => r.status === 'queued' || r.status === 'running'),
+    [runs],
+  )
+
+  useEffect(() => {
+    if (!hasActiveRuns) return
+    const timer = window.setInterval(() => {
+      void loadRuns()
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveRuns, loadRuns])
+
+  const allTemplates = useMemo<TemplateView[]>(() => {
+    const serverTpls: TemplateView[] = customTemplates.map((item) => ({
+      id: item.id,
+      category: (item.category as Exclude<TemplateCategory, 'all'>) || 'image',
+      title: item.title,
+      prompt: item.prompt,
+      aspectRatio: item.aspect_ratio,
+      custom: true,
+    }))
+    return [...serverTpls, ...BUILTIN_TEMPLATES]
+  }, [customTemplates])
+
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase()
     return allTemplates.filter((item) => {
@@ -136,32 +167,38 @@ export function WorkflowsStudioPage() {
     })
   }, [allTemplates, category, query])
 
-  const saveCustomTemplates = (next: CreativeTemplate[]) => {
-    setCustomTemplates(next)
-    try {
-      window.localStorage.setItem(`studio.templates.custom.${workspaceId}`, JSON.stringify(next))
-    } catch {
-      // ignore storage quota errors
-    }
-  }
-
-  const handleSaveTemplate = () => {
+  const handleSaveTemplate = async () => {
     if (!tplTitle.trim() || !tplPrompt.trim()) return
-    const created: CreativeTemplate = {
-      id: `tpl_custom_${Date.now()}`,
-      category: tplCat,
-      title: tplTitle.trim(),
-      prompt: tplPrompt.trim(),
-      aspectRatio: '16:9',
-      custom: true,
+    setError(undefined)
+    try {
+      const created = await createCreativeTemplate({
+        workspace_id: workspaceId,
+        category: tplCat,
+        title: tplTitle.trim(),
+        prompt: tplPrompt.trim(),
+        aspect_ratio: aspectRatio,
+      })
+      setCustomTemplates((prev) => [created, ...prev])
+      setTplTitle('')
+      setTplPrompt('')
+      setNotice(`${t('已保存模板')}: ${created.title}`)
+    } catch (err) {
+      setError(err)
     }
-    saveCustomTemplates([created, ...customTemplates].slice(0, 30))
-    setTplTitle('')
-    setTplPrompt('')
-    setNotice(`${t('已保存模板')}: ${created.title}`)
   }
 
-  const handleApplyTemplate = (tpl: CreativeTemplate) => {
+  const handleDeleteTemplate = async (id: string) => {
+    setError(undefined)
+    try {
+      await deleteCreativeTemplate(id)
+      setCustomTemplates((prev) => prev.filter((item) => item.id !== id))
+      setNotice(t('已删除模板'))
+    } catch (err) {
+      setError(err)
+    }
+  }
+
+  const handleApplyTemplate = (tpl: TemplateView) => {
     setProductName(tpl.title)
     setSellingPoints(tpl.prompt)
     if (tpl.aspectRatio) setAspectRatio(tpl.aspectRatio)
@@ -178,106 +215,57 @@ export function WorkflowsStudioPage() {
     setNotice(`${t('已载入模板至工作流')}: ${tpl.title}`)
   }
 
-  const updateStep = (key: StepKey, patch: StepState) => {
-    setSteps((prev) => ({ ...prev, [key]: patch }))
-  }
-
-  const executeSingleStep = async (key: StepKey, copyTextOverride?: string): Promise<string> => {
-    const title = productName.trim() || t('自动化创作项目')
-    const brief = sellingPoints.trim() || title
-    updateStep(key, { status: 'running', output: '' })
-    try {
-      if (key === 'copy') {
-        const res = await startCopilotRun({
-          workspace_id: workspaceId,
-          studio_domain: 'copywriting',
-          prompt: `请为「${title}」创作一段适合配音和短视频分镜的精炼文案。\n核心卖点与要求：${brief}`,
-        })
-        const text = (res.output_text ?? '').trim()
-        if (!text) throw new Error(t('未返回有效文案内容'))
-        setGeneratedCopy(text)
-        updateStep('copy', { status: 'succeeded', output: text.slice(0, 120) })
-        return text
-      }
-
-      if (key === 'image') {
-        const slots = await listPublicSlots()
-        const imageSlot = slots.find(
-          (s) =>
-            (s.binding.modality === 'image_generation' || s.binding.slot_code.startsWith('image.')) &&
-            s.async_supported !== false &&
-            Boolean(s.model_code),
-        )
-        if (!imageSlot) {
-          throw new Error(t('未绑定可用的异步生图模型槽位'))
-        }
-        const task = await submitTask({
-          idempotency_key: `wf_img_${Date.now()}`,
-          workspace_id: workspaceId,
-          slot_code: imageSlot.binding.slot_code,
-          params: {
-            prompt: `${title}，${brief}`,
-            aspect_ratio: aspectRatio,
-            resolution: '1K',
-          },
-        })
-        updateStep('image', { status: 'succeeded', output: `${imageSlot.binding.slot_code} · ${task.id}` })
-        return task.id
-      }
-
-      const sourceCopy = (copyTextOverride ?? generatedCopy).trim() || brief
-      const lines = sourceCopy
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .slice(0, 12)
-
-      if (key === 'audio') {
-        const voices = await listVoices(workspaceId).catch(() => [])
-        const voiceId = voices[0]?.id ?? 'voice_corp_narrator'
-        const dub = await createDubbingProject({
-          workspace_id: workspaceId,
-          title: `${title} · ${t('配音')}`,
-          lines_json: lines.map((text, idx) => ({
-            id: `wf_line_${Date.now()}_${idx}`,
-            character_name: t('旁白'),
-            voice_id: voiceId,
-            text,
-            emotion: 'neutral',
-            speed: 1,
-            pause_ms: 200,
-          })),
-        })
-        updateStep('audio', { status: 'succeeded', output: `${dub.title} (${lines.length})` })
-        return dub.id
-      }
-
-      const editorProj = await createEditorProject({
-        workspace_id: workspaceId,
-        title: `${title} · ${t('剪辑')}`,
-      })
-      updateStep('editor', { status: 'succeeded', output: editorProj.title })
-      return editorProj.id
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      updateStep(key, { status: 'failed', output: '', error: msg })
-      throw err
-    }
-  }
+  const selectedStepList = () =>
+    (Object.keys(enabledSteps) as StepKey[]).filter((k) => enabledSteps[k])
 
   const handleRunPipeline = async () => {
     if (!productName.trim()) return
     setRunningPipeline(true)
     setError(undefined)
     setNotice('')
-    let latestCopy = generatedCopy
     try {
-      for (const { key } of STEP_ORDER) {
-        if (!enabledSteps[key]) continue
-        const out = await executeSingleStep(key, latestCopy)
-        if (key === 'copy') latestCopy = out
-      }
-      setNotice(t('自动化工作流执行完成'))
+      const run = await startWorkflowRun({
+        workspace_id: workspaceId,
+        title: productName.trim(),
+        brief: sellingPoints.trim() || productName.trim(),
+        aspect_ratio: aspectRatio,
+        steps: selectedStepList(),
+      })
+      setRuns((prev) => [run, ...prev])
+      setNotice(t('工作流已提交至后台队列执行'))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setRunningPipeline(false)
+    }
+  }
+
+  const handleRunBatch = async () => {
+    const lines = batchText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    if (lines.length === 0) return
+    const items = lines.map((line) => {
+      const sep = line.indexOf(',') >= 0 ? ',' : line.indexOf('，') >= 0 ? '，' : ''
+      if (!sep) return { title: line.slice(0, 24), brief: line }
+      const [first, ...rest] = line.split(sep)
+      return { title: first.trim(), brief: rest.join(sep).trim() || first.trim() }
+    })
+    setRunningPipeline(true)
+    setError(undefined)
+    setNotice('')
+    try {
+      const res = await startBatchWorkflowRuns({
+        workspace_id: workspaceId,
+        aspect_ratio: aspectRatio,
+        steps: selectedStepList(),
+        items,
+      })
+      setRuns((prev) => [...res.items, ...prev])
+      setBatchText('')
+      setNotice(`${t('已批量提交工作流任务')}: ${res.count}`)
+      setTab('pipeline')
     } catch (err) {
       setError(err)
     } finally {
@@ -290,7 +278,7 @@ export function WorkflowsStudioPage() {
       <header className="studio-page-header">
         <div>
           <h1>{t('创作模板与自动化工作流')}</h1>
-          <p>{t('复用成熟创作模板，一键串行执行文案、生图、配音与剪辑工程创建。')}</p>
+          <p>{t('服务端持久化模板与后台队列流水线，支持批量 CSV 矩阵生成并直连剪辑工程。')}</p>
         </div>
         <div style={{ flexShrink: 0 }}>
           <StudioSegmented<WorkflowTab>
@@ -298,7 +286,8 @@ export function WorkflowsStudioPage() {
             onChange={setTab}
             options={[
               { label: t('创作模板中心'), value: 'templates' },
-              { label: t('自动化创作工作流'), value: 'pipeline' },
+              { label: t('持久化工作流'), value: 'pipeline' },
+              { label: t('批量矩阵'), value: 'batch' },
             ]}
           />
         </div>
@@ -338,7 +327,7 @@ export function WorkflowsStudioPage() {
               <StudioField label={t('模板内容')} required>
                 {(props) => <StudioTextArea {...props} rows={4} value={tplPrompt} onChange={setTplPrompt} placeholder={t('输入可复用的提示词、脚本结构或创作约束')} />}
               </StudioField>
-              <StudioButton variant="primary" disabled={!tplTitle.trim() || !tplPrompt.trim()} onClick={handleSaveTemplate}>
+              <StudioButton variant="primary" disabled={!tplTitle.trim() || !tplPrompt.trim()} onClick={() => void handleSaveTemplate()}>
                 {t('保存模板')}
               </StudioButton>
             </div>
@@ -395,11 +384,7 @@ export function WorkflowsStudioPage() {
                         {t('应用模板')}
                       </StudioButton>
                       {tpl.custom && (
-                        <StudioButton
-                          size="small"
-                          variant="text"
-                          onClick={() => saveCustomTemplates(customTemplates.filter((c) => c.id !== tpl.id))}
-                        >
+                        <StudioButton size="small" variant="text" onClick={() => void handleDeleteTemplate(tpl.id)}>
                           {t('删除')}
                         </StudioButton>
                       )}
@@ -452,88 +437,131 @@ export function WorkflowsStudioPage() {
                   />
                 )}
               </StudioField>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(Object.keys(STEP_LABELS) as StepKey[]).map((key) => (
+                  <StudioButton
+                    key={key}
+                    size="small"
+                    variant={enabledSteps[key] ? 'primary' : 'default'}
+                    onClick={() => setEnabledSteps((prev) => ({ ...prev, [key]: !prev[key] }))}
+                  >
+                    {t(STEP_LABELS[key])}
+                  </StudioButton>
+                ))}
+              </div>
               <StudioButton
                 variant="primary"
                 loading={runningPipeline}
                 disabled={!productName.trim()}
                 onClick={() => void handleRunPipeline()}
               >
-                {t('一键执行工作流')}
+                {t('提交后台工作流')}
               </StudioButton>
             </div>
           </StudioCard>
 
-          <StudioCard title={t('多步骤执行管线')}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {STEP_ORDER.map(({ key, label }, idx) => {
-                const state = steps[key]
-                const tone =
-                  state.status === 'succeeded'
-                    ? 'success'
-                    : state.status === 'failed'
-                      ? 'error'
-                      : state.status === 'running'
-                        ? 'warning'
-                        : undefined
-                const statusLabel =
-                  state.status === 'succeeded'
-                    ? t('已完成')
-                    : state.status === 'failed'
-                      ? t('已失败')
-                      : state.status === 'running'
-                        ? t('进行中')
-                        : t('待执行')
-                return (
-                  <div
-                    key={key}
-                    style={{
-                      border: '1px solid var(--studio-hairline)',
-                      borderRadius: 8,
-                      padding: 12,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="studio-tabular" style={{ fontSize: 12, color: 'var(--studio-muted)' }}>
-                          {idx + 1}
-                        </span>
-                        <strong style={{ fontSize: 13 }}>{t(label)}</strong>
-                        <StudioTag tone={tone} className="studio-tag-nowrap">{statusLabel}</StudioTag>
+          <StudioCard
+            title={t('执行记录与进度')}
+            extra={
+              <StudioButton size="small" onClick={() => void loadRuns()}>
+                {t('刷新')}
+              </StudioButton>
+            }
+          >
+            {runs.length === 0 ? (
+              <StudioEmpty title={t('暂无工作流记录')} description={t('提交后将由 Worker 队列持久化执行')} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {runs.map((run) => {
+                  const tone =
+                    run.status === 'succeeded'
+                      ? 'success'
+                      : run.status === 'failed'
+                        ? 'error'
+                        : run.status === 'running'
+                          ? 'warning'
+                          : undefined
+                  const editorProjectId = typeof run.result?.editor_project_id === 'string' ? run.result.editor_project_id : ''
+                  return (
+                    <div
+                      key={run.id}
+                      style={{
+                        border: '1px solid var(--studio-hairline)',
+                        borderRadius: 8,
+                        padding: 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <strong style={{ fontSize: 13 }}>{run.title}</strong>
+                          <StudioTag tone={tone} className="studio-tag-nowrap">{run.status}</StudioTag>
+                          <StudioTag className="studio-tag-nowrap">{run.aspect_ratio}</StudioTag>
+                        </div>
+                        {editorProjectId && (
+                          <Link to={`/studio/editor?project=${encodeURIComponent(editorProjectId)}`}>
+                            <StudioButton size="small" variant="primary">{t('打开剪辑工程')}</StudioButton>
+                          </Link>
+                        )}
                       </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <StudioButton
-                          size="small"
-                          variant={enabledSteps[key] ? 'default' : 'text'}
-                          onClick={() => setEnabledSteps((prev) => ({ ...prev, [key]: !prev[key] }))}
-                        >
-                          {enabledSteps[key] ? t('已启用') : t('已跳过')}
-                        </StudioButton>
-                        <StudioButton
-                          size="small"
-                          disabled={runningPipeline || !productName.trim()}
-                          onClick={() => void executeSingleStep(key).catch(setError)}
-                        >
-                          {t('单步执行')}
-                        </StudioButton>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {run.steps.map((st) => (
+                          <StudioTag
+                            key={st.key}
+                            tone={
+                              st.status === 'succeeded'
+                                ? 'success'
+                                : st.status === 'failed'
+                                  ? 'error'
+                                  : st.status === 'running'
+                                    ? 'warning'
+                                    : undefined
+                            }
+                          >
+                            {`${t(st.label)}: ${st.status}`}
+                          </StudioTag>
+                        ))}
                       </div>
+                      {run.error_message && (
+                        <div style={{ fontSize: 12, color: 'var(--studio-danger)' }}>{run.error_message}</div>
+                      )}
                     </div>
-                    {state.output && (
-                      <div style={{ fontSize: 12, color: 'var(--studio-muted)', overflowWrap: 'anywhere' }}>
-                        {state.output}
-                      </div>
-                    )}
-                    {state.error && (
-                      <div style={{ fontSize: 12, color: 'var(--studio-danger)' }}>{state.error}</div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+                  )
+                })}
+              </div>
+            )}
           </StudioCard>
         </div>
+      )}
+
+      {tab === 'batch' && (
+        <StudioCard title={t('批量矩阵生成')}>
+          <div className="studio-form-stack">
+            <StudioField label={t('批量任务清单（每行一条：主题, 卖点描述）')}>
+              {(props) => (
+                <StudioTextArea
+                  {...props}
+                  rows={8}
+                  value={batchText}
+                  onChange={setBatchText}
+                  placeholder={t('例如：\n无线降噪耳机, 40小时续航 通勤安静\n便携咖啡机, 30秒萃取 户外露营')}
+                />
+              )}
+            </StudioField>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <StudioButton
+                variant="primary"
+                loading={runningPipeline}
+                disabled={!batchText.trim()}
+                onClick={() => void handleRunBatch()}
+              >
+                {t('批量提交至队列')}
+              </StudioButton>
+            </div>
+          </div>
+        </StudioCard>
       )}
     </div>
   )

@@ -80,6 +80,40 @@ func duckGain(p editor.Project) string {
 func assTime(ms int) string {
 	return fmt.Sprintf("%d:%02d:%02d.%02d", ms/3600000, ms/60000%60, ms/1000%60, ms/10%100)
 }
+func hexToASSColor(hex, fallback string) string {
+	clean := strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(clean) != 6 {
+		return fallback
+	}
+	for _, r := range clean {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return fallback
+		}
+	}
+	rr, gg, bb := strings.ToUpper(clean[0:2]), strings.ToUpper(clean[2:4]), strings.ToUpper(clean[4:6])
+	return "&H00" + bb + gg + rr
+}
+
+func atempoChain(speed float64) string {
+	if speed <= 0 || math.Abs(speed-1.0) < 0.001 {
+		return ""
+	}
+	var parts []string
+	rem := speed
+	for rem > 2.0 {
+		parts = append(parts, "atempo=2.000")
+		rem /= 2.0
+	}
+	for rem < 0.5 {
+		parts = append(parts, "atempo=0.500")
+		rem /= 0.5
+	}
+	if math.Abs(rem-1.0) >= 0.001 {
+		parts = append(parts, fmt.Sprintf("atempo=%.3f", rem))
+	}
+	return strings.Join(parts, ",")
+}
+
 func subtitles(p editor.Project) string {
 	var lines strings.Builder
 	for _, tr := range p.Tracks {
@@ -98,7 +132,28 @@ func subtitles(p editor.Project) string {
 	if lines.Len() == 0 {
 		return ""
 	}
+	fontName := "Noto Sans CJK SC"
 	fontSize := max(14, p.Height/20)
+	primary := "&H00FFFFFF"
+	outlineColor := "&H00000000"
+	alignment := 2
+	marginV := p.Height / 14
+	if st := p.SubtitleStyle; st != nil {
+		if strings.TrimSpace(st.FontName) != "" {
+			fontName = strings.NewReplacer(",", " ", "\n", " ", "\r", " ").Replace(strings.TrimSpace(st.FontName))
+		}
+		if st.FontSize >= 8 && st.FontSize <= 200 {
+			fontSize = st.FontSize
+		}
+		primary = hexToASSColor(st.PrimaryColor, primary)
+		outlineColor = hexToASSColor(st.OutlineColor, outlineColor)
+		if st.Alignment >= 1 && st.Alignment <= 9 {
+			alignment = st.Alignment
+		}
+		if st.MarginV >= 0 && st.MarginV <= p.Height {
+			marginV = st.MarginV
+		}
+	}
 	outline := max(1, fontSize/24)
 	return fmt.Sprintf(`[Script Info]
 ScriptType: v4.00+
@@ -107,11 +162,11 @@ PlayResY: %d
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Default,Noto Sans CJK SC,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,%d,0,2,10,10,%d,1
+Style: Default,%s,%d,%s,%s,%s,&H00000000,0,0,0,0,100,100,0,0,1,%d,0,%d,10,10,%d,1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
-%s`, p.Width, p.Height, fontSize, outline, p.Height/14, lines.String())
+%s`, p.Width, p.Height, fontName, fontSize, primary, primary, outlineColor, outline, alignment, marginV, lines.String())
 }
 
 func BuildRenderPlan(p editor.Project, outputPath string) (*RenderPlan, error) {
@@ -144,16 +199,36 @@ func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]b
 			if strings.TrimSpace(c.MediaURL) == "" {
 				return nil, editor.ErrValidation("media_url", "缺少素材："+c.Label)
 			}
-			duration := sec(min(c.DurationMS, c.TrimOutMS-c.TrimInMS))
-			video := track.Kind == editor.TrackVideo
-			if video && isStillImageURL(c.MediaURL) {
+			speed := c.Speed
+			if speed <= 0 {
+				speed = 1.0
+			}
+			isOverlay := track.Kind == editor.TrackOverlay
+			video := track.Kind == editor.TrackVideo || isOverlay
+			stillImage := video && isStillImageURL(c.MediaURL)
+			outDurMS := min(c.DurationMS, c.TrimOutMS-c.TrimInMS)
+			if !stillImage && math.Abs(speed-1.0) >= 0.001 {
+				srcMS := min(c.TrimOutMS-c.TrimInMS, int(math.Round(float64(c.DurationMS)*speed)))
+				if srcMS > 0 {
+					outDurMS = srcMS
+				}
+			}
+			duration := sec(outDurMS)
+			if stillImage {
 				args = append(args, "-loop", "1", "-framerate", fmt.Sprint(p.FPS))
 			} else {
 				args = append(args, "-ss", sec(c.TrimInMS))
 			}
 			args = append(args, "-t", duration, "-i", c.MediaURL)
 			if video {
-				picture := fmt.Sprintf("[%d:v]setpts=PTS-STARTPTS,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p", idx, p.FPS, p.Width, p.Height, p.Width, p.Height)
+				ptsExpr := "PTS-STARTPTS"
+				if !stillImage && math.Abs(speed-1.0) >= 0.001 {
+					ptsExpr = fmt.Sprintf("(PTS-STARTPTS)/%.4f", speed)
+				}
+				picture := fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p", idx, ptsExpr, p.FPS, p.Width, p.Height, p.Width, p.Height)
+				if isOverlay {
+					picture = fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p", idx, ptsExpr, p.FPS, p.Width, p.Height)
+				}
 				if trans := c.Transition; trans != nil && trans.DurationMS > 0 && trans.Kind != "none" {
 					switch trans.Kind {
 					case "wipe":
@@ -187,7 +262,12 @@ func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]b
 			if !video || sourceAudio[c.MediaURL] {
 				label := fmt.Sprintf("[sound%d]", idx)
 				gain := envelope(c, "volume", "t", c.Volume)
-				chain := fmt.Sprintf("[%d:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume='clip(%s,0,2)':eval=frame,adelay=%d|%d", idx, gain, c.StartMS, c.StartMS)
+				tempo := atempoChain(speed)
+				tempoFilter := ""
+				if tempo != "" {
+					tempoFilter = tempo + ","
+				}
+				chain := fmt.Sprintf("[%d:a]asetpts=PTS-STARTPTS,%saresample=48000,aformat=channel_layouts=stereo,volume='clip(%s,0,2)':eval=frame,adelay=%d|%d", idx, tempoFilter, gain, c.StartMS, c.StartMS)
 				if track.Kind == editor.TrackBGM && duck != "1" {
 					chain += ",volume='" + duck + "':eval=frame"
 				}

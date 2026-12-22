@@ -19,7 +19,9 @@ import {
   cloneVoice,
   createDubbingProject,
   createTranscript,
+  deleteDubbingProject,
   deleteVoice,
+  exportDubbingBundle,
   exportSubtitles,
   generateSoundFX,
   listDubbingProjects,
@@ -55,6 +57,7 @@ interface SoundFXGenerationItem {
   durationSec: number
   status: 'queued' | 'running' | 'succeeded' | 'failed'
   outputUrl?: string
+  mode?: string
   error?: string
 }
 
@@ -468,8 +471,9 @@ export function AudioStudioPage() {
           if (cancelled || !task || !task.status) continue
           if (task.status === 'succeeded') {
             const url = String(task.result_json?.output_url ?? task.result_json?.media_url ?? '').trim()
+            const mode = typeof task.result_json?.mode === 'string' ? task.result_json.mode : undefined
             setSfxItems((prev) =>
-              prev.map((s) => (s.id === item.id ? { ...s, status: 'succeeded', outputUrl: url } : s)),
+              prev.map((s) => (s.id === item.id ? { ...s, status: 'succeeded', outputUrl: url, mode } : s)),
             )
             setNotice(`${t('音频生成完成')}: ${item.prompt.slice(0, 18)}`)
           } else if (task.status === 'failed' || task.status === 'cancelled') {
@@ -1198,6 +1202,42 @@ export function AudioStudioPage() {
             extra={
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <StudioButton
+                  disabled={!selectedDubbingId || busy}
+                  onClick={() => {
+                    if (!selectedDubbingId) return
+                    setError(null)
+                    void exportDubbingBundle(selectedDubbingId)
+                      .then((blob) => {
+                        downloadBlob(blob, `dubbing-${selectedDubbingId}.zip`)
+                        setNotice(t('已导出配音干声与字幕包'))
+                      })
+                      .catch(setError)
+                  }}
+                >
+                  {t('导出干声与字幕')}
+                </StudioButton>
+                <StudioButton
+                  variant="danger"
+                  disabled={!selectedDubbingId || busy}
+                  onClick={() => {
+                    if (!selectedDubbingId) return
+                    setError(null)
+                    void deleteDubbingProject(selectedDubbingId)
+                      .then(() => {
+                        setDubbingProjects((prev) => {
+                          const next = prev.filter((p) => p.id !== selectedDubbingId)
+                          setSelectedDubbingId(next[0]?.id ?? '')
+                          setDraftLines(next[0]?.lines_json ?? [])
+                          return next
+                        })
+                        setNotice(t('已删除配音工程'))
+                      })
+                      .catch(setError)
+                  }}
+                >
+                  {t('删除工程')}
+                </StudioButton>
+                <StudioButton
                   disabled={!selectedDubbingId || draftLines.length === 0 || busy}
                   loading={batchDubbing}
                   onClick={() => void handleSynthesizeAllLines()}
@@ -1487,6 +1527,11 @@ export function AudioStudioPage() {
                         <StudioTag>{item.kind.toUpperCase()}</StudioTag>
                         <StudioTag>{item.style}</StudioTag>
                         <StudioTag>{`${item.durationSec}s`}</StudioTag>
+                        {item.mode && (
+                          <StudioTag tone={item.mode === 'live_audio_model' ? 'success' : 'warning'}>
+                            {item.mode === 'live_audio_model' ? t('AI 模型生成') : t('程序合成预览')}
+                          </StudioTag>
+                        )}
                         <StudioTag
                           tone={
                             item.status === 'succeeded'

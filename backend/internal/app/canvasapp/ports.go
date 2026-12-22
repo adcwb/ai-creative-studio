@@ -2,11 +2,25 @@ package canvasapp
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/canvas"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 )
+
+// BlobReader streams persisted media objects for layered ZIP export packaging.
+type BlobReader interface {
+	GetStream(ctx context.Context, key string) (io.ReadCloser, error)
+}
+
+type RunComfyNodeRequest struct {
+	Prompt         string         `json:"prompt,omitempty"`
+	NegativePrompt string         `json:"negative_prompt,omitempty"`
+	Seed           *int64         `json:"seed,omitempty"`
+	WorkflowJSON   map[string]any `json:"workflow_json,omitempty"`
+	NodeOverrides  map[string]any `json:"node_overrides,omitempty"`
+}
 
 type CreateBoardInput struct {
 	WorkspaceID string `json:"workspace_id"`

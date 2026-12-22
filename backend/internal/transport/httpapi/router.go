@@ -175,6 +175,27 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/copilot/runs/{id}/resume", handleResumeCopilotRun(cfg.AgentService))
 	mux.HandleFunc("POST /api/v1/copilot/runs/{id}/reject", handleRejectCopilotRun(cfg.AgentService))
 
+	// Server-side Copywriting drafts, Creative Templates, Durable Workflows & Editable Agent Profiles
+	mux.HandleFunc("GET /api/v1/copywriting/drafts", handleListCopywritingDrafts(cfg.AgentService))
+	mux.HandleFunc("POST /api/v1/copywriting/drafts", handleCreateCopywritingDraft(cfg.AgentService))
+	mux.HandleFunc("PATCH /api/v1/copywriting/drafts/{id}", handleUpdateCopywritingDraft(cfg.AgentService))
+	mux.HandleFunc("DELETE /api/v1/copywriting/drafts/{id}", handleDeleteCopywritingDraft(cfg.AgentService))
+	mux.HandleFunc("POST /api/v1/copywriting/compliance-check", handleCopywritingComplianceCheck(cfg.AgentService))
+
+	mux.HandleFunc("GET /api/v1/workflows/templates", handleListCreativeTemplates(cfg.AgentService))
+	mux.HandleFunc("POST /api/v1/workflows/templates", handleCreateCreativeTemplate(cfg.AgentService))
+	mux.HandleFunc("DELETE /api/v1/workflows/templates/{id}", handleDeleteCreativeTemplate(cfg.AgentService))
+
+	mux.HandleFunc("GET /api/v1/workflows/runs", handleListWorkflowRuns(cfg.AgentService))
+	mux.HandleFunc("POST /api/v1/workflows/runs", handleStartWorkflowRun(cfg.AgentService))
+	mux.HandleFunc("GET /api/v1/workflows/runs/{id}", handleGetWorkflowRun(cfg.AgentService))
+	mux.HandleFunc("POST /api/v1/workflows/runs/batch", handleStartBatchWorkflowRuns(cfg.AgentService))
+
+	mux.HandleFunc("GET /api/v1/admin/agent/profiles", handleListAgentProfiles(cfg.AgentService))
+	mux.HandleFunc("POST /api/v1/admin/agent/profiles", handleCreateAgentProfile(cfg.AgentService))
+	mux.HandleFunc("PATCH /api/v1/admin/agent/profiles/{id}", handleUpdateAgentProfile(cfg.AgentService))
+	mux.HandleFunc("DELETE /api/v1/admin/agent/profiles/{id}", handleDeleteAgentProfile(cfg.AgentService))
+
 	// Built-in Douyin Open CLI integration routes
 	mux.HandleFunc("GET /api/v1/admin/integrations/douyin/status", handleDouyinAdminStatus(cfg.DouyinService))
 	mux.HandleFunc("POST /api/v1/admin/integrations/douyin/install", handleDouyinAdminInstall(cfg.DouyinService))
@@ -215,6 +236,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/canvas/boards/{id}/edges/{edgeId}", handleDeleteCanvasEdge(cfg.CanvasService))
 	mux.HandleFunc("POST /api/v1/canvas/boards/{id}/generate", handleGenerateCanvasMultiModel(cfg.CanvasService))
 	mux.HandleFunc("POST /api/v1/canvas/boards/{id}/nodes/{nodeId}/inpaint", handleCanvasInpaint(cfg.CanvasService))
+	mux.HandleFunc("POST /api/v1/canvas/boards/{id}/nodes/{nodeId}/run-comfy", handleRunComfyNode(cfg.CanvasService))
 	mux.HandleFunc("GET /api/v1/canvas/boards/{id}/export", handleExportCanvasPackage(cfg.CanvasService))
 
 	// Phase 3: Voice & Audio Lab (/studio/audio) routes
@@ -224,6 +246,8 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("GET /api/v1/audio/dubbing", handleListDubbingProjects(cfg.AudioService))
 	mux.HandleFunc("POST /api/v1/audio/dubbing", handleCreateDubbingProject(cfg.AudioService))
 	mux.HandleFunc("PUT /api/v1/audio/dubbing/{id}", handleUpdateDubbingProject(cfg.AudioService))
+	mux.HandleFunc("DELETE /api/v1/audio/dubbing/{id}", handleDeleteDubbingProject(cfg.AudioService))
+	mux.HandleFunc("GET /api/v1/audio/dubbing/{id}/export", handleExportDubbingBundle(cfg.AudioService))
 	mux.HandleFunc("POST /api/v1/audio/dubbing/{id}/lines/{lineId}/synthesize", handleSynthesizeDubbingLine(cfg.AudioService))
 	mux.HandleFunc("GET /api/v1/audio/transcripts", handleListTranscripts(cfg.AudioService))
 	mux.HandleFunc("POST /api/v1/audio/transcripts", handleCreateTranscript(cfg.AudioService))
@@ -240,7 +264,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("PUT /api/v1/drama/series/{id}/assets", handleUpsertDramaAsset(cfg.DramaService))
 	mux.HandleFunc("DELETE /api/v1/drama/series/{id}/assets/{assetId}", handleDeleteDramaAsset(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series/{id}/episodes", handleCreateDramaEpisode(cfg.DramaService))
+	mux.HandleFunc("PATCH /api/v1/drama/episodes/{id}", handleUpdateDramaEpisode(cfg.DramaService))
 	mux.HandleFunc("DELETE /api/v1/drama/episodes/{id}", handleDeleteDramaEpisode(cfg.DramaService))
+	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/shots/reorder", handleReorderDramaShots(cfg.DramaService))
+	mux.HandleFunc("POST /api/v1/drama/episodes/{id}/batch-generate", handleBatchGenerateDramaEpisode(cfg.DramaService))
 	mux.HandleFunc("POST /api/v1/drama/series/{id}/generate-script", handleGenerateDramaFromScene(cfg.DramaService))
 	mux.HandleFunc("GET /api/v1/drama/series/{id}/generation-runs", handleListDramaGenerationRuns(cfg.DramaService))
 	mux.HandleFunc("GET /api/v1/drama/episodes/{id}/shots", handleListDramaShots(cfg.DramaService))

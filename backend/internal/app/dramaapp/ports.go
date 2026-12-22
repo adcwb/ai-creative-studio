@@ -37,6 +37,32 @@ type CreateEpisodeInput struct {
 	ScriptText    string `json:"script_text"`
 }
 
+type UpdateEpisodeInput struct {
+	Title         *string `json:"title,omitempty"`
+	ScriptText    *string `json:"script_text,omitempty"`
+	EpisodeNumber *int    `json:"episode_number,omitempty"`
+}
+
+type ReorderShotsInput struct {
+	ShotIDs []string `json:"shot_ids"`
+}
+
+type BatchGenerateInput struct {
+	Kind     string `json:"kind"`
+	SlotCode string `json:"slot_code,omitempty"`
+}
+
+type BatchGenerateResult struct {
+	Submitted int      `json:"submitted"`
+	Skipped   int      `json:"skipped"`
+	TaskIDs   []string `json:"task_ids"`
+	Failed    []string `json:"failed"`
+}
+
+type EpisodeUpdateStore interface {
+	UpdateEpisode(ctx context.Context, ep drama.Episode) (*drama.Episode, error)
+}
+
 type UpsertShotInput struct {
 	ID                  string                `json:"id,omitempty"`
 	SequenceNo          int                   `json:"sequence_no"`

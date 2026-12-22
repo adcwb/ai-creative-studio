@@ -214,6 +214,22 @@ VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
 	return &ep, nil
 }
 
+func (r *DramaRepo) UpdateEpisode(ctx context.Context, ep drama.Episode) (*drama.Episode, error) {
+	parasJSON, _ := json.Marshal(ep.Paragraphs)
+	tag, err := r.pool.Exec(ctx, `
+UPDATE drama_episodes
+SET episode_number = $2, title = $3, script_text = $4, paragraphs_json = $5::jsonb, updated_at = $6
+WHERE id = $1`,
+		ep.ID, ep.EpisodeNumber, ep.Title, ep.ScriptText, parasJSON, ep.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, drama.ErrNotFound("漫剧分集不存在")
+	}
+	return &ep, nil
+}
+
 func scanDramaShot(row pgx.Row) (*drama.Shot, error) {
 	var sh drama.Shot
 	var tenRaw, pinsRaw, candsRaw []byte

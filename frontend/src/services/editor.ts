@@ -1,6 +1,15 @@
 import { ApiError, baseURL, request } from '../api'
 
-export type TrackKind = 'video' | 'voice' | 'bgm' | 'sfx' | 'subtitle'
+export type TrackKind = 'video' | 'overlay' | 'voice' | 'bgm' | 'sfx' | 'subtitle'
+
+export interface SubtitleStyle {
+  font_name?: string
+  font_size?: number
+  primary_color?: string
+  outline_color?: string
+  alignment?: number
+  margin_v?: number
+}
 
 export interface TransitionSpec {
   kind: 'none' | 'cross_dissolve' | 'fade_black' | 'wipe'
@@ -29,6 +38,7 @@ export interface TimelineClip {
   trim_in_ms: number
   trim_out_ms: number
   volume: number
+  speed?: number
   text?: string
   voice_id?: string
   transition?: TransitionSpec
@@ -54,6 +64,7 @@ export interface EditorProject {
   height: number
   tracks_json: TimelineTrack[]
   ducking_json: DuckingConfig
+  subtitle_style?: SubtitleStyle
   last_render_task_id?: string
   last_render_url?: string
   created_at: string
@@ -75,6 +86,7 @@ export async function createEditorProject(input: {
   height?: number
   tracks_json?: TimelineTrack[]
   ducking_json?: DuckingConfig
+  subtitle_style?: SubtitleStyle
 }): Promise<EditorProject> {
   return request<EditorProject>('/editor/projects', {
     method: 'POST',
@@ -114,6 +126,7 @@ export async function updateEditorProject(
     height?: number
     tracks_json: TimelineTrack[]
     ducking_json?: DuckingConfig
+    subtitle_style?: SubtitleStyle
   },
 ): Promise<EditorProject> {
   return request<EditorProject>(`/editor/projects/${encodeURIComponent(projectId)}`, {

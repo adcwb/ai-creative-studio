@@ -22,6 +22,13 @@ describe('CopywritingStudioPage', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
+      if (url.endsWith('/api/v1/copywriting/drafts') && init?.method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        return new Response(JSON.stringify({ id: 'cyd_1', ...body }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
       if (url.endsWith('/api/v1/audio/dubbing') && init?.method === 'POST') {
         return new Response(JSON.stringify({ id: 'dub_copy_1' }), {
           status: 201,

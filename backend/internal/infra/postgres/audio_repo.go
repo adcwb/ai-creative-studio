@@ -167,6 +167,17 @@ UPDATE audio_dubbing_projects SET title=$1, lines_json=$2::jsonb, updated_at=$3 
 	return r.GetDubbingProject(ctx, p.ID)
 }
 
+func (r *AudioRepo) DeleteDubbingProject(ctx context.Context, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM audio_dubbing_projects WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return audio.ErrNotFound("配音工程不存在")
+	}
+	return nil
+}
+
 func (r *AudioRepo) ListTranscripts(ctx context.Context, workspaceID string) ([]audio.Transcript, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT id, workspace_id, owner_user_id, title, source_media_url, language, hotwords, diarization_enabled,

@@ -8,13 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/editor"
 )
+
+const DraftPathPlaceholder = "##_draftpath_placeholder_0E685133-18CE-45ED-8CB8-2904A212EC80_##"
 
 var unsafeCharsRE = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
@@ -43,23 +45,50 @@ type DraftMaterialAudio struct {
 }
 
 type DraftMaterialText struct {
-	ID      string `json:"id"`
-	Content string `json:"content"`
-	Type    string `json:"type"`
+	ID         string `json:"id"`
+	Content    string `json:"content"`
+	Type       string `json:"type"`
+	FontSize   int    `json:"font_size,omitempty"`
+	TextColor  string `json:"text_color,omitempty"`
+	Alignment  int    `json:"alignment,omitempty"`
+	BorderInfo string `json:"border_color,omitempty"`
+}
+
+type DraftMaterialSpeed struct {
+	ID    string  `json:"id"`
+	Type  string  `json:"type"`
+	Speed float64 `json:"speed"`
+}
+
+type DraftMaterialTransition struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Duration int64  `json:"duration"`
+}
+
+type DraftMaterialCanvas struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
 }
 
 type DraftMaterials struct {
-	Videos []DraftMaterialVideo `json:"videos"`
-	Audios []DraftMaterialAudio `json:"audios"`
-	Texts  []DraftMaterialText  `json:"texts"`
+	Videos      []DraftMaterialVideo      `json:"videos"`
+	Audios      []DraftMaterialAudio      `json:"audios"`
+	Texts       []DraftMaterialText       `json:"texts"`
+	Speeds      []DraftMaterialSpeed      `json:"speeds"`
+	Transitions []DraftMaterialTransition `json:"transitions"`
+	Canvases    []DraftMaterialCanvas     `json:"canvases"`
 }
 
 type DraftSegment struct {
-	ID              string    `json:"id"`
-	MaterialID      string    `json:"material_id"`
-	TargetTimerange Timerange `json:"target_timerange"`
-	SourceTimerange Timerange `json:"source_timerange"`
-	Volume          float64   `json:"volume"`
+	ID                string    `json:"id"`
+	MaterialID        string    `json:"material_id"`
+	TargetTimerange   Timerange `json:"target_timerange"`
+	SourceTimerange   Timerange `json:"source_timerange"`
+	Volume            float64   `json:"volume"`
+	Speed             float64   `json:"speed"`
+	ExtraMaterialRefs []string  `json:"extra_material_refs"`
 }
 
 type DraftTrack struct {
@@ -78,6 +107,7 @@ type DraftContent struct {
 	CanvasConfig map[string]int `json:"canvas_config"`
 	Materials    DraftMaterials `json:"materials"`
 	Tracks       []DraftTrack   `json:"tracks"`
+	Platform     map[string]any `json:"platform"`
 }
 
 type DraftMetaInfo struct {
@@ -94,7 +124,8 @@ type BlobReader interface {
 	GetStream(ctx context.Context, key string) (io.ReadCloser, error)
 }
 
-// Builder creates portable Jianying Pro .zip draft packages with zero host paths or secrets.
+// Builder creates portable Jianying Pro 5.x/6.x .zip draft packages using disk-backed streaming I/O
+// with zero host paths, zero secrets, and bounded RAM usage.
 type Builder struct {
 	blob BlobReader
 }
@@ -117,7 +148,7 @@ func safeAssetPath(subdir, clipID, ext string) string {
 
 func mapTrackType(kind editor.TrackKind) string {
 	switch kind {
-	case editor.TrackVideo:
+	case editor.TrackVideo, editor.TrackOverlay:
 		return "video"
 	case editor.TrackVoice, editor.TrackBGM, editor.TrackSFX:
 		return "audio"
@@ -152,27 +183,27 @@ func extractStorageKey(mediaURL string) (string, error) {
 	return "", fmt.Errorf("不支持打包非对象存储或本地路径媒体: %q", trimmed)
 }
 
-func detectExtAndMaterialType(mediaURL string, data []byte, trackKind editor.TrackKind) (string, string) {
+func detectExtAndMaterialType(mediaURL string, head []byte, trackKind editor.TrackKind) (string, string) {
 	ext := strings.ToLower(path.Ext(strings.Split(strings.TrimSpace(mediaURL), "?")[0]))
 	switch {
-	case len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
+	case len(head) >= 8 && bytes.Equal(head[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
 		return ".png", "photo"
-	case len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+	case len(head) >= 3 && head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff:
 		return ".jpg", "photo"
-	case len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
+	case len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP")):
 		return ".webp", "photo"
-	case len(data) >= 6 && (bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a"))):
+	case len(head) >= 6 && (bytes.HasPrefix(head, []byte("GIF87a")) || bytes.HasPrefix(head, []byte("GIF89a"))):
 		return ".gif", "photo"
-	case len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE")):
+	case len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WAVE")):
 		return ".wav", "sound"
-	case len(data) >= 4 && bytes.Equal(data[:4], []byte("OggS")):
+	case len(head) >= 4 && bytes.Equal(head[:4], []byte("OggS")):
 		return ".ogg", "sound"
-	case (len(data) >= 3 && bytes.Equal(data[:3], []byte("ID3"))) || (len(data) >= 2 && data[0] == 0xff && (data[1]&0xe0) == 0xe0):
+	case (len(head) >= 3 && bytes.Equal(head[:3], []byte("ID3"))) || (len(head) >= 2 && head[0] == 0xff && (head[1]&0xe0) == 0xe0):
 		return ".mp3", "sound"
-	case len(data) >= 4 && bytes.Equal(data[:4], []byte{0x1a, 0x45, 0xdf, 0xa3}):
+	case len(head) >= 4 && bytes.Equal(head[:4], []byte{0x1a, 0x45, 0xdf, 0xa3}):
 		return ".webm", "video"
-	case len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")):
-		if trackKind == editor.TrackVoice || trackKind == editor.TrackBGM || trackKind == editor.TrackSFX || bytes.Equal(data[8:12], []byte("M4A ")) {
+	case len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp")):
+		if trackKind == editor.TrackVoice || trackKind == editor.TrackBGM || trackKind == editor.TrackSFX || bytes.Equal(head[8:12], []byte("M4A ")) {
 			return ".m4a", "sound"
 		}
 		return ".mp4", "video"
@@ -194,33 +225,74 @@ func detectExtAndMaterialType(mediaURL string, data []byte, trackKind editor.Tra
 	}
 }
 
-func (b *Builder) readMediaBytes(ctx context.Context, mediaURL string) ([]byte, error) {
+func formatRichCaptionJSON(text string) string {
+	payload := map[string]any{
+		"text": text,
+		"styles": []map[string]any{
+			{
+				"fill": map[string]any{
+					"content": map[string]any{
+						"render_type": "solid",
+						"solid":       map[string]any{"color": []float64{1, 1, 1}},
+					},
+				},
+				"range": []int{0, len([]rune(text))},
+				"size":  7,
+			},
+		},
+	}
+	raw, _ := json.Marshal(payload)
+	return string(raw)
+}
+
+func (b *Builder) streamMediaToZip(ctx context.Context, zw *zip.Writer, subdir, clipID, mediaURL string, trackKind editor.TrackKind) (relPath, matType string, err error) {
 	if b.blob == nil {
-		return nil, editor.ErrValidation("media_url", "对象存储未挂载，无法将真实媒体打包至剪映草稿")
+		return "", "", editor.ErrValidation("media_url", "对象存储未挂载，无法将真实媒体打包至剪映草稿")
 	}
 	key, err := extractStorageKey(mediaURL)
 	if err != nil {
-		return nil, editor.ErrValidation("media_url", err.Error())
+		return "", "", editor.ErrValidation("media_url", err.Error())
 	}
 	rc, err := b.blob.GetStream(ctx, key)
 	if err != nil {
-		return nil, editor.ErrValidation("media_url", fmt.Sprintf("读取剪辑媒体 %q (%s) 失败: %v", mediaURL, key, err))
+		return "", "", editor.ErrValidation("media_url", fmt.Sprintf("读取剪辑媒体 %q (%s) 失败: %v", mediaURL, key, err))
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, 256<<20))
+
+	var head [64]byte
+	hn, readErr := io.ReadFull(rc, head[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return "", "", editor.ErrValidation("media_url", fmt.Sprintf("读取剪辑媒体流 %q 失败: %v", key, readErr))
+	}
+	if hn == 0 {
+		return "", "", editor.ErrValidation("media_url", fmt.Sprintf("剪辑媒体 %q 内容为空", key))
+	}
+	ext, mType := detectExtAndMaterialType(mediaURL, head[:hn], trackKind)
+	rel := safeAssetPath(subdir, clipID, ext)
+	entryWriter, err := zw.Create(rel)
 	if err != nil {
-		return nil, editor.ErrValidation("media_url", fmt.Sprintf("读取剪辑媒体流 %q 失败: %v", key, err))
+		return "", "", err
 	}
-	if len(data) == 0 {
-		return nil, editor.ErrValidation("media_url", fmt.Sprintf("剪辑媒体 %q 内容为空", key))
+	if _, err := entryWriter.Write(head[:hn]); err != nil {
+		return "", "", err
 	}
-	return data, nil
+	const maxSingleClipBytes = 256 << 20
+	copied, err := io.Copy(entryWriter, io.LimitReader(rc, maxSingleClipBytes-int64(hn)))
+	if err != nil {
+		return "", "", editor.ErrValidation("media_url", fmt.Sprintf("打包剪辑媒体 %q 失败: %v", key, err))
+	}
+	if int64(hn)+copied == 0 {
+		return "", "", editor.ErrValidation("media_url", fmt.Sprintf("剪辑媒体 %q 内容为空", key))
+	}
+	return rel, mType, nil
 }
 
-func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, error) {
+// BuildZipToWriter streams a portable Jianying Pro .zip draft archive directly to w without buffering all media in RAM.
+func (b *Builder) BuildZipToWriter(ctx context.Context, proj editor.Project, dst io.Writer) error {
 	if err := editor.ValidateProject(&proj); err != nil {
-		return nil, err
+		return err
 	}
+	zw := zip.NewWriter(dst)
 
 	totalUS := int64(editor.ComputeTotalDurationMS(proj)) * 1000
 	content := DraftContent{
@@ -233,14 +305,21 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 			"height": proj.Height,
 		},
 		Materials: DraftMaterials{
-			Videos: []DraftMaterialVideo{},
-			Audios: []DraftMaterialAudio{},
-			Texts:  []DraftMaterialText{},
+			Videos:      []DraftMaterialVideo{},
+			Audios:      []DraftMaterialAudio{},
+			Texts:       []DraftMaterialText{},
+			Speeds:      []DraftMaterialSpeed{},
+			Transitions: []DraftMaterialTransition{},
+			Canvases:    []DraftMaterialCanvas{},
 		},
 		Tracks: make([]DraftTrack, 0, len(proj.Tracks)),
+		Platform: map[string]any{
+			"app_id":      3704,
+			"app_source":  "lv",
+			"app_version": "6.0.0",
+			"os":          "windows",
+		},
 	}
-
-	embeddedMedia := make(map[string][]byte)
 
 	for _, tr := range proj.Tracks {
 		dTrack := DraftTrack{
@@ -252,6 +331,13 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 		}
 		for _, clip := range tr.Clips {
 			matID := "mat_" + clip.ID
+			spdID := "spd_" + clip.ID
+			cvID := "cnv_" + clip.ID
+			spdVal := clip.Speed
+			if spdVal <= 0 {
+				spdVal = 1.0
+			}
+			extraRefs := []string{spdID}
 			targetTR := Timerange{
 				Start:    int64(clip.StartMS) * 1000,
 				Duration: int64(clip.DurationMS) * 1000,
@@ -262,77 +348,106 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 			}
 
 			switch tr.Kind {
-			case editor.TrackVideo:
+			case editor.TrackVideo, editor.TrackOverlay:
 				if strings.TrimSpace(clip.MediaURL) == "" {
 					continue
 				}
-				data, err := b.readMediaBytes(ctx, clip.MediaURL)
+				rel, matType, err := b.streamMediaToZip(ctx, zw, "video", clip.ID, clip.MediaURL, tr.Kind)
 				if err != nil {
-					return nil, err
+					_ = zw.Close()
+					return err
 				}
-				ext, matType := detectExtAndMaterialType(clip.MediaURL, data, tr.Kind)
-				rel := safeAssetPath("video", clip.ID, ext)
 				content.Materials.Videos = append(content.Materials.Videos, DraftMaterialVideo{
 					ID:       matID,
 					Name:     clip.Label,
-					Path:     rel,
+					Path:     DraftPathPlaceholder + "/" + rel,
 					Type:     matType,
 					Duration: int64(clip.TrimOutMS) * 1000,
 					Width:    proj.Width,
 					Height:   proj.Height,
 				})
-				embeddedMedia[rel] = data
+				content.Materials.Canvases = append(content.Materials.Canvases, DraftMaterialCanvas{
+					ID:   cvID,
+					Type: "canvas_color",
+				})
+				extraRefs = append(extraRefs, cvID)
+				if clip.Transition != nil && clip.Transition.DurationMS > 0 && clip.Transition.Kind != "none" {
+					trID := "trn_" + clip.ID
+					content.Materials.Transitions = append(content.Materials.Transitions, DraftMaterialTransition{
+						ID:       trID,
+						Name:     clip.Transition.Kind,
+						Type:     "transition",
+						Duration: int64(clip.Transition.DurationMS) * 1000,
+					})
+					extraRefs = append(extraRefs, trID)
+				}
 			case editor.TrackVoice, editor.TrackBGM, editor.TrackSFX:
 				if strings.TrimSpace(clip.MediaURL) == "" {
 					continue
 				}
-				data, err := b.readMediaBytes(ctx, clip.MediaURL)
+				rel, _, err := b.streamMediaToZip(ctx, zw, "audio", clip.ID, clip.MediaURL, tr.Kind)
 				if err != nil {
-					return nil, err
+					_ = zw.Close()
+					return err
 				}
-				ext, _ := detectExtAndMaterialType(clip.MediaURL, data, tr.Kind)
-				rel := safeAssetPath("audio", clip.ID, ext)
 				content.Materials.Audios = append(content.Materials.Audios, DraftMaterialAudio{
 					ID:       matID,
 					Name:     clip.Label,
-					Path:     rel,
+					Path:     DraftPathPlaceholder + "/" + rel,
 					Type:     "sound",
 					Duration: int64(clip.TrimOutMS) * 1000,
 				})
-				embeddedMedia[rel] = data
 			case editor.TrackSubtitle:
+				fontSize := 7
+				color := "#FFFFFF"
+				if proj.SubtitleStyle != nil {
+					if proj.SubtitleStyle.FontSize > 0 {
+						fontSize = max(4, proj.SubtitleStyle.FontSize/8)
+					}
+					if strings.TrimSpace(proj.SubtitleStyle.PrimaryColor) != "" {
+						color = strings.TrimSpace(proj.SubtitleStyle.PrimaryColor)
+					}
+				}
 				content.Materials.Texts = append(content.Materials.Texts, DraftMaterialText{
-					ID:      matID,
-					Content: clip.Text,
-					Type:    "subtitle",
+					ID:        matID,
+					Content:   formatRichCaptionJSON(clip.Text),
+					Type:      "subtitle",
+					FontSize:  fontSize,
+					TextColor: color,
+					Alignment: 1,
 				})
 			}
 
+			content.Materials.Speeds = append(content.Materials.Speeds, DraftMaterialSpeed{
+				ID:    spdID,
+				Type:  "speed",
+				Speed: spdVal,
+			})
 			dTrack.Segments = append(dTrack.Segments, DraftSegment{
-				ID:              "seg_" + clip.ID,
-				MaterialID:      matID,
-				TargetTimerange: targetTR,
-				SourceTimerange: sourceTR,
-				Volume:          clip.Volume,
+				ID:                "seg_" + clip.ID,
+				MaterialID:        matID,
+				TargetTimerange:   targetTR,
+				SourceTimerange:   sourceTR,
+				Volume:            clip.Volume,
+				Speed:             spdVal,
+				ExtraMaterialRefs: extraRefs,
 			})
 		}
 		content.Tracks = append(content.Tracks, dTrack)
 	}
 	if len(content.Materials.Videos) == 0 {
-		return nil, editor.ErrValidation("tracks_json", "时间轴暂无可导出的真实视频/图像片段，请先添加或生成媒体素材")
+		_ = zw.Close()
+		return editor.ErrValidation("tracks_json", "时间轴暂无可导出的真实视频/图像片段，请先添加或生成媒体素材")
 	}
 
 	meta := DraftMetaInfo{
 		DraftID:        proj.ID,
 		DraftName:      proj.Title,
-		DraftFoldPath:  ".",
+		DraftFoldPath:  DraftPathPlaceholder,
 		TmDurationUS:   totalUS,
-		SchemaVersion:  "jianying-pro-v2",
+		SchemaVersion:  "jianying-pro-v6",
 		CommercialSafe: true,
 	}
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
 
 	writeEntry := func(name string, data []byte) error {
 		w, err := zw.Create(name)
@@ -345,32 +460,47 @@ func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, er
 
 	contentBytes, err := json.MarshalIndent(content, "", "  ")
 	if err != nil {
-		return nil, err
+		_ = zw.Close()
+		return err
 	}
 	if err := writeEntry("draft_content.json", contentBytes); err != nil {
-		return nil, err
+		_ = zw.Close()
+		return err
 	}
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
-		return nil, err
+		_ = zw.Close()
+		return err
 	}
 	if err := writeEntry("draft_meta_info.json", metaBytes); err != nil {
+		_ = zw.Close()
+		return err
+	}
+	return zw.Close()
+}
+
+func (b *Builder) BuildZip(ctx context.Context, proj editor.Project) ([]byte, error) {
+	tmp, err := os.CreateTemp("", "studio-jy-*.zip")
+	if err != nil {
 		return nil, err
 	}
-	mediaKeys := make([]string, 0, len(embeddedMedia))
-	for k := range embeddedMedia {
-		mediaKeys = append(mediaKeys, k)
-	}
-	sort.Strings(mediaKeys)
-	for _, relPath := range mediaKeys {
-		if err := writeEntry(relPath, embeddedMedia[relPath]); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}()
+	if err := b.BuildZipToWriter(ctx, proj, tmp); err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(tmp)
+}
+
+func stripDraftPlaceholder(p string) string {
+	trimmed := strings.TrimPrefix(p, DraftPathPlaceholder+"/")
+	return strings.TrimPrefix(trimmed, DraftPathPlaceholder)
 }
 
 // ValidateDraftZip verifies archive structure, microsecond math, subtitles, and absence of host paths/secrets.
@@ -420,24 +550,26 @@ func ValidateDraftZip(zipBytes []byte, proj editor.Project) error {
 		return fmt.Errorf("duration mismatch: got %d us, want %d us", parsed.Duration, wantUS)
 	}
 	for _, v := range parsed.Materials.Videos {
-		f, ok := entries[v.Path]
+		zipKey := stripDraftPlaceholder(v.Path)
+		f, ok := entries[zipKey]
 		if !ok {
-			return fmt.Errorf("missing embedded video slice %q", v.Path)
+			return fmt.Errorf("missing embedded video slice %q", zipKey)
 		}
 		if f.UncompressedSize64 == 0 {
-			return fmt.Errorf("empty embedded video slice %q", v.Path)
+			return fmt.Errorf("empty embedded video slice %q", zipKey)
 		}
 		if err := ensureNoStubBytes(f); err != nil {
 			return err
 		}
 	}
 	for _, a := range parsed.Materials.Audios {
-		f, ok := entries[a.Path]
+		zipKey := stripDraftPlaceholder(a.Path)
+		f, ok := entries[zipKey]
 		if !ok {
-			return fmt.Errorf("missing embedded audio slice %q", a.Path)
+			return fmt.Errorf("missing embedded audio slice %q", zipKey)
 		}
 		if f.UncompressedSize64 == 0 {
-			return fmt.Errorf("empty embedded audio slice %q", a.Path)
+			return fmt.Errorf("empty embedded audio slice %q", zipKey)
 		}
 		if err := ensureNoStubBytes(f); err != nil {
 			return err

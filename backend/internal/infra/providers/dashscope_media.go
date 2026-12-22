@@ -263,27 +263,42 @@ func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalo
 }
 
 func GenerateShotVideoWithUsage(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, seconds int, firstFrame bool) (*MediaGenResult, error) {
+	return GenerateShotVideoWithUsageAndTail(ctx, client, provider, key, model, req, VideoGenOptions{
+		DurationSeconds: seconds,
+		FirstFrame:      firstFrame,
+	})
+}
+
+func GenerateShotVideoWithUsageAndTail(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, opts VideoGenOptions) (*MediaGenResult, error) {
 	if !isSupportedVideoModel(model) {
 		return nil, fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型", model)
 	}
 	input := map[string]any{"prompt": req.Prompt}
-	media := make([]map[string]string, 0, len(req.ReferenceURLs))
-	for _, ref := range req.ReferenceURLs {
-		kind := "reference_image"
-		if firstFrame {
-			kind = "first_frame"
+	media := make([]map[string]string, 0, len(req.ReferenceURLs)+1)
+	if opts.FirstFrame {
+		firstURL, lastURL := resolveVideoFrames(req, opts)
+		if firstURL != "" {
+			media = append(media, map[string]string{"type": "first_frame", "url": firstURL})
 		}
-		media = append(media, map[string]string{"type": kind, "url": ref})
-		if firstFrame {
-			break
+		if lastURL != "" {
+			media = append(media, map[string]string{"type": "last_frame", "url": lastURL})
+		}
+	} else {
+		for _, ref := range req.ReferenceURLs {
+			if trimmed := strings.TrimSpace(ref); trimmed != "" {
+				media = append(media, map[string]string{"type": "reference_image", "url": trimmed})
+			}
+		}
+		if lastURL := strings.TrimSpace(opts.LastFrameURL); lastURL != "" {
+			media = append(media, map[string]string{"type": "last_frame", "url": lastURL})
 		}
 	}
 	if len(media) > 0 {
 		input["media"] = media
 	}
 	params := map[string]any{}
-	if seconds > 0 {
-		params["duration"] = seconds
+	if opts.DurationSeconds > 0 {
+		params["duration"] = opts.DurationSeconds
 	}
 	if req.AspectRatio != "" {
 		params["ratio"] = req.AspectRatio
@@ -408,9 +423,16 @@ func GenerateShotVoice(ctx context.Context, client *http.Client, provider catalo
 }
 
 func GenerateShotVoiceWithUsage(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string) (*MediaGenResult, error) {
+	return GenerateShotVoiceWithOptions(ctx, client, provider, key, model, text, voice, 1.0)
+}
+
+func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string, speed float64) (*MediaGenResult, error) {
 	resolvedVoice := normalizeDashScopeVoice(voice)
 	if resolvedVoice == "" {
 		return nil, fmt.Errorf("自定义音色 %q 需要绑定真实音色或参考音频", voice)
+	}
+	if speed <= 0 {
+		speed = 1.0
 	}
 	endpoint := "services/audio/tts/SpeechSynthesizer"
 	isQwenAudioTTS := strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-")
@@ -418,10 +440,14 @@ func GenerateShotVoiceWithUsage(ctx context.Context, client *http.Client, provid
 		candidates := qwenAudioTTSVoices(voice)
 		var lastErr error
 		for _, candidate := range candidates {
+			params := map[string]any{"format": "mp3", "sample_rate": 24000}
+			if speed != 1.0 {
+				params["rate"] = speed
+			}
 			payload := map[string]any{
 				"model":      model,
 				"input":      map[string]any{"text": text, "voice": candidate},
-				"parameters": map[string]any{"format": "mp3", "sample_rate": 24000},
+				"parameters": params,
 			}
 			out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, false)
 			if err == nil && out.Output.Audio.URL != "" {

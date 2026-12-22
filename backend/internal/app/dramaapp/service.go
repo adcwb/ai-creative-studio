@@ -315,6 +315,157 @@ func (s *Service) CreateEpisode(ctx context.Context, actor iam.SubjectContext, s
 	})
 }
 
+func (s *Service) UpdateEpisode(ctx context.Context, actor iam.SubjectContext, episodeID string, in UpdateEpisodeInput) (*drama.Episode, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	updater, ok := s.store.(EpisodeUpdateStore)
+	if !ok {
+		return nil, iam.NewError(503, "storage_unavailable", "分集更新存储尚未就绪")
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	if in.Title != nil {
+		trimmed := strings.TrimSpace(*in.Title)
+		if trimmed == "" {
+			return nil, drama.ErrValidation("title", "剧集标题不能为空")
+		}
+		ep.Title = trimmed
+	}
+	if in.EpisodeNumber != nil && *in.EpisodeNumber > 0 {
+		ep.EpisodeNumber = *in.EpisodeNumber
+	}
+	if in.ScriptText != nil {
+		ep.ScriptText = *in.ScriptText
+		ep.Paragraphs = drama.SplitScriptParagraphs(*in.ScriptText)
+	}
+	ep.UpdatedAt = time.Now().UTC()
+	return updater.UpdateEpisode(ctx, *ep)
+}
+
+func (s *Service) ReorderShots(ctx context.Context, actor iam.SubjectContext, episodeID string, in ReorderShotsInput) ([]drama.Shot, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	shots, err := s.store.ListShots(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]drama.Shot, len(shots))
+	for _, sh := range shots {
+		byID[sh.ID] = sh
+	}
+	seen := make(map[string]bool, len(shots))
+	ordered := make([]drama.Shot, 0, len(shots))
+	for _, id := range in.ShotIDs {
+		trimmed := strings.TrimSpace(id)
+		if sh, ok := byID[trimmed]; ok && !seen[trimmed] {
+			ordered = append(ordered, sh)
+			seen[trimmed] = true
+		}
+	}
+	for _, sh := range shots {
+		if !seen[sh.ID] {
+			ordered = append(ordered, sh)
+		}
+	}
+	now := time.Now().UTC()
+	result := make([]drama.Shot, 0, len(ordered))
+	for idx, sh := range ordered {
+		sh.SequenceNo = idx + 1
+		sh.UpdatedAt = now
+		saved, err := s.store.UpsertShot(ctx, sh)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, *saved)
+	}
+	return result, nil
+}
+
+func (s *Service) BatchGenerateEpisode(ctx context.Context, actor iam.SubjectContext, episodeID string, in BatchGenerateInput) (*BatchGenerateResult, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	kind := strings.ToLower(strings.TrimSpace(in.Kind))
+	if kind == "" {
+		kind = "image"
+	}
+	if kind != "image" && kind != "video" && kind != "audio" {
+		return nil, drama.ErrValidation("kind", "批量类型仅支持 image、video 或 audio")
+	}
+	ep, err := s.store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := s.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkWorkspaceAccess(ctx, actor, ser.WorkspaceID); err != nil {
+		return nil, err
+	}
+	if err := checkSeriesScope(actor, ser); err != nil {
+		return nil, err
+	}
+	shots, err := s.store.ListShots(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	res := &BatchGenerateResult{TaskIDs: []string{}, Failed: []string{}}
+	for _, sh := range shots {
+		if kind == "audio" && strings.TrimSpace(sh.TenElements.Dialogue) == "" {
+			res.Skipped++
+			continue
+		}
+		hasReady := false
+		for _, c := range sh.Candidates {
+			if c.Kind == kind && c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+				hasReady = true
+				break
+			}
+		}
+		if hasReady {
+			res.Skipped++
+			continue
+		}
+		taskID, _, genErr := s.GenerateShotCandidate(ctx, actor, episodeID, sh.ID, in.SlotCode, kind)
+		if genErr != nil {
+			res.Failed = append(res.Failed, fmt.Sprintf("%s: %s", sh.Title, genErr.Error()))
+			continue
+		}
+		res.Submitted++
+		res.TaskIDs = append(res.TaskIDs, taskID)
+	}
+	return res, nil
+}
+
 func deriveShotStatus(sh *drama.Shot) string {
 	for _, c := range sh.Candidates {
 		if c.ID == sh.SelectedCandidateID && c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {

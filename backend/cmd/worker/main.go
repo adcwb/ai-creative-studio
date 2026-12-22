@@ -170,6 +170,10 @@ func invalidArtifact(slot string, result map[string]any) (string, string) {
 		if segments, ok := result["segments"].([]audio.TranscriptSegment); ok && segments != nil {
 			return "", ""
 		}
+	} else if slot == "workflow.execute" {
+		if id, _ := result["workflow_run_id"].(string); strings.TrimSpace(id) != "" {
+			return "", ""
+		}
 	} else {
 		for _, k := range []string{"media_url", "output_url"} {
 			u, _ := result[k].(string)
@@ -305,13 +309,14 @@ func run(parent context.Context) (resultErr error) {
 			return netguard.ValidateOutboundEndpoint(req.URL.String())
 		},
 	}
-	executor := buildLiveTaskExecutorWithDeps(
+	executor := buildLiveTaskExecutorWithAllDeps(
 		catalogService,
 		imageHTTPClient,
 		blobStore,
 		blobBackend,
 		postgres.NewAudioRepo(pool),
 		postgres.NewEditorRepo(pool),
+		postgres.NewWorkflowRepo(pool),
 	)
 
 	component = "serve"
@@ -450,6 +455,18 @@ func buildLiveTaskExecutorWithDeps(
 	audioStore dubbingProjectStore,
 	editorStore editorProjectStore,
 ) TaskExecutor {
+	return buildLiveTaskExecutorWithAllDeps(resolver, httpClient, blobStore, blobBackend, audioStore, editorStore, nil)
+}
+
+func buildLiveTaskExecutorWithAllDeps(
+	resolver slotExecutionResolver,
+	httpClient *http.Client,
+	blobStore blob.Store,
+	blobBackend string,
+	audioStore dubbingProjectStore,
+	editorStore editorProjectStore,
+	workflowStore workflowRunStore,
+) TaskExecutor {
 	return func(ctx context.Context, task *catalog.Task) (map[string]any, int, error) {
 		if task == nil {
 			return nil, 0, nil
@@ -461,12 +478,36 @@ func buildLiveTaskExecutorWithDeps(
 		if task.SlotCode == "audio.sfx_generate" {
 			return executeSoundFXGenerate(ctx, resolver, httpClient, blobStore, blobBackend, task, extra)
 		}
+		if task.SlotCode == "workflow.execute" {
+			return executeWorkflowRun(ctx, resolver, httpClient, blobStore, workflowStore, editorStore, task, extra)
+		}
 		if resolver == nil {
 			return nil, 0, nil
+		}
+		if task.SlotCode == "canvas.comfy_workflow" {
+			return executeComfyUIWorkflowTask(ctx, resolver, httpClient, blobStore, blobBackend, task, extra)
 		}
 		if task.SlotCode == "audio.asr_transcribe" {
 			started := time.Now()
 			source, _ := extra["source_media_url"].(string)
+			// If no GPU compute node is pinned and an OpenAI-compatible ASR slot is bound, use cloud /audio/transcriptions.
+			if task.NodeID == nil {
+				if execSlot, rErr := resolver.ResolveTaskExecution(ctx, task.SlotCode, task.CapabilityID); rErr == nil && execSlot != nil && execSlot.Provider.Protocol == catalog.ProtocolOpenAIChat {
+					audioBytes, fname, readErr := readSpeechRawBytes(ctx, httpClient, blobStore, source)
+					if readErr != nil {
+						return nil, 1, readErr
+					}
+					lang, _ := extra["language"].(string)
+					segs, trErr := providers.TranscribeOpenAIAudio(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, audioBytes, fname, lang)
+					if trErr != nil {
+						return nil, int(time.Since(started).Milliseconds()), trErr
+					}
+					if err := audio.ValidateTranscriptSegments(segs); err != nil {
+						return nil, 1, err
+					}
+					return map[string]any{"segments": segs, "mode": "openai_asr_live", "model_code": execSlot.Model.ModelCode}, int(time.Since(started).Milliseconds()), nil
+				}
+			}
 			media, err := speechSource(ctx, httpClient, blobStore, source)
 			if err != nil {
 				return nil, 1, err
@@ -505,6 +546,14 @@ func buildLiveTaskExecutorWithDeps(
 			}
 			started := time.Now()
 			enhanced, enhUsage, enhErr := einort.EnhanceImagePromptWithUsage(ctx, httpClient, execSlot, req.Prompt)
+			if enhErr != nil {
+				if fbSlot := resolveFallbackSlot(ctx, resolver, task.SlotCode, execSlot.Capability.ID); fbSlot != nil {
+					if fbEnh, fbUsage, fbErr := einort.EnhanceImagePromptWithUsage(ctx, httpClient, fbSlot, req.Prompt); fbErr == nil {
+						enhanced, enhUsage, enhErr = fbEnh, fbUsage, nil
+						execSlot = fbSlot
+					}
+				}
+			}
 			latencyMS := int(time.Since(started).Milliseconds())
 			if latencyMS <= 0 {
 				latencyMS = 1
@@ -558,10 +607,13 @@ func buildLiveTaskExecutorWithDeps(
 		isVideoTask := mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo
 		if isVideoTask {
 			lowerVideoModel := strings.ToLower(strings.TrimSpace(execSlot.Model.ModelCode))
-			if !strings.HasPrefix(lowerVideoModel, "wan3.0-video") &&
-				!strings.HasPrefix(lowerVideoModel, "happywan") &&
-				!strings.HasPrefix(lowerVideoModel, "happyhorse") {
-				return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型")
+			proto := execSlot.Provider.Protocol
+			supportedProto := proto == catalog.ProtocolKlingVideo || proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolArkVisual
+			supportedDashScope := strings.HasPrefix(lowerVideoModel, "wan3.0-video") ||
+				strings.HasPrefix(lowerVideoModel, "happywan") ||
+				strings.HasPrefix(lowerVideoModel, "happyhorse")
+			if !supportedProto && !supportedDashScope {
+				return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 / HappyWan / HappyHorse / 可灵 / MiniMax / 火山方舟 视频模型")
 			}
 		}
 		var isImageTask bool
@@ -639,7 +691,16 @@ func buildLiveTaskExecutorWithDeps(
 					}
 					mediaRes = &providers.MediaGenResult{MediaURL: "data:" + out.Mime + ";base64," + out.AudioBase64}
 				} else {
-					mediaRes, err = providers.GenerateShotVoiceWithUsage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice)
+					speedVal := toFloatValue(extra["speed"])
+					if speedVal <= 0 {
+						speedVal = 1.0
+					}
+					lowerTTS := strings.ToLower(strings.TrimSpace(execSlot.Model.ModelCode))
+					if strings.HasPrefix(lowerTTS, "qwen-audio-") || strings.HasPrefix(lowerTTS, "qwen3-tts-") {
+						mediaRes, err = providers.GenerateShotVoiceWithOptions(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice, speedVal)
+					} else {
+						mediaRes, err = providers.GenerateOpenAISpeech(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice, speedVal)
+					}
 				}
 			} else {
 				params, _ := task.Payload["params"].(map[string]any)
@@ -648,7 +709,28 @@ func buildLiveTaskExecutorWithDeps(
 				}
 				seconds, _ := params["duration_seconds"].(float64)
 				firstFrame, _ := extra["first_frame"].(bool)
-				mediaRes, err = providers.GenerateShotVideoWithUsage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req, int(seconds), firstFrame)
+				lastFrameURL, _ := extra["last_frame_url"].(string)
+				if strings.TrimSpace(lastFrameURL) != "" {
+					if resolvedLast, lErr := modelImageInput(ctx, blobStore, lastFrameURL); lErr == nil {
+						lastFrameURL = resolvedLast
+					}
+				}
+				vOpts := providers.VideoGenOptions{
+					DurationSeconds: int(seconds),
+					FirstFrame:      firstFrame,
+					LastFrameURL:    lastFrameURL,
+				}
+				mediaRes, err = providers.GenerateProviderVideo(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req, vOpts)
+				if err != nil {
+					if fbSlot := resolveFallbackSlot(ctx, resolver, task.SlotCode, execSlot.Capability.ID); fbSlot != nil {
+						if fbRes, fbErr := providers.GenerateProviderVideo(ctx, httpClient, fbSlot.Provider, fbSlot.APIKey, fbSlot.Model.ModelCode, req, vOpts); fbErr == nil {
+							mediaRes = fbRes
+							execSlot = fbSlot
+							err = nil
+							extra["fallback_used"] = true
+						}
+					}
+				}
 			}
 			if err != nil {
 				return nil, int(time.Since(started).Milliseconds()), err
@@ -673,6 +755,9 @@ func buildLiveTaskExecutorWithDeps(
 			if usageMap := mediaRes.Usage.ToResultMap(); usageMap != nil {
 				outMap["usage"] = usageMap
 			}
+			if fb, _ := extra["fallback_used"].(bool); fb {
+				outMap["fallback_used"] = true
+			}
 			if shotVoice {
 				if rc, gErr := blobStore.GetStream(ctx, media.Key); gErr == nil {
 					if audioBytes, rErr := io.ReadAll(io.LimitReader(rc, 64<<20)); rErr == nil {
@@ -687,19 +772,47 @@ func buildLiveTaskExecutorWithDeps(
 		}
 		var res *providers.ImageGenResult
 		var genErr error
+		fallbackUsed := false
 		model := execSlot.Model.ModelCode
-		qwenCutout := mod == catalog.ModalityImageCutout && strings.HasPrefix(model, "qwen-image")
-		if mod == catalog.ModalityImageInpaint || task.SlotCode == "canvas.image_inpaint" {
-			req.MaskData, _ = extra["mask_data"].(string)
-			res, genErr = providers.GenerateMaskedImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
-		} else {
-			if qwenCutout {
-				if sourceRatio, _ := extra["source_aspect_ratio"].(string); sourceRatio != "" {
-					req.AspectRatio = sourceRatio
+		runImageCall := func(slot *catalogapp.ResolvedSlotExecution) (*providers.ImageGenResult, error) {
+			m := slot.Model.ModelCode
+			if slot.Provider.Protocol == catalog.ProtocolComfyUIHTTP {
+				wf, _ := extra["workflow_json"].(map[string]any)
+				return providers.ExecuteComfyUIWorkflow(ctx, httpClient, slot.Provider, slot.APIKey, wf, providers.ComfyUIParams{
+					Prompt:         req.Prompt,
+					NegativePrompt: req.NegativePrompt,
+					Seed:           req.Seed,
+					ReferenceURLs:  req.ReferenceURLs,
+					Extra:          extra,
+				})
+			}
+			if mod == catalog.ModalityImageInpaint || task.SlotCode == "canvas.image_inpaint" {
+				reqCopy := req
+				reqCopy.MaskData, _ = extra["mask_data"].(string)
+				if strings.ToLower(strings.TrimSpace(m)) == "wanx2.1-imageedit" || strings.HasPrefix(strings.ToLower(m), "qwen-image") || strings.HasPrefix(strings.ToLower(m), "wan2.7-image") {
+					return providers.GenerateMaskedImage(ctx, httpClient, slot.Provider, slot.APIKey, m, reqCopy)
 				}
-				res, genErr = generateQwenCutout(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
-			} else {
-				res, genErr = providers.GenerateImage(ctx, httpClient, execSlot.Provider, execSlot.APIKey, model, req)
+				return providers.GenerateImage(ctx, httpClient, slot.Provider, slot.APIKey, m, reqCopy)
+			}
+			if mod == catalog.ModalityImageCutout && strings.HasPrefix(m, "qwen-image") {
+				reqCopy := req
+				if sourceRatio, _ := extra["source_aspect_ratio"].(string); sourceRatio != "" {
+					reqCopy.AspectRatio = sourceRatio
+				}
+				return generateQwenCutout(ctx, httpClient, slot.Provider, slot.APIKey, m, reqCopy)
+			}
+			return providers.GenerateImage(ctx, httpClient, slot.Provider, slot.APIKey, m, req)
+		}
+		_ = model
+		res, genErr = runImageCall(execSlot)
+		if genErr != nil {
+			if fbSlot := resolveFallbackSlot(ctx, resolver, task.SlotCode, execSlot.Capability.ID); fbSlot != nil {
+				if fbRes, fbErr := runImageCall(fbSlot); fbErr == nil {
+					res = fbRes
+					execSlot = fbSlot
+					genErr = nil
+					fallbackUsed = true
+				}
 			}
 		}
 		latencyMS := int(time.Since(started).Milliseconds())
@@ -717,6 +830,9 @@ func buildLiveTaskExecutorWithDeps(
 			"model_code": execSlot.Model.ModelCode,
 			"mode":       res.Mode,
 			"latency_ms": latencyMS,
+		}
+		if fallbackUsed {
+			result["fallback_used"] = true
 		}
 		if usageMap := res.Usage.ToResultMap(); usageMap != nil {
 			result["usage"] = usageMap

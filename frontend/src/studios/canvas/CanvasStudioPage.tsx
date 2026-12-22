@@ -38,11 +38,13 @@ import {
   deleteCanvasNode,
   duplicateCanvasBoard,
   exportCanvasBoardPackage,
+  exportCanvasBoardZip,
   generateCanvasMultiModel,
   getCanvasBoardSnapshot,
   listCanvasBoards,
   renameCanvasBoard,
   replacePosterLayers,
+  runCanvasComfyNode,
   triggerCanvasInpaintOrCutout,
   updateCanvasNode,
   type CanvasBoard,
@@ -204,6 +206,9 @@ export function CanvasStudioPage() {
   const [posterExportWidth, setPosterExportWidth] = useState('1280')
   const [posterExportHeight, setPosterExportHeight] = useState('720')
   const [exportPkg, setExportPkg] = useState<LayeredExportPackage | null>(null)
+  const [exportingZip, setExportingZip] = useState(false)
+  const [undoStack, setUndoStack] = useState<CanvasNode[][]>([])
+  const [redoStack, setRedoStack] = useState<CanvasNode[][]>([])
   const [inpaintingNode, setInpaintingNode] = useState<CanvasNode | null>(null)
   const [inpaintError, setInpaintError] = useState<unknown>(null)
 
@@ -389,15 +394,15 @@ export function CanvasStudioPage() {
   )
 
   const handleTriggerInpaint = useCallback(
-    async (nodeId: string, mode: 'inpaint' | 'cutout') => {
+    async (nodeId: string, mode: 'inpaint' | 'cutout' | 'upscale' | 'outpaint' | 'erase') => {
       const boardId = activeBoardIdRef.current
       if (!boardId) return
-      if (mode === 'inpaint') {
+      if (mode === 'inpaint' || mode === 'erase') {
         const target = nodesRef.current.find((n) => n.id === nodeId)
         setInpaintingNode(target ?? ({ id: nodeId, title: nodeId } as CanvasNode))
         return
       }
-      const cutoutKey = JSON.stringify([boardId, nodeId])
+      const cutoutKey = JSON.stringify([boardId, nodeId, mode])
       if (pendingCutouts.current.has(cutoutKey)) return
       pendingCutouts.current.add(cutoutKey)
       setError(null)
@@ -427,6 +432,32 @@ export function CanvasStudioPage() {
     [t],
   )
 
+  const handleRunComfyNode = useCallback(
+    async (nodeId: string, payload: { prompt?: string; workflow_json?: Record<string, unknown> }) => {
+      const boardId = activeBoardIdRef.current
+      if (!boardId) return
+      setError(null)
+      try {
+        const res = await runCanvasComfyNode(boardId, nodeId, payload)
+        if (!mountedRef.current || activeBoardIdRef.current !== boardId) return
+        if (res.node) {
+          setBackendNodes((prev) => {
+            const next = [...prev, res.node!]
+            nodesRef.current = next
+            return next
+          })
+        }
+        if (res.edge) {
+          setBackendEdges((prev) => [...prev, res.edge!])
+        }
+        setNotice(`${t('已提交 ComfyUI 工作流任务')}: ${res.task_id}`)
+      } catch (err) {
+        if (mountedRef.current && activeBoardIdRef.current === boardId) setError(err)
+      }
+    },
+    [t],
+  )
+
   const handleOpenLayerEditor = useCallback((nodeId: string) => {
     const target = nodesRef.current.find((n) => n.id === nodeId)
     if (!target) return
@@ -444,6 +475,8 @@ export function CanvasStudioPage() {
     const target = nodesRef.current.find((n) => n.id === nodeId)
     if (!boardId || !target) return
     setError(null)
+    setUndoStack((prev) => [...prev.slice(-19), nodesRef.current.map((n) => ({ ...n, data_json: { ...(n.data_json ?? {}) } }))])
+    setRedoStack([])
     try {
       const nextData = { ...(target.data_json ?? {}), ...patch }
       const updated = await updateCanvasNode(boardId, nodeId, { data_json: nextData })
@@ -464,6 +497,60 @@ export function CanvasStudioPage() {
     }
   }, [])
 
+  const applyCanvasSnapshot = useCallback(
+    async (snapshot: CanvasNode[]) => {
+      const boardId = activeBoardIdRef.current
+      if (!boardId) return
+      nodesRef.current = snapshot
+      setBackendNodes(snapshot)
+      for (const n of snapshot) {
+        void updateCanvasNode(boardId, n.id, {
+          pos_x: n.pos_x,
+          pos_y: n.pos_y,
+          data_json: n.data_json,
+        }).catch(() => {})
+      }
+    },
+    [],
+  )
+
+  const handleUndoCanvas = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev
+      const previous = prev[prev.length - 1]
+      setRedoStack((r) => [...r.slice(-19), nodesRef.current.map((n) => ({ ...n, data_json: { ...(n.data_json ?? {}) } }))])
+      void applyCanvasSnapshot(previous)
+      return prev.slice(0, -1)
+    })
+  }, [applyCanvasSnapshot])
+
+  const handleRedoCanvas = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev
+      const nextState = prev[prev.length - 1]
+      setUndoStack((u) => [...u.slice(-19), nodesRef.current.map((n) => ({ ...n, data_json: { ...(n.data_json ?? {}) } }))])
+      void applyCanvasSnapshot(nextState)
+      return prev.slice(0, -1)
+    })
+  }, [applyCanvasSnapshot])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      const tag = (event.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (event.key.toLowerCase() === 'z' && event.shiftKey) {
+        event.preventDefault()
+        handleRedoCanvas()
+      } else if (event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        handleUndoCanvas()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleRedoCanvas, handleUndoCanvas])
+
   const syncFlowNodes = useCallback(
     (items: CanvasNode[]) => {
       nodesRef.current = items
@@ -480,6 +567,7 @@ export function CanvasStudioPage() {
             nodeType: node.node_type,
             rawData: node.data_json ?? {},
             onTriggerInpaint: handleTriggerInpaint,
+            onRunComfy: handleRunComfyNode,
             onOpenLayerEditor: handleOpenLayerEditor,
             onDeleteNode: handleDeleteNode,
             onUpdateNodeData: handleUpdateNodeData,
@@ -487,7 +575,7 @@ export function CanvasStudioPage() {
         })),
       )
     },
-    [handleDeleteNode, handleOpenLayerEditor, handleTriggerInpaint, handleUpdateNodeData],
+    [handleDeleteNode, handleOpenLayerEditor, handleRunComfyNode, handleTriggerInpaint, handleUpdateNodeData],
   )
 
   // Keep flowNodes synced whenever backendNodes updates from inpaint/cutout responses
@@ -504,6 +592,7 @@ export function CanvasStudioPage() {
           nodeType: node.node_type,
           rawData: node.data_json ?? {},
           onTriggerInpaint: handleTriggerInpaint,
+          onRunComfy: handleRunComfyNode,
           onOpenLayerEditor: handleOpenLayerEditor,
           onDeleteNode: handleDeleteNode,
           onUpdateNodeData: handleUpdateNodeData,
@@ -514,6 +603,7 @@ export function CanvasStudioPage() {
     backendNodes,
     handleDeleteNode,
     handleOpenLayerEditor,
+    handleRunComfyNode,
     handleTriggerInpaint,
     handleUpdateNodeData,
   ])
@@ -1197,6 +1287,21 @@ export function CanvasStudioPage() {
     }
   }
 
+  const handleExportLayeredZip = async () => {
+    if (!activeBoardId) return
+    setExportingZip(true)
+    setError(null)
+    try {
+      const zipBlob = await exportCanvasBoardZip(activeBoardId)
+      downloadBlob(zipBlob, `canvas-layered-${activeBoardId}.zip`)
+      setNotice(t('已导出真分层设计包 (.zip)'))
+    } catch (err) {
+      setError(err)
+    } finally {
+      setExportingZip(false)
+    }
+  }
+
   const renderPosterToSize = async (
     baseDrawable: CanvasImageSource | null,
     logoDrawables: Map<string, CanvasImageSource>,
@@ -1414,8 +1519,22 @@ export function CanvasStudioPage() {
         </div>
 
         <div className="studio-canvas-topbar-group">
+          <StudioButton size="small" disabled={undoStack.length === 0} onClick={handleUndoCanvas}>
+            {t('撤销')}
+          </StudioButton>
+          <StudioButton size="small" disabled={redoStack.length === 0} onClick={handleRedoCanvas}>
+            {t('重做')}
+          </StudioButton>
           <StudioButton size="small" onClick={() => setComposerOpen((v) => !v)}>
             {composerOpen ? t('收起生成栏') : t('展开生成栏')}
+          </StudioButton>
+          <StudioButton
+            size="small"
+            loading={exportingZip}
+            disabled={!activeBoardId}
+            onClick={() => void handleExportLayeredZip()}
+          >
+            {t('导出分层 ZIP')}
           </StudioButton>
           <StudioButton size="small" variant="primary" disabled={!activeBoardId} onClick={() => void handleExportPackage()}>
             {t('导出分层设计包')}

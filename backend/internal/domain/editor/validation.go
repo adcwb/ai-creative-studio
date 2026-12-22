@@ -38,7 +38,7 @@ func ValidateProject(p *Project) error {
 	for ti := range p.Tracks {
 		tr := &p.Tracks[ti]
 		switch tr.Kind {
-		case TrackVideo, TrackVoice, TrackBGM, TrackSFX, TrackSubtitle:
+		case TrackVideo, TrackOverlay, TrackVoice, TrackBGM, TrackSFX, TrackSubtitle:
 		default:
 			return ErrValidation("tracks_json", fmt.Sprintf("不支持的轨道类型: %s", tr.Kind))
 		}
@@ -64,6 +64,12 @@ func ValidateProject(p *Project) error {
 			}
 			if clip.Volume < 0 || clip.Volume > 2 {
 				clip.Volume = 1
+			}
+			if clip.Speed < 0 || clip.Speed > 4 {
+				return ErrValidation("speed", "片段倍速必须在 0.25x 至 4x 之间")
+			}
+			if clip.Speed > 0 && clip.Speed < 0.25 {
+				clip.Speed = 0.25
 			}
 			if clip.Transition != nil && clip.Transition.DurationMS >= clip.DurationMS {
 				return ErrValidation("transition", "转场重叠时长必须小于片段自身时长")

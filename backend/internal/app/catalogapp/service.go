@@ -1062,6 +1062,21 @@ func (s *Service) ResolveSlotExecution(ctx context.Context, slotCode string) (*R
 	return s.resolveCapabilityExecution(ctx, slotCode, *binding.PrimaryCapabilityID)
 }
 
+// ResolveSlotFallback resolves the configured fallback capability for automatic failover when primary fails.
+func (s *Service) ResolveSlotFallback(ctx context.Context, slotCode string) (*ResolvedSlotExecution, error) {
+	binding, err := s.store.GetSlotBinding(ctx, slotCode)
+	if err != nil {
+		return nil, err
+	}
+	if binding.FallbackCapabilityID == nil || strings.TrimSpace(*binding.FallbackCapabilityID) == "" {
+		return nil, nil
+	}
+	if binding.PrimaryCapabilityID != nil && *binding.PrimaryCapabilityID == *binding.FallbackCapabilityID {
+		return nil, nil
+	}
+	return s.resolveCapabilityExecution(ctx, slotCode, strings.TrimSpace(*binding.FallbackCapabilityID))
+}
+
 // ResolveTaskExecution resolves execution details for a queued task, honoring an explicit capabilityID when present.
 func (s *Service) ResolveTaskExecution(ctx context.Context, slotCode string, capabilityID *string) (*ResolvedSlotExecution, error) {
 	if capabilityID != nil && strings.TrimSpace(*capabilityID) != "" {
@@ -1201,7 +1216,7 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 // HasAsyncExecutor describes queue support only. Synchronous tools resolve bindings separately.
 func HasAsyncExecutor(slot string, modality catalog.Modality) bool {
 	switch slot {
-	case "audio.asr_transcribe", "audio.tts_clone":
+	case "audio.asr_transcribe", "audio.tts_clone", "canvas.comfy_workflow", "workflow.execute":
 		return true
 	}
 	if strings.Contains(strings.ToLower(slot), "prompt_enhance") {
@@ -1259,8 +1274,10 @@ func (s *Service) SubmitTask(ctx context.Context, actor iam.SubjectContext, in S
 }
 
 var localTaskKinds = map[string]bool{
-	"editor.render_mp4":  true,
-	"audio.sfx_generate": true,
+	"editor.render_mp4":     true,
+	"audio.sfx_generate":    true,
+	"canvas.comfy_workflow": true,
+	"workflow.execute":      true,
 }
 
 // SubmitLocalTask queues a local execution task (such as editor.render_mp4) into ai_tasks without requiring a model slot binding.

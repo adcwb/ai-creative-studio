@@ -1,8 +1,15 @@
 package canvasapp
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"html"
+	"io"
+	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -23,6 +30,7 @@ type Service struct {
 	idGen            IDGenerator
 	workspaceChecker WorkspaceAccessChecker
 	taskReader       TaskStatusReader
+	blobReader       BlobReader
 	now              func() time.Time
 }
 
@@ -41,6 +49,10 @@ func (s *Service) SetWorkspaceChecker(checker WorkspaceAccessChecker) {
 
 func (s *Service) SetTaskStatusReader(reader TaskStatusReader) {
 	s.taskReader = reader
+}
+
+func (s *Service) SetBlobReader(reader BlobReader) {
+	s.blobReader = reader
 }
 
 func (s *Service) checkWorkspaceAccess(ctx context.Context, actor iam.SubjectContext, workspaceID string) error {
@@ -781,14 +793,17 @@ func (s *Service) GenerateMultiModel(ctx context.Context, actor iam.SubjectConte
 	return out, nil
 }
 
-// SubmitInpaintOrCutout dispatches non-destructive mask inpainting or background cutout for an ImageArtboard node
-// and creates a derived ImageArtboard node linked from the source node so results reconcile and persist.
+// SubmitInpaintOrCutout dispatches non-destructive mask inpainting, cutout, upscale, outpaint, or object erase
+// for an ImageArtboard node and creates a derived ImageArtboard node linked from the source node.
 func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectContext, boardID, nodeID string, req InpaintRequest) (*InpaintResult, error) {
 	if err := requireWrite(actor); err != nil {
 		return nil, err
 	}
-	if req.Mode != "inpaint" && req.Mode != "cutout" {
-		return nil, canvas.ErrInvalidInput("mode", "仅支持 inpaint（局部重绘）或 cutout（智能抠图）")
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "inpaint", "cutout", "upscale", "outpaint", "erase":
+	default:
+		return nil, canvas.ErrInvalidInput("mode", "仅支持 inpaint、cutout、upscale、outpaint 或 erase")
 	}
 	board, err := s.checkBoardAccess(ctx, actor, boardID)
 	if err != nil {
@@ -807,22 +822,46 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 	}
 	slot := strings.TrimSpace(req.SlotCode)
 	expectedSlot := "canvas.image_inpaint"
-	if req.Mode == "cutout" {
+	if mode == "cutout" {
 		expectedSlot = "canvas.image_cutout"
+	} else if mode == "upscale" || mode == "outpaint" {
+		expectedSlot = "canvas.image_gen"
 	}
-	if slot != "" && slot != expectedSlot {
+	if slot != "" && slot != expectedSlot && !(mode == "upscale" || mode == "outpaint" || mode == "erase") {
 		return nil, canvas.ErrInvalidInput("slot_code", "请选择与当前图像操作匹配的业务槽位")
 	}
-	slot = expectedSlot
+	if slot == "" {
+		slot = expectedSlot
+	}
 	prompt := strings.TrimSpace(req.Prompt)
-	if prompt == "" && req.Mode == "cutout" {
-		prompt = "Remove the background and preserve the main subject with a transparent background."
+	switch mode {
+	case "cutout":
+		if prompt == "" {
+			prompt = "Remove the background and preserve the main subject with a transparent background."
+		}
+	case "upscale":
+		if prompt == "" {
+			prompt = "Upscale this image to 2x higher resolution, sharply enhance fine details and textures while keeping composition, colors, and subject identity completely faithful."
+		}
+	case "outpaint":
+		if prompt == "" {
+			prompt = "Seamlessly outpaint and expand the canvas scene beyond its original borders, matching lighting, perspective, and artistic style naturally."
+		}
+	case "erase":
+		if prompt == "" {
+			prompt = "Remove the masked object seamlessly and reconstruct the natural background texture and lighting."
+		}
+	case "inpaint":
+		if prompt == "" {
+			return nil, canvas.ErrInvalidInput("prompt", "局部重绘必须输入替换内容提示词")
+		}
 	}
-	if req.Mode == "inpaint" && prompt == "" {
-		return nil, canvas.ErrInvalidInput("prompt", "局部重绘必须输入替换内容提示词")
+	if (mode == "inpaint" || mode == "erase") && !strings.HasPrefix(req.MaskData, "data:image/png;base64,") {
+		return nil, canvas.ErrInvalidInput("mask_data", "请在原图上涂抹需要处理的区域")
 	}
-	if req.Mode == "inpaint" && !strings.HasPrefix(req.MaskData, "data:image/png;base64,") {
-		return nil, canvas.ErrInvalidInput("mask_data", "请在原图上涂抹需要重绘的区域")
+	targetRes := "1K"
+	if mode == "upscale" {
+		targetRes = "2K"
 	}
 	idem, err := s.newID("inp_")
 	if err != nil {
@@ -833,12 +872,14 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 		WorkspaceID:         board.WorkspaceID,
 		SlotCode:            slot,
 		Prompt:              prompt,
+		AspectRatio:         firstNonEmptyString(srcNode.Data, "aspect_ratio"),
+		Resolution:          targetRes,
 		ReferenceImageCount: 1,
-		RequiresInpaintMask: req.Mode == "inpaint",
+		RequiresInpaintMask: mode == "inpaint" || mode == "erase",
 		Extra: map[string]any{
 			"board_id":            boardID,
 			"node_id":             nodeID,
-			"mode":                req.Mode,
+			"mode":                mode,
 			"mask_data":           req.MaskData,
 			"source_image_url":    srcURL,
 			"source_aspect_ratio": firstNonEmptyString(srcNode.Data, "aspect_ratio"),
@@ -854,10 +895,13 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 	if idErr != nil {
 		return &InpaintResult{TaskID: taskID, SlotCode: slot}, nil
 	}
-	titlePrefix := "去背景结果"
-	if req.Mode == "inpaint" {
-		titlePrefix = "局部重绘结果"
-	}
+	titlePrefix := map[string]string{
+		"cutout":   "去背景结果",
+		"inpaint":  "局部重绘结果",
+		"upscale":  "超分 2x 结果",
+		"outpaint": "智能扩图结果",
+		"erase":    "智能消除结果",
+	}[mode]
 	derivedNode, nodeErr := s.store.CreateNode(ctx, canvas.Node{
 		ID:       derivedID,
 		BoardID:  boardID,
@@ -870,7 +914,7 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 		Data: map[string]any{
 			"task_id":            taskID,
 			"slot_code":          slot,
-			"mode":               req.Mode,
+			"mode":               mode,
 			"prompt":             prompt,
 			"source_node_id":     nodeID,
 			"source_image_url":   srcURL,
@@ -905,6 +949,148 @@ func (s *Service) SubmitInpaintOrCutout(ctx context.Context, actor iam.SubjectCo
 	}, nil
 }
 
+// RunComfyNode executes a comfy_app node with its saved/provided workflow_json and incoming comfy_input edges.
+func (s *Service) RunComfyNode(ctx context.Context, actor iam.SubjectContext, boardID, nodeID string, req RunComfyNodeRequest) (*InpaintResult, error) {
+	if err := requireWrite(actor); err != nil {
+		return nil, err
+	}
+	board, err := s.checkBoardAccess(ctx, actor, boardID)
+	if err != nil {
+		return nil, err
+	}
+	srcNode, err := s.store.GetNode(ctx, boardID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if srcNode.NodeType != canvas.NodeComfyApp {
+		return nil, canvas.ErrInvalidInput("node_type", "仅 ComfyUI 应用节点支持执行工作流")
+	}
+	if s.dispatcher == nil {
+		return nil, canvas.NewError(503, "provider_not_ready", "任务调度网关未就绪")
+	}
+	wf := req.WorkflowJSON
+	if len(wf) == 0 && srcNode.Data != nil {
+		if saved, ok := srcNode.Data["workflow_json"].(map[string]any); ok {
+			wf = saved
+		}
+	}
+	if len(wf) == 0 {
+		return nil, canvas.ErrInvalidInput("workflow_json", "请先在该 ComfyUI 节点中配置有效的 API 工作流 JSON")
+	}
+	// Persist latest workflow/prompt parameters on the node.
+	if srcNode.Data == nil {
+		srcNode.Data = map[string]any{}
+	}
+	if len(req.WorkflowJSON) > 0 {
+		srcNode.Data["workflow_json"] = req.WorkflowJSON
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		prompt = firstNonEmptyString(srcNode.Data, "prompt")
+	}
+	if prompt != "" {
+		srcNode.Data["prompt"] = prompt
+	}
+	srcNode.UpdatedAt = s.now()
+	_, _ = s.store.UpdateNode(ctx, *srcNode)
+
+	var refURLs []string
+	if snap, sErr := s.store.GetBoardSnapshot(ctx, boardID); sErr == nil && snap != nil {
+		nodeByID := map[string]canvas.Node{}
+		for _, n := range snap.Nodes {
+			nodeByID[n.ID] = n
+		}
+		for _, e := range snap.Edges {
+			if e.TargetNodeID == nodeID && isReferenceEdgeKind(e.EdgeKind) {
+				if rn, ok := nodeByID[e.SourceNodeID]; ok {
+					if u := firstNonEmptyString(rn.Data, "asset_url", "image_url", "original_asset_url"); u != "" {
+						refURLs = append(refURLs, u)
+					}
+				}
+			}
+		}
+	}
+
+	idem, err := s.newID("comfy_")
+	if err != nil {
+		return nil, err
+	}
+	extra := map[string]any{
+		"board_id":      boardID,
+		"node_id":       nodeID,
+		"workflow_json": wf,
+	}
+	if req.NegativePrompt != "" {
+		extra["negative_prompt"] = req.NegativePrompt
+	}
+	if req.Seed != nil {
+		extra["seed"] = *req.Seed
+	}
+	if len(req.NodeOverrides) > 0 {
+		extra["node_overrides"] = req.NodeOverrides
+	}
+	if len(refURLs) > 0 {
+		extra["reference_urls"] = refURLs
+	}
+
+	taskID, err := s.dispatcher.DispatchTask(ctx, actor, TaskDispatchRequest{
+		IdempotencyKey:      idem,
+		WorkspaceID:         board.WorkspaceID,
+		SlotCode:            "canvas.comfy_workflow",
+		Prompt:              prompt,
+		ReferenceImageCount: len(refURLs),
+		Extra:               extra,
+	})
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	derivedID, _ := s.newID("cnd_")
+	derivedNode, nodeErr := s.store.CreateNode(ctx, canvas.Node{
+		ID:       derivedID,
+		BoardID:  boardID,
+		NodeType: canvas.NodeImageArtboard,
+		Title:    "ComfyUI 输出 · " + srcNode.Title,
+		PosX:     srcNode.PosX + srcNode.Width + 90,
+		PosY:     srcNode.PosY,
+		Width:    320,
+		Height:   300,
+		Data: map[string]any{
+			"task_id":        taskID,
+			"slot_code":      "canvas.comfy_workflow",
+			"mode":           "comfyui",
+			"prompt":         prompt,
+			"source_node_id": nodeID,
+			"status":         "queued",
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if nodeErr != nil {
+		return &InpaintResult{TaskID: taskID, SlotCode: "canvas.comfy_workflow"}, nil
+	}
+	var derivedEdge *canvas.Edge
+	if edgeID, eErr := s.newID("ced_"); eErr == nil {
+		if edge, ceErr := s.store.CreateEdge(ctx, canvas.Edge{
+			ID:           edgeID,
+			BoardID:      boardID,
+			SourceNodeID: nodeID,
+			TargetNodeID: derivedNode.ID,
+			EdgeKind:     canvas.EdgeGeneratedFrom,
+			Label:        "ComfyUI",
+			CreatedAt:    now,
+		}); ceErr == nil {
+			derivedEdge = edge
+		}
+	}
+	return &InpaintResult{
+		TaskID:   taskID,
+		SlotCode: "canvas.comfy_workflow",
+		Node:     derivedNode,
+		Edge:     derivedEdge,
+	}, nil
+}
+
 func (s *Service) ExportBoardPackage(ctx context.Context, actor iam.SubjectContext, boardID string) (*canvas.LayeredExportPackage, error) {
 	if err := requireRead(actor); err != nil {
 		return nil, err
@@ -923,4 +1109,144 @@ func (s *Service) ExportBoardPackage(ctx context.Context, actor iam.SubjectConte
 		Edges:         snap.Edges,
 		ExportedAt:    s.now(),
 	}, nil
+}
+
+// ExportBoardZip builds a real layered design package (.zip) containing manifest.json,
+// persisted image assets under assets/, and editable layered SVG files for poster_composer nodes.
+func (s *Service) ExportBoardZip(ctx context.Context, actor iam.SubjectContext, boardID string) (string, []byte, error) {
+	pkg, err := s.ExportBoardPackage(ctx, actor, boardID)
+	if err != nil {
+		return "", nil, err
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	writeEntry := func(name string, data []byte) error {
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	}
+
+	assetPaths := map[string]string{}
+	if s.blobReader != nil {
+		const prefix = "/api/v1/media/"
+		for _, node := range pkg.Nodes {
+			rawURL := firstNonEmptyString(node.Data, "asset_url", "image_url", "original_asset_url")
+			if rawURL == "" {
+				continue
+			}
+			idx := strings.Index(rawURL, prefix)
+			if idx < 0 {
+				continue
+			}
+			key := path.Clean(strings.TrimLeft(rawURL[idx+len(prefix):], "/"))
+			if !strings.HasPrefix(key, "assets/") && !strings.HasPrefix(key, "outputs/") {
+				continue
+			}
+			rc, gErr := s.blobReader.GetStream(ctx, key)
+			if gErr != nil {
+				continue
+			}
+			data, rdErr := io.ReadAll(io.LimitReader(rc, 64<<20))
+			_ = rc.Close()
+			if rdErr != nil || len(data) == 0 {
+				continue
+			}
+			ext := path.Ext(key)
+			if ext == "" {
+				ext = ".png"
+			}
+			rel := path.Join("assets", node.ID+ext)
+			if err := writeEntry(rel, data); err == nil {
+				assetPaths[node.ID] = rel
+			}
+		}
+	}
+
+	// Emit editable layered SVG for each poster_composer node.
+	for _, node := range pkg.Nodes {
+		if node.NodeType != canvas.NodePosterComposer {
+			continue
+		}
+		svgBytes := buildPosterSVG(node, assetPaths[node.ID])
+		_ = writeEntry(path.Join("posters", node.ID+".svg"), svgBytes)
+	}
+
+	manifest := map[string]any{
+		"format_version": "studio-canvas-zip/v2",
+		"board":          pkg.Board,
+		"nodes":          pkg.Nodes,
+		"edges":          pkg.Edges,
+		"assets":         assetPaths,
+		"exported_at":    pkg.ExportedAt,
+	}
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return "", nil, err
+	}
+	if err := writeEntry("manifest.json", manifestBytes); err != nil {
+		return "", nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("canvas-layered-%s.zip", pkg.Board.ID), buf.Bytes(), nil
+}
+
+func buildPosterSVG(node canvas.Node, baseRelPath string) []byte {
+	w := int(node.Width)
+	if w < 100 {
+		w = 1080
+	}
+	h := int(node.Height)
+	if h < 100 {
+		h = 1440
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>`+"\n")
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">`+"\n", w, h, w, h)
+	fmt.Fprintf(&b, `  <title>%s</title>`+"\n", html.EscapeString(node.Title))
+	if baseRelPath != "" {
+		fmt.Fprintf(&b, `  <image id="base_background" href="../%s" x="0" y="0" width="%d" height="%d" preserveAspectRatio="xMidYMid slice" />`+"\n", html.EscapeString(baseRelPath), w, h)
+	} else {
+		fmt.Fprintf(&b, `  <rect id="base_background" x="0" y="0" width="%d" height="%d" fill="#111827" />`+"\n", w, h)
+	}
+	if rawLayers, ok := node.Data["layers"]; ok {
+		raw, _ := json.Marshal(rawLayers)
+		var layers []canvas.PosterLayer
+		if json.Unmarshal(raw, &layers) == nil {
+			sort.SliceStable(layers, func(i, j int) bool { return layers[i].ZIndex < layers[j].ZIndex })
+			for _, layer := range layers {
+				switch layer.Kind {
+				case "shape":
+					fill := layer.Color
+					if fill == "" {
+						fill = "rgba(255,255,255,0.18)"
+					}
+					fmt.Fprintf(&b, `  <rect id="%s" x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s" />`+"\n",
+						html.EscapeString(layer.ID), layer.X, layer.Y, max(1.0, layer.Width), max(1.0, layer.Height), html.EscapeString(fill))
+				case "logo":
+					if layer.AssetURL != "" {
+						fmt.Fprintf(&b, `  <image id="%s" href="%s" x="%.1f" y="%.1f" width="%.1f" height="%.1f" />`+"\n",
+							html.EscapeString(layer.ID), html.EscapeString(layer.AssetURL), layer.X, layer.Y, max(16.0, layer.Width), max(16.0, layer.Height))
+					}
+				default:
+					color := layer.Color
+					if color == "" {
+						color = "#ffffff"
+					}
+					fs := layer.FontSize
+					if fs <= 0 {
+						fs = 32
+					}
+					fmt.Fprintf(&b, `  <text id="%s" x="%.1f" y="%.1f" font-family="Noto Sans CJK SC, sans-serif" font-size="%d" fill="%s">%s</text>`+"\n",
+						html.EscapeString(layer.ID), layer.X, layer.Y+float64(fs), fs, html.EscapeString(color), html.EscapeString(layer.Text))
+				}
+			}
+		}
+	}
+	b.WriteString("</svg>\n")
+	return []byte(b.String())
 }

@@ -37,6 +37,7 @@ describe('DramaStudioPage', () => {
   })
 
   it('links script paragraphs to 10-element shots, checks continuity, and pushes to Editor', async () => {
+    let batchTriggered = false
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -118,6 +119,10 @@ describe('DramaStudioPage', () => {
           ],
         })
       }
+      if (url.endsWith('/api/v1/drama/episodes/ep_1/batch-generate') && method === 'POST') {
+        batchTriggered = true
+        return Response.json({ submitted: 1, skipped: 0, task_ids: ['task_batch_img'], failed: [] }, { status: 201 })
+      }
       if (url.endsWith('/api/v1/drama/episodes/ep_1/shots') && method === 'GET') {
         return Response.json({
           items: [
@@ -142,7 +147,9 @@ describe('DramaStudioPage', () => {
               pinned_assets_json: [
                 { asset_id: 'asset_char_1', asset_kind: 'character', pinned_version: 2, voice_id: 'voice_corp_narrator' },
               ],
-              candidates_json: [],
+              candidates_json: batchTriggered
+                ? [{ id: 'cand_1', kind: 'image', slot_code: 'drama.shot_image', task_id: 'task_batch_img', status: 'queued' }]
+                : [],
               selected_candidate_id: '',
               status: 'draft',
               created_at: '',
@@ -333,6 +340,7 @@ describe('DramaStudioPage', () => {
     const series = { id: 'ser_1', workspace_id: 'ws_demo', title: '海岛冒险记' }
     const draft = { kind: 'scene', name: '废弃灯塔', description: '石砌外墙与蓝色顶灯' }
     const calls: string[] = []
+    let batchVideoDone = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input)).pathname
       const body = JSON.parse(String(init?.body ?? '{}'))
@@ -348,19 +356,22 @@ describe('DramaStudioPage', () => {
           expect(body).toMatchObject({ name: draft.name, description: '保留原有灯塔色彩' })
           return Response.json({ ...body, id: 'asset_a', locked_version: 1 })
         case '/api/v1/drama/episodes/ep_source/shots':
-          return Response.json({ items: [] })
+          return Response.json({
+            items: batchVideoDone
+              ? [{ ...shot, candidates_json: [{ id: 'video_a', kind: 'video', status: 'succeeded', media_url: '/api/v1/media/example.mp4' }] }]
+              : [],
+          })
         case '/api/v1/drama/episodes/ep_source/generate-storyboard':
           calls.push('storyboard')
           return Response.json({ shots: [shot] })
         case '/api/v1/drama/episodes/ep_source/continuity':
           calls.push('continuity')
           return Response.json({ conflicts: [] })
-        case '/api/v1/drama/episodes/ep_source/shots/shot_a/generate':
+        case '/api/v1/drama/episodes/ep_source/batch-generate':
           expect(body.kind).toBe('video')
+          batchVideoDone = true
           calls.push('video')
-          return Response.json({ shot: { ...shot, candidates_json: [
-            { id: 'video_a', kind: 'video', status: 'succeeded', media_url: '/api/v1/media/example.mp4' },
-          ] } })
+          return Response.json({ submitted: 1, skipped: 0, task_ids: ['tsk_v1'], failed: [] }, { status: 201 })
         case '/api/v1/drama/episodes/ep_source/push-editor':
           expect(body.editor_project_id).toBe('ed_older')
           return Response.json({ editor_project_id: 'ed_older' })

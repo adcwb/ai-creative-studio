@@ -22,13 +22,15 @@ const (
 
 // Service implements T-202 enterprise SKILL.md lifecycle, MCP gateway security, and Eino Copilot runs.
 type Service struct {
-	store     Store
-	cipher    SecretCipher
-	mcpProber MCPProber
-	runtime   CopilotRuntime
-	idGen     IDGenerator
-	audit     AuditWriter
-	now       func() time.Time
+	store      Store
+	cipher     SecretCipher
+	mcpProber  MCPProber
+	runtime    CopilotRuntime
+	idGen      IDGenerator
+	audit      AuditWriter
+	studioOps  StudioOpsStore
+	wfDispatch WorkflowTaskDispatcher
+	now        func() time.Time
 }
 
 func NewService(store Store, cipher SecretCipher, mcpProber MCPProber, runtime CopilotRuntime, idGen IDGenerator) *Service {

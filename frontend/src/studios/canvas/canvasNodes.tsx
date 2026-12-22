@@ -11,7 +11,8 @@ export interface CanvasFlowNodeData extends Record<string, unknown> {
   title: string
   nodeType: string
   rawData: Record<string, unknown>
-  onTriggerInpaint?: (nodeId: string, mode: 'inpaint' | 'cutout') => void
+  onTriggerInpaint?: (nodeId: string, mode: 'inpaint' | 'cutout' | 'upscale' | 'outpaint' | 'erase') => void
+  onRunComfy?: (nodeId: string, payload: { prompt?: string; workflow_json?: Record<string, unknown> }) => void
   onOpenLayerEditor?: (nodeId: string) => void
   onDeleteNode?: (nodeId: string) => void
   onUpdateNodeData?: (nodeId: string, patch: Record<string, unknown>) => void
@@ -157,6 +158,12 @@ export function ImageArtboardNode({ id, data }: NodeProps<CanvasFlowNode>) {
             <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'cutout')}>
               {t('主体抠图')}
             </StudioButton>
+            <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'upscale')}>
+              {t('超分 2x')}
+            </StudioButton>
+            <StudioButton size="small" onClick={() => data.onTriggerInpaint?.(id, 'outpaint')}>
+              {t('智能扩图')}
+            </StudioButton>
           </>
         )}
         {fromCutout && taskStatus === 'failed' && sourceNode && (
@@ -249,17 +256,87 @@ export function ComfyAppNode({ id, data }: NodeProps<CanvasFlowNode>) {
   const { t } = useI18n()
   const raw = data.rawData ?? {}
   const workflowSlug = String(raw.workflow_slug ?? raw.asset_name ?? 'comfyui_default')
+  const savedPrompt = String(raw.prompt ?? '')
+  const savedWf = raw.workflow_json ? JSON.stringify(raw.workflow_json, null, 2) : ''
+  const [promptDraft, setPromptDraft] = useState(savedPrompt)
+  const [wfDraft, setWfDraft] = useState(savedWf)
+  const [wfErr, setWfErr] = useState('')
+  const [showWf, setShowWf] = useState(false)
+
+  const handleRun = () => {
+    setWfErr('')
+    let parsed: Record<string, unknown> | undefined
+    if (wfDraft.trim()) {
+      try {
+        parsed = JSON.parse(wfDraft) as Record<string, unknown>
+      } catch {
+        setWfErr(t('工作流 JSON 格式无效'))
+        return
+      }
+    }
+    data.onRunComfy?.(id, { prompt: promptDraft.trim() || undefined, workflow_json: parsed })
+  }
+
   return (
     <div className="studio-canvas-node is-comfy">
-      <CanvasPort node={id} title={data.title} type="target" />
+      <CanvasPort node={id} title={data.title} type="target" handleId="comfy_in" />
       <div className="studio-canvas-node-head">
         <span>{data.title}</span>
         <StudioTag>{t('ComfyUI 应用')}</StudioTag>
       </div>
-      <div className="studio-mono" style={{ color: 'var(--studio-muted)' }}>
+      <div className="studio-mono" style={{ color: 'var(--studio-muted)', fontSize: 11, marginBottom: 6 }}>
         {workflowSlug}
       </div>
+      <input
+        className="nodrag"
+        aria-label={t('ComfyUI 提示词')}
+        value={promptDraft}
+        placeholder={t('覆盖工作流正向提示词')}
+        onChange={(e) => setPromptDraft(e.target.value)}
+        onBlur={() => {
+          if (promptDraft !== savedPrompt) {
+            data.onUpdateNodeData?.(id, { prompt: promptDraft })
+          }
+        }}
+        style={{
+          width: '100%',
+          borderRadius: 6,
+          border: '1px solid var(--studio-hairline)',
+          background: 'transparent',
+          color: 'inherit',
+          padding: '4px 6px',
+          fontSize: 12,
+          marginBottom: 6,
+        }}
+      />
+      {showWf && (
+        <textarea
+          className="nodrag studio-mono"
+          aria-label={t('ComfyUI 工作流 JSON')}
+          rows={4}
+          value={wfDraft}
+          placeholder='{"6":{"class_type":"CLIPTextEncode","inputs":{"text":""}}}'
+          onChange={(e) => setWfDraft(e.target.value)}
+          style={{
+            width: '100%',
+            borderRadius: 6,
+            border: '1px solid var(--studio-hairline)',
+            background: 'transparent',
+            color: 'inherit',
+            padding: 6,
+            fontSize: 11,
+            marginBottom: 6,
+          }}
+        />
+      )}
+      {wfErr && <div className="studio-canvas-node-error">{wfErr}</div>}
       <div className="studio-canvas-node-actions">
+        <StudioButton size="small" variant="primary" onClick={handleRun}>
+          {t('运行 ComfyUI')}
+        </StudioButton>
+        <StudioButton size="small" onClick={() => setShowWf((v) => !v)}>
+          {showWf ? t('收起 JSON') : t('配置工作流')}
+        </StudioButton>
         {typeof data.onDeleteNode === 'function' && (
           <StudioButton size="small" variant="text" onClick={() => data.onDeleteNode?.(id)}>
             {t('删除')}

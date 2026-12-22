@@ -866,3 +866,88 @@ func handleConnectorOAuthCallback(svc *connectorapp.Service) http.HandlerFunc {
 		writeOAuthCallbackHTML(w, http.StatusOK, true, "连接器授权完成", res.Message, res.AccountLabel)
 	}
 }
+
+// --- Editable Agent Profiles ---
+
+func handleListAgentProfiles(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListAgentProfiles(r.Context(), subj)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleCreateAgentProfile(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.UpsertAgentProfileInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		item, err := svc.CreateAgentProfile(r.Context(), subj, body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, item)
+	}
+}
+
+func handleUpdateAgentProfile(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.UpsertAgentProfileInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		item, err := svc.UpdateAgentProfile(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, item)
+	}
+}
+
+func handleDeleteAgentProfile(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteAgentProfile(r.Context(), subj, r.PathValue("id")); err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("id")})
+	}
+}

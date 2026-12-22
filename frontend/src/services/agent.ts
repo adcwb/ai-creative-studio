@@ -371,3 +371,241 @@ async function streamCopilotSSE(
   }
   return summaryRun
 }
+
+// --- Server-side Copywriting Drafts & Compliance ---
+
+export interface CopywritingDraft {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  template: string
+  topic: string
+  audience: string
+  target_length: number
+  reference_text: string
+  output_text: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ComplianceIssue {
+  term: string
+  severity: 'error' | 'warning'
+  category: string
+  suggestion: string
+  position: number
+}
+
+export async function listCopywritingDrafts(workspaceId: string): Promise<CopywritingDraft[]> {
+  const res = await request<{ items: CopywritingDraft[] }>(
+    `/copywriting/drafts?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export function createCopywritingDraft(payload: {
+  workspace_id: string
+  template: string
+  topic: string
+  audience?: string
+  target_length?: number
+  reference_text?: string
+  output_text: string
+}): Promise<CopywritingDraft> {
+  return request<CopywritingDraft>('/copywriting/drafts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteCopywritingDraft(id: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/copywriting/drafts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function checkCopywritingCompliance(text: string): Promise<{ issues: ComplianceIssue[]; passed: boolean }> {
+  return request<{ issues: ComplianceIssue[]; passed: boolean }>('/copywriting/compliance-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  })
+}
+
+// --- Creative Templates & Durable Workflow Runs ---
+
+export interface CreativeTemplateRecord {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  category: string
+  title: string
+  prompt: string
+  aspect_ratio: string
+  negative_prompt: string
+  created_at: string
+  updated_at: string
+}
+
+export interface WorkflowStepState {
+  key: string
+  label: string
+  enabled: boolean
+  status: 'pending' | 'skipped' | 'running' | 'succeeded' | 'failed'
+  output?: string
+  media_url?: string
+  error_message?: string
+}
+
+export interface WorkflowRunRecord {
+  id: string
+  workspace_id: string
+  owner_user_id: string
+  title: string
+  brief: string
+  aspect_ratio: string
+  steps: WorkflowStepState[]
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  error_message?: string
+  result?: Record<string, unknown>
+  created_at: string
+  updated_at: string
+  completed_at?: string | null
+}
+
+export async function listCreativeTemplates(workspaceId: string): Promise<CreativeTemplateRecord[]> {
+  const res = await request<{ items: CreativeTemplateRecord[] }>(
+    `/workflows/templates?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export function createCreativeTemplate(payload: {
+  workspace_id: string
+  category: string
+  title: string
+  prompt: string
+  aspect_ratio?: string
+  negative_prompt?: string
+}): Promise<CreativeTemplateRecord> {
+  return request<CreativeTemplateRecord>('/workflows/templates', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteCreativeTemplate(id: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/workflows/templates/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function listWorkflowRuns(workspaceId: string): Promise<WorkflowRunRecord[]> {
+  const res = await request<{ items: WorkflowRunRecord[] }>(
+    `/workflows/runs?workspace_id=${encodeURIComponent(workspaceId)}`,
+  )
+  return res.items ?? []
+}
+
+export function startWorkflowRun(payload: {
+  workspace_id: string
+  title: string
+  brief: string
+  aspect_ratio: string
+  steps: string[]
+}): Promise<WorkflowRunRecord> {
+  return request<WorkflowRunRecord>('/workflows/runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function startBatchWorkflowRuns(payload: {
+  workspace_id: string
+  aspect_ratio: string
+  steps: string[]
+  items: Array<{ title: string; brief: string }>
+}): Promise<{ items: WorkflowRunRecord[]; count: number }> {
+  return request<{ items: WorkflowRunRecord[]; count: number }>('/workflows/runs/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+// --- Editable Agent Profiles ---
+
+export interface AgentProfileRecord {
+  id: string
+  slug: string
+  name: string
+  description: string
+  studio_domain: string
+  slot_code: string
+  system_prompt: string
+  temperature: number
+  max_iterations: number
+  bound_skill_slugs: string[]
+  bound_mcp_codes: string[]
+  status: 'active' | 'disabled'
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export async function listAgentProfiles(): Promise<AgentProfileRecord[]> {
+  const res = await request<{ items: AgentProfileRecord[] }>('/admin/agent/profiles')
+  return res.items ?? []
+}
+
+export function createAgentProfile(payload: {
+  slug: string
+  name: string
+  description?: string
+  studio_domain?: string
+  slot_code?: string
+  system_prompt?: string
+  temperature?: number
+  max_iterations?: number
+  bound_skill_slugs?: string[]
+  bound_mcp_codes?: string[]
+  status?: 'active' | 'disabled'
+}): Promise<AgentProfileRecord> {
+  return request<AgentProfileRecord>('/admin/agent/profiles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateAgentProfile(
+  id: string,
+  payload: {
+    slug?: string
+    name?: string
+    description?: string
+    studio_domain?: string
+    slot_code?: string
+    system_prompt?: string
+    temperature?: number
+    max_iterations?: number
+    bound_skill_slugs?: string[]
+    bound_mcp_codes?: string[]
+    status?: 'active' | 'disabled'
+  },
+): Promise<AgentProfileRecord> {
+  return request<AgentProfileRecord>(`/admin/agent/profiles/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteAgentProfile(id: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/admin/agent/profiles/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}

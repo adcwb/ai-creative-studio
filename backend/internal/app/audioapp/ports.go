@@ -2,10 +2,21 @@ package audioapp
 
 import (
 	"context"
+	"io"
 
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/audio"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/iam"
 )
+
+// BlobReader streams synthesized dubbing line audio files for master bundle export.
+type BlobReader interface {
+	GetStream(ctx context.Context, key string) (io.ReadCloser, error)
+}
+
+// DubbingDeleteStore is an optional extension on Store supporting dubbing project deletion.
+type DubbingDeleteStore interface {
+	DeleteDubbingProject(ctx context.Context, id string) error
+}
 
 type CloneVoiceInput struct {
 	WorkspaceID          string   `json:"workspace_id"`

@@ -8,22 +8,24 @@ import (
 )
 
 type CreateProjectInput struct {
-	WorkspaceID string                 `json:"workspace_id"`
-	Title       string                 `json:"title"`
-	FPS         int                    `json:"fps,omitempty"`
-	Width       int                    `json:"width,omitempty"`
-	Height      int                    `json:"height,omitempty"`
-	Tracks      []editor.TimelineTrack `json:"tracks_json,omitempty"`
-	Ducking     *editor.DuckingConfig  `json:"ducking_json,omitempty"`
+	WorkspaceID   string                 `json:"workspace_id"`
+	Title         string                 `json:"title"`
+	FPS           int                    `json:"fps,omitempty"`
+	Width         int                    `json:"width,omitempty"`
+	Height        int                    `json:"height,omitempty"`
+	Tracks        []editor.TimelineTrack `json:"tracks_json,omitempty"`
+	Ducking       *editor.DuckingConfig  `json:"ducking_json,omitempty"`
+	SubtitleStyle *editor.SubtitleStyle  `json:"subtitle_style,omitempty"`
 }
 
 type UpdateProjectInput struct {
-	Title   *string                `json:"title,omitempty"`
-	FPS     *int                   `json:"fps,omitempty"`
-	Width   *int                   `json:"width,omitempty"`
-	Height  *int                   `json:"height,omitempty"`
-	Tracks  []editor.TimelineTrack `json:"tracks_json"`
-	Ducking *editor.DuckingConfig  `json:"ducking_json,omitempty"`
+	Title         *string                `json:"title,omitempty"`
+	FPS           *int                   `json:"fps,omitempty"`
+	Width         *int                   `json:"width,omitempty"`
+	Height        *int                   `json:"height,omitempty"`
+	Tracks        []editor.TimelineTrack `json:"tracks_json"`
+	Ducking       *editor.DuckingConfig  `json:"ducking_json,omitempty"`
+	SubtitleStyle *editor.SubtitleStyle  `json:"subtitle_style,omitempty"`
 }
 
 type DramaClipImport struct {

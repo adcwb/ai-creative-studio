@@ -148,6 +148,13 @@ func GenerateImage(
 		openAIPayload["seed"] = *req.Seed
 	}
 
+	if provider.Protocol == catalog.ProtocolGeminiNative {
+		return GenerateGeminiImage(reqCtx, client, provider, apiKey, trimmedModel, req)
+	}
+	if provider.Protocol == catalog.ProtocolArkVisual {
+		return GenerateArkImage(reqCtx, client, provider, apiKey, trimmedModel, req, w, h)
+	}
+
 	var status int
 	var body []byte
 	var err error
@@ -155,7 +162,7 @@ func GenerateImage(
 	if len(req.ReferenceURLs) > 0 && shouldFallbackDashScopeMultimodal(base, trimmedModel, http.StatusBadRequest) {
 		status = http.StatusBadRequest
 	} else if len(req.ReferenceURLs) > 0 {
-		return nil, errors.New("当前供应商未接入参考图编辑协议")
+		return GenerateOpenAIImageEdit(reqCtx, client, provider, apiKey, trimmedModel, req, w, h)
 	} else {
 		status, body, err = postImageJSON(reqCtx, client, openAIEndpoint, provider.Protocol, apiKey, openAIPayload)
 	}

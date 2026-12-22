@@ -77,7 +77,7 @@ export function findActivePreviewAtTime(playheadMs: number, tracks: TimelineTrac
         continue
       }
       if (clip.trim_out_ms > clip.trim_in_ms && elapsed >= clip.trim_out_ms - clip.trim_in_ms) continue
-      if (track.kind === 'video') videos.push(clip)
+      if (track.kind === 'video' || track.kind === 'overlay') videos.push(clip)
       else sounds.push({ clip, gain: track.kind === 'bgm' ? bgmGain : 1 })
     }
   }

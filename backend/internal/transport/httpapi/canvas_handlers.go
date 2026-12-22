@@ -294,12 +294,47 @@ func handleExportCanvasPackage(svc *canvasapp.Service) http.HandlerFunc {
 			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
 			return
 		}
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "zip") {
+			filename, zipBytes, err := svc.ExportBoardZip(r.Context(), subj, r.PathValue("id"))
+			if err != nil {
+				writeCanvasError(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(zipBytes)
+			return
+		}
 		pkg, err := svc.ExportBoardPackage(r.Context(), subj, r.PathValue("id"))
 		if err != nil {
 			writeCanvasError(w, err)
 			return
 		}
 		WriteJSON(w, http.StatusOK, pkg)
+	}
+}
+
+func handleRunComfyNode(svc *canvasapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireCanvasService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body canvasapp.RunComfyNodeRequest
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		res, err := svc.RunComfyNode(r.Context(), subj, r.PathValue("id"), r.PathValue("nodeId"), body)
+		if err != nil {
+			writeCanvasError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, res)
 	}
 }
 

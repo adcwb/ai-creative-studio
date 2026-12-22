@@ -44,6 +44,18 @@ def load_speech_models() -> dict:
             models["cosyvoice_2"] = model
         except Exception:
             logging.exception("CosyVoice failed to load")
+    if os.getenv("STUDIO_AUDIOGEN_DIR"):
+        try:
+            from diffusers import StableAudioPipeline
+            import torch
+
+            path = Path(os.environ["STUDIO_AUDIOGEN_DIR"]).resolve(strict=True)
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            dtype = torch.float16 if device == "cuda" else torch.float32
+            pipe = StableAudioPipeline.from_pretrained(str(path), torch_dtype=dtype).to(device)
+            models["audio_gen"] = pipe
+        except Exception:
+            logging.exception("AudioGen (Stable Audio Open) failed to load")
     return models
 
 
@@ -112,6 +124,21 @@ class SpeechInference:
     def dispatch(self, engine: str, payload: dict) -> dict:
         model = self.models[engine]
         with self.lock, TemporaryDirectory() as folder:
+            if engine == "audio_gen":
+                prompt = str(payload.get("prompt", "")).strip()
+                if not prompt:
+                    raise ValueError("Prompt is required for audio generation")
+                dur = float(payload.get("duration_sec") or 5.0)
+                dur = max(2.0, min(30.0, dur))
+                audio = model(prompt, audio_end_in_s=dur, num_inference_steps=50).audios[0]
+                sr = int(getattr(model.vae, "sampling_rate", 44100))
+                mono = audio.detach().cpu().float().clamp(-1, 1).mean(dim=0)
+                out = io.BytesIO()
+                with wave.open(out, "wb") as dest:
+                    dest.setparams((1, 2, sr, 0, "NONE", "not compressed"))
+                    dest.writeframes((mono * 32767).short().numpy().tobytes())
+                return {"mode": "audio_gen_live", "mime_type": "audio/wav",
+                        "audio_base64": base64.b64encode(out.getvalue()).decode("ascii")}
             wav = Path(folder) / "source.wav"
             field = "source_media_url" if engine == "funasr" else "reference_audio_url"
             seconds = decode_media(payload.get(field, ""), wav)

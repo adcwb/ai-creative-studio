@@ -236,3 +236,263 @@ func handleRejectCopilotRun(svc *agentapp.Service) http.HandlerFunc {
 		WriteJSON(w, http.StatusOK, run)
 	}
 }
+
+// --- Copywriting Drafts, Compliance Check, Creative Templates & Workflow Runs ---
+
+func handleListCopywritingDrafts(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListCopywritingDrafts(r.Context(), subj, r.URL.Query().Get("workspace_id"))
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleCreateCopywritingDraft(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.UpsertCopywritingDraftInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		item, err := svc.CreateCopywritingDraft(r.Context(), subj, body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, item)
+	}
+}
+
+func handleUpdateCopywritingDraft(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.UpsertCopywritingDraftInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		item, err := svc.UpdateCopywritingDraft(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, item)
+	}
+}
+
+func handleDeleteCopywritingDraft(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteCopywritingDraft(r.Context(), subj, r.PathValue("id")); err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("id")})
+	}
+}
+
+func handleCopywritingComplianceCheck(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			Text string `json:"text"`
+		}
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		issues, err := svc.CheckCopywritingCompliance(r.Context(), subj, body.Text)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "passed": len(issues) == 0})
+	}
+}
+
+func handleListCreativeTemplates(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		items, err := svc.ListCreativeTemplates(r.Context(), subj, r.URL.Query().Get("workspace_id"))
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleCreateCreativeTemplate(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.CreateCreativeTemplateInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		item, err := svc.CreateCreativeTemplate(r.Context(), subj, body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, item)
+	}
+}
+
+func handleDeleteCreativeTemplate(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteCreativeTemplate(r.Context(), subj, r.PathValue("id")); err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("id")})
+	}
+}
+
+func handleListWorkflowRuns(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		limit := 30
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		items, err := svc.ListWorkflowRuns(r.Context(), subj, r.URL.Query().Get("workspace_id"), limit)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleGetWorkflowRun(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		item, err := svc.GetWorkflowRun(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, item)
+	}
+}
+
+func handleStartWorkflowRun(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.StartWorkflowRunInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		item, err := svc.StartWorkflowRun(r.Context(), subj, body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, item)
+	}
+}
+
+func handleStartBatchWorkflowRuns(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body agentapp.StartBatchWorkflowRunsInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		items, err := svc.StartBatchWorkflowRuns(r.Context(), subj, body)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, map[string]any{"items": items, "count": len(items)})
+	}
+}

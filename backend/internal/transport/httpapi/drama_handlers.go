@@ -183,6 +183,75 @@ func handleCreateDramaEpisode(svc *dramaapp.Service) http.HandlerFunc {
 	}
 }
 
+func handleUpdateDramaEpisode(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.UpdateEpisodeInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		ep, err := svc.UpdateEpisode(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, ep)
+	}
+}
+
+func handleReorderDramaShots(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.ReorderShotsInput
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		items, err := svc.ReorderShots(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleBatchGenerateDramaEpisode(svc *dramaapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireDramaService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body dramaapp.BatchGenerateInput
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		res, err := svc.BatchGenerateEpisode(r.Context(), subj, r.PathValue("id"), body)
+		if err != nil {
+			writeDramaError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusCreated, res)
+	}
+}
+
 func handleListDramaShots(svc *dramaapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireDramaService(w, svc) {

@@ -1,4 +1,4 @@
-import { request } from '../api'
+import { baseURL, request } from '../api'
 
 export type CanvasNodeType =
   | 'prompt_generator'
@@ -242,7 +242,7 @@ export async function triggerCanvasInpaintOrCutout(
   boardId: string,
   nodeId: string,
   input: {
-    mode: 'inpaint' | 'cutout'
+    mode: 'inpaint' | 'cutout' | 'upscale' | 'outpaint' | 'erase'
     prompt?: string
     mask_data?: string
     slot_code?: string
@@ -258,12 +258,43 @@ export async function triggerCanvasInpaintOrCutout(
   )
 }
 
+export async function runCanvasComfyNode(
+  boardId: string,
+  nodeId: string,
+  input: {
+    prompt?: string
+    negative_prompt?: string
+    seed?: number
+    workflow_json?: Record<string, unknown>
+    node_overrides?: Record<string, unknown>
+  },
+): Promise<{ task_id: string; slot_code?: string; node?: CanvasNode; edge?: CanvasEdge }> {
+  return request<{ task_id: string; slot_code?: string; node?: CanvasNode; edge?: CanvasEdge }>(
+    `/canvas/boards/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}/run-comfy`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+}
+
 export async function exportCanvasBoardPackage(
   boardId: string,
 ): Promise<LayeredExportPackage> {
   return request<LayeredExportPackage>(
     `/canvas/boards/${encodeURIComponent(boardId)}/export`,
   )
+}
+
+export async function exportCanvasBoardZip(boardId: string): Promise<Blob> {
+  const resp = await fetch(`${baseURL}/api/v1/canvas/boards/${encodeURIComponent(boardId)}/export?format=zip`, {
+    credentials: 'include',
+  })
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status}`)
+  }
+  return resp.blob()
 }
 
 export async function renameCanvasBoard(boardId: string, title: string): Promise<CanvasBoard> {

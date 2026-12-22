@@ -177,18 +177,19 @@ func (s *Service) CreateProject(ctx context.Context, actor iam.SubjectContext, i
 	}
 	now := time.Now().UTC()
 	p := editor.Project{
-		ID:          id,
-		WorkspaceID: wsID,
-		OwnerUserID: actor.UserID,
-		DeptID:      deptID,
-		Title:       in.Title,
-		FPS:         in.FPS,
-		Width:       in.Width,
-		Height:      in.Height,
-		Tracks:      tracks,
-		Ducking:     ducking,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:            id,
+		WorkspaceID:   wsID,
+		OwnerUserID:   actor.UserID,
+		DeptID:        deptID,
+		Title:         in.Title,
+		FPS:           in.FPS,
+		Width:         in.Width,
+		Height:        in.Height,
+		Tracks:        tracks,
+		Ducking:       ducking,
+		SubtitleStyle: in.SubtitleStyle,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 	if err := editor.ValidateProject(&p); err != nil {
 		return nil, err
@@ -227,6 +228,9 @@ func (s *Service) UpdateProject(ctx context.Context, actor iam.SubjectContext, p
 	}
 	if in.Ducking != nil {
 		p.Ducking = *in.Ducking
+	}
+	if in.SubtitleStyle != nil {
+		p.SubtitleStyle = in.SubtitleStyle
 	}
 	p.UpdatedAt = time.Now().UTC()
 	if err := editor.ValidateProject(p); err != nil {
