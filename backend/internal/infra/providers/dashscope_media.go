@@ -251,10 +251,7 @@ func GenerateMaskedImage(ctx context.Context, client *http.Client, provider cata
 }
 
 func isSupportedVideoModel(model string) bool {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	return strings.HasPrefix(lower, "wan3.0-video") ||
-		strings.HasPrefix(lower, "happywan") ||
-		strings.HasPrefix(lower, "happyhorse")
+	return IsSupportedDashScopeVideoModel(model)
 }
 
 func GenerateShotVideo(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, seconds int, firstFrame bool) (string, error) {
@@ -274,9 +271,15 @@ func GenerateShotVideoWithUsage(ctx context.Context, client *http.Client, provid
 
 func GenerateShotVideoWithUsageAndTail(ctx context.Context, client *http.Client, provider catalog.Provider, key, model string, req ImageGenRequest, opts VideoGenOptions) (*MediaGenResult, error) {
 	if !isSupportedVideoModel(model) {
-		return nil, fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 3.0 / HappyWan / HappyHorse 视频模型", model)
+		return nil, fmt.Errorf("模型 %s 未接入漫剧视频协议，请为 drama.shot_video 绑定 Wan 2.2/2.5/2.6/2.7/3.0 / HappyWan / HappyHorse 视频模型", model)
 	}
 	input := map[string]any{"prompt": req.Prompt}
+	if neg := strings.TrimSpace(req.NegativePrompt); neg != "" {
+		input["negative_prompt"] = neg
+	}
+	if audioURL := strings.TrimSpace(opts.DrivingAudioURL); audioURL != "" {
+		input["audio_url"] = audioURL
+	}
 	media := make([]map[string]string, 0, len(req.ReferenceURLs)+1)
 	if opts.FirstFrame {
 		firstURL, lastURL := resolveVideoFrames(req, opts)
@@ -299,12 +302,29 @@ func GenerateShotVideoWithUsageAndTail(ctx context.Context, client *http.Client,
 	if len(media) > 0 {
 		input["media"] = media
 	}
-	params := map[string]any{}
+	params := map[string]any{
+		"watermark": false,
+	}
 	if opts.DurationSeconds > 0 {
 		params["duration"] = opts.DurationSeconds
 	}
 	if req.AspectRatio != "" {
 		params["ratio"] = req.AspectRatio
+	}
+	if res := strings.TrimSpace(opts.Resolution); res != "" {
+		params["resolution"] = strings.ToUpper(res)
+	}
+	if st := strings.TrimSpace(opts.ShotType); st == "single" || st == "multi" {
+		params["shot_type"] = st
+	}
+	if req.Seed != nil {
+		params["seed"] = *req.Seed
+	}
+	if opts.PromptExtend != nil {
+		params["prompt_extend"] = *opts.PromptExtend
+	}
+	if opts.GenerateAudio && strings.TrimSpace(opts.DrivingAudioURL) == "" {
+		params["audio"] = true
 	}
 	out, err := dashScopeJob(ctx, client, provider, key, "services/aigc/video-generation/video-synthesis", map[string]any{
 		"model": model, "input": input, "parameters": params,

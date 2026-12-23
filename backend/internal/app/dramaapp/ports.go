@@ -215,6 +215,7 @@ type PreviousEpisodeSummary struct {
 	EndingShotTitle  string `json:"ending_shot_title,omitempty"`
 	EndingShotAction string `json:"ending_shot_action,omitempty"`
 	EndingDialogue   string `json:"ending_dialogue,omitempty"`
+	StateSummary     string `json:"state_summary,omitempty"`
 }
 
 type GenerateScriptRequest struct {
@@ -229,11 +230,12 @@ type GenerateScriptRequest struct {
 }
 
 type GeneratedScriptResult struct {
-	EpisodeTitle string               `json:"episode_title"`
-	ScriptText   string               `json:"script_text"`
-	Assets       []GeneratedAssetSpec `json:"assets"`
-	Shots        []GeneratedShotSpec  `json:"shots"`
-	EngineSource string               `json:"engine_source"`
+	EpisodeTitle        string               `json:"episode_title"`
+	ScriptText          string               `json:"script_text"`
+	EpisodeStateSummary string               `json:"episode_state_summary,omitempty"`
+	Assets              []GeneratedAssetSpec `json:"assets"`
+	Shots               []GeneratedShotSpec  `json:"shots"`
+	EngineSource        string               `json:"engine_source"`
 }
 
 type GenerateStoryboardRequest struct {

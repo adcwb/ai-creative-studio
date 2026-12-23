@@ -120,8 +120,16 @@ func GenerateOpenAIImageEdit(
 		return err
 	}
 
-	if err := writeImagePart("image", req.ReferenceURLs[0], 0); err != nil {
-		return nil, err
+	if len(req.ReferenceURLs) == 1 {
+		if err := writeImagePart("image", req.ReferenceURLs[0], 0); err != nil {
+			return nil, err
+		}
+	} else {
+		for i, ref := range req.ReferenceURLs {
+			if err := writeImagePart("image[]", ref, i); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if strings.TrimSpace(req.MaskData) != "" {
 		if err := writeImagePart("mask", req.MaskData, 0); err != nil {
@@ -254,13 +262,29 @@ func GenerateGeminiImage(
 	}
 	parts = append(parts, map[string]any{"text": promptText})
 
+	genConfig := map[string]any{
+		"responseModalities": []string{"IMAGE", "TEXT"},
+	}
+	imgConfig := map[string]any{}
+	if ar := strings.TrimSpace(req.AspectRatio); ar != "" {
+		imgConfig["aspectRatio"] = ar
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Resolution), "2k") {
+		imgConfig["imageSize"] = "2K"
+	} else if strings.EqualFold(strings.TrimSpace(req.Resolution), "4k") {
+		imgConfig["imageSize"] = "4K"
+	} else if strings.EqualFold(strings.TrimSpace(req.Resolution), "1k") {
+		imgConfig["imageSize"] = "1K"
+	}
+	if len(imgConfig) > 0 {
+		genConfig["imageConfig"] = imgConfig
+	}
+
 	payload := map[string]any{
 		"contents": []map[string]any{
 			{"role": "user", "parts": parts},
 		},
-		"generationConfig": map[string]any{
-			"responseModalities": []string{"IMAGE", "TEXT"},
-		},
+		"generationConfig": genConfig,
 	}
 
 	status, body, err := postImageJSON(ctx, client, endpoint, provider.Protocol, apiKey, payload)

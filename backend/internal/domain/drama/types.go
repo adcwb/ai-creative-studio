@@ -50,22 +50,25 @@ type Episode struct {
 	Title         string            `json:"title"`
 	ScriptText    string            `json:"script_text"`
 	Paragraphs    []ScriptParagraph `json:"paragraphs_json"`
+	StateSummary  string            `json:"state_summary,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 	UpdatedAt     time.Time         `json:"updated_at"`
 }
 
 // TenElements stores the 10 standard film/animation storyboard director controls.
 type TenElements struct {
-	ShotSize       string  `json:"shot_size"`
-	CameraAngle    string  `json:"camera_angle"`
-	CameraMovement string  `json:"camera_movement"`
-	SubjectAction  string  `json:"subject_action"`
-	Dialogue       string  `json:"dialogue"`
-	Lighting       string  `json:"lighting"`
-	Atmosphere     string  `json:"atmosphere"`
-	SoundFX        string  `json:"sound_fx"`
-	DurationSec    float64 `json:"duration_sec"`
-	AspectRatio    string  `json:"aspect_ratio"`
+	ShotSize          string  `json:"shot_size"`
+	CameraAngle       string  `json:"camera_angle"`
+	CameraMovement    string  `json:"camera_movement"`
+	SubjectAction     string  `json:"subject_action"`
+	StaticComposition string  `json:"static_composition,omitempty"`
+	MotionDirective   string  `json:"motion_directive,omitempty"`
+	Dialogue          string  `json:"dialogue"`
+	Lighting          string  `json:"lighting"`
+	Atmosphere        string  `json:"atmosphere"`
+	SoundFX           string  `json:"sound_fx"`
+	DurationSec       float64 `json:"duration_sec"`
+	AspectRatio       string  `json:"aspect_ratio"`
 }
 
 type AssetPinRef struct {

@@ -169,12 +169,23 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 %s`, p.Width, p.Height, fontName, fontSize, primary, primary, outlineColor, outline, alignment, marginV, lines.String())
 }
 
+// MasteringOptions enables zero-cost local CPU post-processing filters on rendered MP4 outputs.
+type MasteringOptions struct {
+	Deflicker bool
+	Loudnorm  bool
+}
+
 func BuildRenderPlan(p editor.Project, outputPath string) (*RenderPlan, error) {
-	return BuildTimeline(p, outputPath, nil, "burn")
+	return BuildTimelineWithOptions(p, outputPath, nil, "burn", MasteringOptions{})
 }
 
 // sourceAudio identifies videos with an actual audio stream. The worker probes each input.
 func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]bool, subtitleMode string) (*RenderPlan, error) {
+	return BuildTimelineWithOptions(p, outputPath, sourceAudio, subtitleMode, MasteringOptions{})
+}
+
+// BuildTimelineWithOptions builds an FFmpeg render plan with optional CPU-only deflicker and loudnorm mastering.
+func BuildTimelineWithOptions(p editor.Project, outputPath string, sourceAudio map[string]bool, subtitleMode string, opts MasteringOptions) (*RenderPlan, error) {
 	if err := editor.ValidateProject(&p); err != nil {
 		return nil, err
 	}
@@ -294,6 +305,9 @@ func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]b
 	}
 	ass := subtitles(p)
 	final := "format=yuv420p,blackdetect=d=0.4"
+	if opts.Deflicker {
+		final = "deflicker=mode=pm:size=5," + final
+	}
 	if subtitleMode == "off" {
 		ass = ""
 	}
@@ -305,7 +319,12 @@ func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]b
 	if len(sounds) == 0 {
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
 	} else {
-		filters = append(filters, strings.Join(sounds, "")+fmt.Sprintf("amix=inputs=%d:duration=longest:dropout_transition=0,volume=%d,silencedetect=n=-55dB:d=0.5[aout]", len(sounds), len(sounds)))
+		audioChain := fmt.Sprintf("amix=inputs=%d:duration=longest:dropout_transition=0,volume=%d", len(sounds), len(sounds))
+		if opts.Loudnorm {
+			audioChain += ",loudnorm=I=-16:TP=-1.5:LRA=11"
+		}
+		audioChain += ",silencedetect=n=-55dB:d=0.5[aout]"
+		filters = append(filters, strings.Join(sounds, "")+audioChain)
 	}
 	graph := strings.Join(filters, ";")
 	audio := "[aout]"

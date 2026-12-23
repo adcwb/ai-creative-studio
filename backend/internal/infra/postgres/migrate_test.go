@@ -20,8 +20,8 @@ func TestListMigrationsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListMigrations on embedded dir failed: %v", err)
 	}
-	if len(list) != 18 || list[17].Version != "0018_copilot_threads.sql" || list[16].Version != "0017_production_enhancements.sql" || list[15].Version != "0016_task_outputs.sql" || list[0].Version != "0001_iam.sql" || list[7].Version != "0008_avatar.sql" || list[8].Version != "0009_assets.sql" || list[9].Version != "0010_v2_completion_batch1.sql" || list[10].Version != "0011_studio_v2_audit_fixes.sql" || list[11].Version != "0012_image_director_skills.sql" || list[12].Version != "0013_douyin_integration.sql" || list[13].Version != "0014_connector_hub.sql" || list[14].Version != "0015_studio_autopilot_skill.sql" {
-		t.Fatalf("expected 18 migrations, got %d", len(list))
+	if len(list) != 19 || list[18].Version != "0019_universal_director_skills.sql" || list[17].Version != "0018_copilot_threads.sql" || list[16].Version != "0017_production_enhancements.sql" || list[15].Version != "0016_task_outputs.sql" || list[0].Version != "0001_iam.sql" || list[7].Version != "0008_avatar.sql" || list[8].Version != "0009_assets.sql" || list[9].Version != "0010_v2_completion_batch1.sql" || list[10].Version != "0011_studio_v2_audit_fixes.sql" || list[11].Version != "0012_image_director_skills.sql" || list[12].Version != "0013_douyin_integration.sql" || list[13].Version != "0014_connector_hub.sql" || list[14].Version != "0015_studio_autopilot_skill.sql" {
+		t.Fatalf("expected 19 migrations, got %d", len(list))
 	}
 }
 

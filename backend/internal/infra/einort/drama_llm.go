@@ -59,13 +59,21 @@ func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.
 				if strings.TrimSpace(pe.EndingShotAction) != "" || strings.TrimSpace(pe.EndingDialogue) != "" {
 					line += fmt.Sprintf("（本集结尾镜头「%s」：%s；尾句对白：%s）", pe.EndingShotTitle, pe.EndingShotAction, pe.EndingDialogue)
 				}
+				if strings.TrimSpace(pe.StateSummary) != "" {
+					line += fmt.Sprintf("（状态快照：%s）", strings.TrimSpace(pe.StateSummary))
+				}
 				lines = append(lines, line)
 			}
 			prevHint = "\n前情提要与上集结尾承接（强制剧情与视觉连贯——本集第1镜必须直接从上一集结尾画面、地点、人物状态与悬念顺接，禁止跳跃式重开；集内相邻镜头也必须保持服装、光影与动作因果连贯）：\n" + strings.Join(lines, "\n")
 		}
 		prompt := fmt.Sprintf(
-			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，共生成 %d 个分镜镜头。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容视频生成模型）。输出严格 JSON（不加 markdown 代码块）：\n"+
-				`{"episode_title":"第1集 ...","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`+existingHint+prevHint,
+			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，共生成 %d 个分镜镜头。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容主流视频生成模型）。\n"+
+				"核心分镜质量要求（静动解耦与轴线规范）：\n"+
+				"1. `static_composition` 仅供文生图/关键帧使用：只写定格瞬间的静态构图、人物左/右空间站位、视线朝向（遵守180°对话轴线原则）、表情定格、景深与焦段，严禁出现连续时间动词（如“转身跑过去再回头”）。\n"+
+				"2. `motion_directive` 仅供图生视频使用：只写 5-10 秒内单一物理动作轨迹、微表情变化、环境微动态（风/雨/光影）与镜头运动矢量，单镜不超过 1 个主动作转折。\n"+
+				"3. `subject_action` 保留简洁汇总描述用于兼容展示；`episode_state_summary` 用不超过 60 字概括本集结束时的角色服装变化、伤痕、持有道具与所处地点。\n"+
+				"输出严格 JSON（不加 markdown 代码块）：\n"+
+				`{"episode_title":"第1集 ...","episode_state_summary":"<=60字状态快照","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"简洁动作摘要","static_composition":"纯静态关键帧构图与站位","motion_directive":"纯时序运镜与单一物理动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`+existingHint+prevHint,
 			req.SeriesTitle, req.WorldSetting, req.StyleGuide, req.Genre, req.SceneIdea, targetShots,
 		)
 		raw, err := g.callJSONCompletion(ctx, slot, prompt)
@@ -106,8 +114,9 @@ func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req drama
 	if slot := g.resolveLiveSlot(ctx, "drama.storyboard_director"); slot != nil {
 		paraBytes, _ := json.Marshal(req.Paragraphs)
 		prompt := fmt.Sprintf(
-			"你是漫剧分镜导演。将系列《%s》分集《%s》的剧本段落 %s 拆解为逐镜十要素分镜数组。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容视频生成模型）。相邻镜头必须保持服装、光影、空间方位与动作因果连贯（尾帧与下一镜首帧自然承接）。输出严格 JSON："+
-				`{"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`,
+			"你是漫剧分镜导演。将系列《%s》分集《%s》的剧本段落 %s 拆解为逐镜分镜数组。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容主流视频生成模型）。相邻镜头必须保持服装、光影、空间方位（180°对话轴线）与动作因果连贯。\n"+
+				"请严格做到静动解耦：`static_composition` 只写定格瞬间的构图、人物左右站位、视线与景深（禁止连续动作词）；`motion_directive` 只写 5-10 秒内单一物理动作轨迹与镜头运动；`subject_action` 保留简短汇总。输出严格 JSON："+
+				`{"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"简洁动作摘要","static_composition":"纯静态关键帧构图与站位","motion_directive":"纯时序运镜与单一物理动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`,
 			req.SeriesTitle, req.Episode.Title, string(paraBytes),
 		)
 		raw, err := g.callJSONCompletion(ctx, slot, prompt)
@@ -272,16 +281,18 @@ func buildStructuredStoryboardFallback(paragraphs []drama.ScriptParagraph) *dram
 			ParagraphIndex: i,
 			Title:          fmt.Sprintf("分镜 %d", i+1),
 			TenElements: drama.TenElements{
-				ShotSize:       sizes[i%len(sizes)],
-				CameraAngle:    "平视",
-				CameraMovement: moves[i%len(moves)],
-				SubjectAction:  p.Text,
-				Dialogue:       p.Text,
-				Lighting:       "柔和侧逆光",
-				Atmosphere:     "沉浸质感",
-				SoundFX:        "环境氛围音",
-				DurationSec:    4,
-				AspectRatio:    "16:9",
+				ShotSize:          sizes[i%len(sizes)],
+				CameraAngle:       "平视",
+				CameraMovement:    moves[i%len(moves)],
+				SubjectAction:     p.Text,
+				StaticComposition: fmt.Sprintf("%s，%s，人物位于画面视觉焦点，姿态自然定格，眼神清晰，纯净单幅构图", sizes[i%len(sizes)], p.Text),
+				MotionDirective:   fmt.Sprintf("%s，人物伴随自然呼吸与微表情变化，环境光影轻微流动", moves[i%len(moves)]),
+				Dialogue:          p.Text,
+				Lighting:          "柔和侧逆光",
+				Atmosphere:        "沉浸质感",
+				SoundFX:           "环境氛围音",
+				DurationSec:       4,
+				AspectRatio:       "16:9",
 			},
 		})
 	}

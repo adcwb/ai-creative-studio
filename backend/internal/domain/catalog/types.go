@@ -112,18 +112,22 @@ type Model struct {
 
 // CapabilitySpec defines strict JSON-schema-validated physical limits for a model modality.
 type CapabilitySpec struct {
-	Modality               Modality `json:"modality"`
-	AspectRatios           []string `json:"aspectRatios,omitempty"`
-	Resolutions            []string `json:"resolutions,omitempty"`
-	Durations              []int    `json:"durations,omitempty"`
-	MaxReferenceImages     int      `json:"maxReferenceImages,omitempty"`
-	SupportsInpaintMask    bool     `json:"supportsInpaintMask,omitempty"`
-	SupportsFirstLastFrame bool     `json:"supportsFirstLastFrame,omitempty"`
-	SupportsStreaming      bool     `json:"supportsStreaming,omitempty"`
-	SupportsToolCalling    bool     `json:"supportsToolCalling,omitempty"`
-	MaxPromptChars         int      `json:"maxPromptChars,omitempty"`
-	BrandIcon              string   `json:"brandIcon,omitempty"`
-	RequiredEngine         string   `json:"requiredEngine,omitempty"`
+	Modality                 Modality `json:"modality"`
+	AspectRatios             []string `json:"aspectRatios,omitempty"`
+	Resolutions              []string `json:"resolutions,omitempty"`
+	Durations                []int    `json:"durations,omitempty"`
+	MaxReferenceImages       int      `json:"maxReferenceImages,omitempty"`
+	SupportsInpaintMask      bool     `json:"supportsInpaintMask,omitempty"`
+	SupportsFirstLastFrame   bool     `json:"supportsFirstLastFrame,omitempty"`
+	SupportsMultiSubjectRef  bool     `json:"supportsMultiSubjectRef,omitempty"`
+	SupportsAudioDrivenVideo bool     `json:"supportsAudioDrivenVideo,omitempty"`
+	SupportsNativeVideoAudio bool     `json:"supportsNativeVideoAudio,omitempty"`
+	SupportsNegativePrompt   bool     `json:"supportsNegativePrompt,omitempty"`
+	SupportsStreaming        bool     `json:"supportsStreaming,omitempty"`
+	SupportsToolCalling      bool     `json:"supportsToolCalling,omitempty"`
+	MaxPromptChars           int      `json:"maxPromptChars,omitempty"`
+	BrandIcon                string   `json:"brandIcon,omitempty"`
+	RequiredEngine           string   `json:"requiredEngine,omitempty"`
 }
 
 // ModelCapability represents one concrete modality entry under an AI model.

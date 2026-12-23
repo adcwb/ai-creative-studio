@@ -615,14 +615,8 @@ func buildLiveTaskExecutorWithAllDeps(
 		mod := execSlot.Capability.Modality
 		isVideoTask := mod == catalog.ModalityVideoGeneration || slotLooksLikeVideo
 		if isVideoTask {
-			lowerVideoModel := strings.ToLower(strings.TrimSpace(execSlot.Model.ModelCode))
-			proto := execSlot.Provider.Protocol
-			supportedProto := proto == catalog.ProtocolKlingVideo || proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolArkVisual
-			supportedDashScope := strings.HasPrefix(lowerVideoModel, "wan3.0-video") ||
-				strings.HasPrefix(lowerVideoModel, "happywan") ||
-				strings.HasPrefix(lowerVideoModel, "happyhorse")
-			if !supportedProto && !supportedDashScope {
-				return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 3.0 / HappyWan / HappyHorse / 可灵 / MiniMax / 火山方舟 视频模型")
+			if !providers.IsSupportedVideoExecution(execSlot.Provider, execSlot.Model.ModelCode) {
+				return nil, 1, errors.New("当前 Worker 尚未接入该视频模型，请绑定 Wan 2.2/2.5/2.6/2.7/3.0 / HappyWan / HappyHorse / 可灵 / MiniMax / 火山方舟 / ComfyUI 视频模型")
 			}
 		}
 		var isImageTask bool
@@ -724,10 +718,30 @@ func buildLiveTaskExecutorWithAllDeps(
 						lastFrameURL = resolvedLast
 					}
 				}
+				drivingAudioURL, _ := extra["driving_audio_url"].(string)
+				if strings.TrimSpace(drivingAudioURL) != "" {
+					if resolvedAudio, aErr := speechSource(ctx, httpClient, blobStore, drivingAudioURL); aErr == nil {
+						drivingAudioURL = resolvedAudio
+					} else {
+						drivingAudioURL = ""
+					}
+				}
+				generateAudio, _ := extra["generate_audio"].(bool)
+				resolutionStr, _ := params["resolution"].(string)
+				if strings.TrimSpace(resolutionStr) == "" {
+					resolutionStr, _ = extra["resolution"].(string)
+				}
+				shotTypeStr, _ := extra["shot_type"].(string)
 				vOpts := providers.VideoGenOptions{
-					DurationSeconds: int(seconds),
-					FirstFrame:      firstFrame,
-					LastFrameURL:    lastFrameURL,
+					DurationSeconds:   int(seconds),
+					FirstFrame:        firstFrame,
+					LastFrameURL:      lastFrameURL,
+					ReferenceBindings: req.ReferenceBindings,
+					DrivingAudioURL:   drivingAudioURL,
+					GenerateAudio:     generateAudio,
+					Resolution:        strings.TrimSpace(resolutionStr),
+					ShotType:          strings.TrimSpace(shotTypeStr),
+					PromptExtend:      req.PromptExtend,
 				}
 				mediaRes, err = providers.GenerateProviderVideo(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req, vOpts)
 				if err != nil {
@@ -1113,6 +1127,26 @@ func extractImageRequestFromPayload(payload map[string]any) providers.ImageGenRe
 		case int:
 			v := int64(s)
 			req.Seed = &v
+		}
+		if pe, ok := extra["prompt_extend"].(bool); ok {
+			req.PromptExtend = &pe
+		}
+		if rawBindings, ok := extra["reference_bindings"].([]any); ok {
+			for _, item := range rawBindings {
+				if m, ok := item.(map[string]any); ok {
+					u, _ := m["url"].(string)
+					if strings.TrimSpace(u) == "" {
+						continue
+					}
+					role, _ := m["role"].(string)
+					name, _ := m["name"].(string)
+					req.ReferenceBindings = append(req.ReferenceBindings, providers.ReferenceBinding{
+						Role: strings.TrimSpace(role),
+						Name: strings.TrimSpace(name),
+						URL:  strings.TrimSpace(u),
+					})
+				}
+			}
 		}
 		if refs, ok := extra["reference_urls"].([]any); ok {
 			for _, item := range refs {

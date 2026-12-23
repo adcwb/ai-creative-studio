@@ -106,6 +106,17 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 	if !strings.Contains(imgPlan.FilterComplex, "zoompan=") {
 		t.Fatalf("expected Ken Burns zoompan filter for still image clip, got %s", imgPlan.FilterComplex)
 	}
+
+	masterPlan, err := BuildTimelineWithOptions(proj, "/tmp/master.mp4", nil, "burn", MasteringOptions{
+		Deflicker: true,
+		Loudnorm:  true,
+	})
+	if err != nil {
+		t.Fatalf("BuildTimelineWithOptions failed: %v", err)
+	}
+	if !strings.Contains(masterPlan.FilterComplex, "deflicker=mode=pm:size=5") || !strings.Contains(masterPlan.FilterComplex, "loudnorm=I=-16:TP=-1.5:LRA=11") {
+		t.Fatalf("expected mastering filters in graph, got %s", masterPlan.FilterComplex)
+	}
 }
 
 func TestRenderActualTimeline(t *testing.T) {

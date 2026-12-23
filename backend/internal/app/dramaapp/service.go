@@ -3,6 +3,7 @@ package dramaapp
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"sort"
 	"strings"
@@ -911,13 +912,19 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		assetByID[a.ID] = a
 	}
 	refURLs := make([]string, 0)
+	refBindings := make([]map[string]any, 0)
 	seenAssetIDs := make(map[string]bool, len(sh.PinnedAssets))
 	seenRefURLs := make(map[string]bool)
-	appendRef := func(raw string) {
+	appendRef := func(raw, role, name string) {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" && !seenRefURLs[trimmed] {
 			seenRefURLs[trimmed] = true
 			refURLs = append(refURLs, trimmed)
+			refBindings = append(refBindings, map[string]any{
+				"role": role,
+				"name": strings.TrimSpace(name),
+				"url":  trimmed,
+			})
 		}
 	}
 	for _, pin := range sh.PinnedAssets {
@@ -928,21 +935,24 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		if a, ok := assetByID[pin.AssetID]; ok {
 			if len(a.RefImageURLs) > 0 {
 				for _, u := range a.RefImageURLs {
-					appendRef(u)
+					appendRef(u, string(a.Kind), a.Name)
 				}
 			} else if normalizedKind == "image" && a.Kind == drama.AssetCharacter && len(refURLs) < 3 {
 				if fallbackCharRef := s.findCharacterSeriesFallbackRef(ctx, ep.SeriesID, a.ID); fallbackCharRef != "" {
-					appendRef(fallbackCharRef)
+					appendRef(fallbackCharRef, string(a.Kind), a.Name)
 				}
 			}
 		}
 	}
 
+	subjectRefURLs := append([]string(nil), refURLs...)
+	subjectRefBindings := append([]map[string]any(nil), refBindings...)
+
 	anchorRefURL, anchorTitle, anchorAction, anchorFromPrevEp := "", "", "", false
 	if normalizedKind == "image" || normalizedKind == "video" {
 		anchorRefURL, anchorTitle, anchorAction, anchorFromPrevEp = s.findPreviousContinuityAnchor(ctx, ep.SeriesID, ep, sh)
 		if normalizedKind == "image" && anchorRefURL != "" && len(refURLs) < 3 {
-			appendRef(anchorRefURL)
+			appendRef(anchorRefURL, "anchor", anchorTitle)
 		}
 	}
 
@@ -958,6 +968,59 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		aspect := sh.TenElements.AspectRatio
 		seconds := 0
 		var prompt string
+		var hasVideoFirstFrame bool
+		if normalizedKind == "video" {
+			seconds = max(2, int(math.Ceil(ten.DurationSec)))
+			extra["min_duration_seconds"] = seconds
+			var fallbackImg string
+			for _, cand := range sh.Candidates {
+				if cand.Kind != "image" || cand.Status != "succeeded" || strings.TrimSpace(cand.MediaURL) == "" {
+					continue
+				}
+				if cand.ID == sh.SelectedCandidateID {
+					refURLs = []string{cand.MediaURL}
+					extra["first_frame"] = true
+					hasVideoFirstFrame = true
+					break
+				}
+				fallbackImg = cand.MediaURL
+			}
+			if !hasVideoFirstFrame && fallbackImg != "" {
+				refURLs = []string{fallbackImg}
+				extra["first_frame"] = true
+				hasVideoFirstFrame = true
+			}
+			if !hasVideoFirstFrame && anchorRefURL != "" {
+				refURLs = []string{anchorRefURL}
+				extra["first_frame"] = true
+				hasVideoFirstFrame = true
+			}
+			if len(subjectRefURLs) > 0 {
+				extra["subject_ref_urls"] = subjectRefURLs
+			}
+			if len(subjectRefBindings) > 0 {
+				extra["reference_bindings"] = subjectRefBindings
+			}
+			// Auto-wire existing succeeded TTS audio for audio-driven lip-sync models.
+			var drivingAudioURL string
+			for i := len(sh.Candidates) - 1; i >= 0; i-- {
+				c := sh.Candidates[i]
+				if c.Kind == "audio" && c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+					drivingAudioURL = strings.TrimSpace(c.MediaURL)
+					break
+				}
+			}
+			if drivingAudioURL != "" {
+				extra["driving_audio_url"] = drivingAudioURL
+			} else if strings.TrimSpace(ten.SoundFX) != "" {
+				extra["generate_audio"] = true
+			}
+			if hasVideoFirstFrame {
+				h := fnv.New64a()
+				_, _ = h.Write([]byte(ser.ID + ":" + sh.ID))
+				extra["seed"] = int64(h.Sum64() & 0x7fffffff)
+			}
+		}
 		if normalizedKind == "audio" {
 			prompt, aspect, refURLs = strings.TrimSpace(ten.Dialogue), "", nil
 			for _, pin := range sh.PinnedAssets {
@@ -966,8 +1029,32 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 					break
 				}
 			}
+		} else if normalizedKind == "video" && hasVideoFirstFrame {
+			// Subtraction I2V prompt: keep camera vector, single motion directive, and subtle atmosphere;
+			// avoid repeating verbose world setting or static three-view descriptions that cause boiling.
+			parts := make([]string, 0, 6)
+			appendLabeled := func(label, val string) {
+				if trimmed := strings.TrimSpace(val); trimmed != "" {
+					parts = append(parts, label+"："+trimmed)
+				}
+			}
+			appendLabeled("运镜", ten.CameraMovement)
+			motionText := strings.TrimSpace(ten.MotionDirective)
+			if motionText == "" {
+				motionText = strings.TrimSpace(ten.SubjectAction)
+			}
+			appendLabeled("动态变化", motionText)
+			appendLabeled("光影氛围", strings.Trim(strings.TrimSpace(ten.Lighting)+"，"+strings.TrimSpace(ten.Atmosphere), "，"))
+			if anchorAction != "" {
+				parts = append(parts, fmt.Sprintf("承接上一镜头结尾动作与氛围：%s", trimTitle(anchorAction, 80)))
+			}
+			if len(parts) == 0 {
+				parts = append(parts, "画面自然流动，主体微动与光影延续")
+			}
+			prompt = strings.Join(parts, "；") + "。"
+			extra["prompt_extend"] = false
 		} else {
-			parts := make([]string, 0, 10)
+			parts := make([]string, 0, 12)
 			appendLabeled := func(label, val string) {
 				if trimmed := strings.TrimSpace(val); trimmed != "" {
 					parts = append(parts, label+"："+trimmed)
@@ -980,7 +1067,13 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 			if normalizedKind == "video" {
 				appendLabeled("运镜", ten.CameraMovement)
 			}
-			appendLabeled("主体与动作", ten.SubjectAction)
+			visualAction := strings.TrimSpace(ten.SubjectAction)
+			if normalizedKind == "image" && strings.TrimSpace(ten.StaticComposition) != "" {
+				visualAction = strings.TrimSpace(ten.StaticComposition)
+			} else if normalizedKind == "video" && strings.TrimSpace(ten.MotionDirective) != "" {
+				visualAction = strings.TrimSpace(ten.MotionDirective)
+			}
+			appendLabeled("主体与构图", visualAction)
 			appendLabeled("光影", ten.Lighting)
 			appendLabeled("氛围", ten.Atmosphere)
 			seenPromptAssets := make(map[string]bool, len(sh.PinnedAssets))
@@ -1008,34 +1101,18 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 					}
 				}
 				parts = append(parts, "单帧电影画面，纯净构图，无文字、无水印、无三视图、无分格边框，画面中各角色外形服饰严格区分，禁止同一人物重复出现或分身")
+				extra["negative_prompt"] = "文字水印, 字幕, 签名, 三视图拼图, 漫画分格边框, 多余手指, 肢体扭曲, 面部崩坏, 双头分身, 动态模糊, 低分辨率"
+				extra["prompt_extend"] = false
+				h := fnv.New64a()
+				_, _ = h.Write([]byte(ser.ID + ":" + sh.ID))
+				extra["seed"] = int64(h.Sum64() & 0x7fffffff)
+				if len(refBindings) > 0 {
+					extra["reference_bindings"] = refBindings
+				}
 			} else if normalizedKind == "video" && anchorAction != "" {
 				parts = append(parts, fmt.Sprintf("承接上一镜头结尾动作与氛围：%s", trimTitle(anchorAction, 80)))
 			}
 			prompt = strings.Join(parts, "；") + "。"
-		}
-		if normalizedKind == "video" {
-			seconds = max(2, int(math.Ceil(ten.DurationSec)))
-			extra["min_duration_seconds"] = seconds
-			var fallbackImg string
-			for _, cand := range sh.Candidates {
-				if cand.Kind != "image" || cand.Status != "succeeded" || strings.TrimSpace(cand.MediaURL) == "" {
-					continue
-				}
-				if cand.ID == sh.SelectedCandidateID {
-					refURLs = []string{cand.MediaURL}
-					extra["first_frame"] = true
-					break
-				}
-				fallbackImg = cand.MediaURL
-			}
-			if _, hasFirst := extra["first_frame"]; !hasFirst && fallbackImg != "" {
-				refURLs = []string{fallbackImg}
-				extra["first_frame"] = true
-			}
-			if _, hasFirst := extra["first_frame"]; !hasFirst && anchorRefURL != "" {
-				refURLs = []string{anchorRefURL}
-				extra["first_frame"] = true
-			}
 		}
 		if len(refURLs) > 0 {
 			extra["reference_urls"] = refURLs
@@ -1582,6 +1659,7 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 			EpisodeNumber: pe.EpisodeNumber,
 			Title:         pe.Title,
 			ScriptSummary: trimTitle(strings.ReplaceAll(pe.ScriptText, "\n", " "), 220),
+			StateSummary:  strings.TrimSpace(pe.StateSummary),
 		}
 		if peShots, sErr := s.store.ListShots(ctx, pe.ID); sErr == nil && len(peShots) > 0 {
 			last := peShots[0]

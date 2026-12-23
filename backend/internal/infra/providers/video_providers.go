@@ -16,15 +16,22 @@ import (
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/netguard"
 )
 
-// VideoGenOptions carries extended video conditioning parameters across cloud video providers.
+// VideoGenOptions carries extended video conditioning parameters across cloud and local video providers.
 type VideoGenOptions struct {
-	DurationSeconds int
-	FirstFrame      bool
-	LastFrameURL    string
+	DurationSeconds   int
+	FirstFrame        bool
+	LastFrameURL      string
+	ReferenceBindings []ReferenceBinding
+	DrivingAudioURL   string
+	GenerateAudio     bool
+	Resolution        string
+	ShotType          string // single | multi
+	PromptExtend      *bool
+	WorkflowJSON      map[string]any
 }
 
 // GenerateProviderVideo routes video generation requests across Kling, MiniMax, Volcengine Ark,
-// and DashScope (Wan/HappyWan/HappyHorse) with first+last frame support.
+// ComfyUI HTTP workflows, and DashScope (Wan 2.x/3.0, HappyWan, HappyHorse) with first+last frame and multi-ref support.
 func GenerateProviderVideo(
 	ctx context.Context,
 	client *http.Client,
@@ -37,6 +44,7 @@ func GenerateProviderVideo(
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
+	req = CompileVideoPromptDialect(provider.Protocol, modelCode, req, opts)
 	switch provider.Protocol {
 	case catalog.ProtocolKlingVideo:
 		return generateKlingVideo(ctx, client, provider, apiKey, modelCode, req, opts)
@@ -44,6 +52,21 @@ func GenerateProviderVideo(
 		return generateMinimaxVideo(ctx, client, provider, apiKey, modelCode, req, opts)
 	case catalog.ProtocolArkVisual:
 		return generateArkVideo(ctx, client, provider, apiKey, modelCode, req, opts)
+	case catalog.ProtocolComfyUIHTTP:
+		firstURL, lastURL := resolveVideoFrames(req, opts)
+		res, err := ExecuteComfyUIMediaWorkflow(ctx, client, provider, apiKey, opts.WorkflowJSON, ComfyUIParams{
+			Prompt:         req.Prompt,
+			NegativePrompt: req.NegativePrompt,
+			Seed:           req.Seed,
+			ReferenceURLs:  req.ReferenceURLs,
+			FirstFrameURL:  firstURL,
+			LastFrameURL:   lastURL,
+			AudioURL:       opts.DrivingAudioURL,
+		}, true)
+		if err != nil {
+			return nil, err
+		}
+		return &MediaGenResult{MediaURL: res.MediaURL}, nil
 	default:
 		return GenerateShotVideoWithUsageAndTail(ctx, client, provider, apiKey, modelCode, req, opts)
 	}
@@ -130,6 +153,15 @@ func generateKlingVideo(
 		if lastURL != "" {
 			payload["image_tail"] = lastURL
 		}
+	} else if len(req.ReferenceURLs) > 1 {
+		subPath = "/videos/multi-image2video"
+		imageList := make([]map[string]string, 0, len(req.ReferenceURLs))
+		for _, ref := range req.ReferenceURLs {
+			if trimmed := strings.TrimSpace(ref); trimmed != "" {
+				imageList = append(imageList, map[string]string{"image": trimmed})
+			}
+		}
+		payload["image_list"] = imageList
 	}
 	submitURL := base + subPath
 	status, body, err := doJSONProviderCall(ctx, client, http.MethodPost, submitURL, provider.Protocol, apiKey, payload)
@@ -305,6 +337,12 @@ func generateArkVideo(
 	}
 	if opts.DurationSeconds > 0 {
 		promptText += fmt.Sprintf(" --duration %d", opts.DurationSeconds)
+	}
+	if res := strings.TrimSpace(opts.Resolution); res != "" {
+		promptText += " --resolution " + strings.ToLower(res)
+	}
+	if req.Seed != nil {
+		promptText += fmt.Sprintf(" --seed %d", *req.Seed)
 	}
 	content := []map[string]any{
 		{"type": "text", "text": promptText},

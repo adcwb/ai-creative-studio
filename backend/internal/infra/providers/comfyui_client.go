@@ -23,11 +23,21 @@ type ComfyUIParams struct {
 	NegativePrompt string
 	Seed           *int64
 	ReferenceURLs  []string
+	FirstFrameURL  string
+	LastFrameURL   string
+	AudioURL       string
 	Extra          map[string]any
 }
 
+// ComfyUIMediaResult carries either an image or video output retrieved from ComfyUI /history & /view.
+type ComfyUIMediaResult struct {
+	MediaURL  string
+	MediaKind string // image | video
+	Mode      string
+}
+
 // ExecuteComfyUIWorkflow submits a ComfyUI API workflow graph to {base}/prompt,
-// polls {base}/history/{prompt_id}, downloads the first generated image from {base}/view,
+// polls {base}/history/{prompt_id}, downloads the generated image from {base}/view,
 // and returns it as a base64 data URI inside ImageGenResult.
 func ExecuteComfyUIWorkflow(
 	ctx context.Context,
@@ -37,6 +47,27 @@ func ExecuteComfyUIWorkflow(
 	workflowJSON map[string]any,
 	params ComfyUIParams,
 ) (*ImageGenResult, error) {
+	res, err := ExecuteComfyUIMediaWorkflow(ctx, client, provider, apiKey, workflowJSON, params, false)
+	if err != nil {
+		return nil, err
+	}
+	return &ImageGenResult{
+		MediaURL: res.MediaURL,
+		Mode:     res.Mode,
+	}, nil
+}
+
+// ExecuteComfyUIMediaWorkflow executes a ComfyUI API workflow graph supporting both image and video outputs
+// (videos / gifs / images) plus universal placeholder injection ($PROMPT, $FIRST_FRAME, $LAST_FRAME, $REF_N, $AUDIO_URL).
+func ExecuteComfyUIMediaWorkflow(
+	ctx context.Context,
+	client *http.Client,
+	provider catalog.Provider,
+	apiKey string,
+	workflowJSON map[string]any,
+	params ComfyUIParams,
+	expectVideo bool,
+) (*ComfyUIMediaResult, error) {
 	base := normalizeProviderBaseURL(provider.BaseURL)
 	if base == "" {
 		return nil, errors.New("comfyui base_url empty")
@@ -103,7 +134,7 @@ func ExecuteComfyUIWorkflow(
 
 	historyURL := base + "/history/" + url.PathEscape(promptID)
 	for {
-		filename, subfolder, imgType, statusErr, done, err := pollComfyUIHistory(pollCtx, client, provider.Protocol, apiKey, historyURL, promptID)
+		filename, subfolder, imgType, mediaKind, statusErr, done, err := pollComfyUIHistoryMedia(pollCtx, client, provider.Protocol, apiKey, historyURL, promptID, expectVideo)
 		if err != nil {
 			return nil, err
 		}
@@ -122,6 +153,13 @@ func ExecuteComfyUIWorkflow(
 			viewURL := base + "/view?" + q.Encode()
 			if err := netguard.ValidateOutboundEndpoint(viewURL); err != nil {
 				return nil, err
+			}
+			if mediaKind == "video" {
+				return &ComfyUIMediaResult{
+					MediaURL:  viewURL,
+					MediaKind: "video",
+					Mode:      "live_comfyui_video_workflow",
+				}, nil
 			}
 			vReq, err := http.NewRequestWithContext(pollCtx, http.MethodGet, viewURL, nil)
 			if err != nil {
@@ -144,9 +182,10 @@ func ExecuteComfyUIWorkflow(
 			if ct == "" || ct == "application/octet-stream" {
 				ct = http.DetectContentType(imgBytes)
 			}
-			return &ImageGenResult{
-				MediaURL: "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(imgBytes),
-				Mode:     "live_comfyui_workflow",
+			return &ComfyUIMediaResult{
+				MediaURL:  "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(imgBytes),
+				MediaKind: "image",
+				Mode:      "live_comfyui_workflow",
 			}, nil
 		}
 		select {
@@ -157,26 +196,32 @@ func ExecuteComfyUIWorkflow(
 	}
 }
 
-func pollComfyUIHistory(ctx context.Context, client *http.Client, proto catalog.Protocol, apiKey, historyURL, promptID string) (filename, subfolder, imgType, execErr string, done bool, err error) {
+type comfyOutputFile struct {
+	Filename  string `json:"filename"`
+	Subfolder string `json:"subfolder"`
+	Type      string `json:"type"`
+}
+
+func pollComfyUIHistoryMedia(ctx context.Context, client *http.Client, proto catalog.Protocol, apiKey, historyURL, promptID string, expectVideo bool) (filename, subfolder, imgType, mediaKind, execErr string, done bool, err error) {
 	if err = netguard.ValidateOutboundEndpoint(historyURL); err != nil {
-		return "", "", "", "", false, err
+		return "", "", "", "", "", false, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, historyURL, nil)
 	if err != nil {
-		return "", "", "", "", false, err
+		return "", "", "", "", "", false, err
 	}
 	applyProviderAuthHeaders(req, proto, apiKey)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", "", "", false, err
+		return "", "", "", "", "", false, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	_ = resp.Body.Close()
 	if err != nil {
-		return "", "", "", "", false, err
+		return "", "", "", "", "", false, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", "", "", false, nil
+		return "", "", "", "", "", false, nil
 	}
 	var root map[string]struct {
 		Status struct {
@@ -184,33 +229,111 @@ func pollComfyUIHistory(ctx context.Context, client *http.Client, proto catalog.
 			Completed bool   `json:"completed"`
 		} `json:"status"`
 		Outputs map[string]struct {
-			Images []struct {
-				Filename  string `json:"filename"`
-				Subfolder string `json:"subfolder"`
-				Type      string `json:"type"`
-			} `json:"images"`
+			Videos []comfyOutputFile `json:"videos"`
+			Gifs   []comfyOutputFile `json:"gifs"`
+			Images []comfyOutputFile `json:"images"`
 		} `json:"outputs"`
 	}
 	if json.Unmarshal(body, &root) != nil {
-		return "", "", "", "", false, nil
+		return "", "", "", "", "", false, nil
 	}
 	entry, ok := root[promptID]
 	if !ok {
-		return "", "", "", "", false, nil
+		return "", "", "", "", "", false, nil
 	}
 	if strings.EqualFold(entry.Status.StatusStr, "error") {
-		return "", "", "", "workflow failed on comfyui node", true, nil
+		return "", "", "", "", "workflow failed on comfyui node", true, nil
+	}
+	if expectVideo {
+		for _, out := range entry.Outputs {
+			for _, list := range [][]comfyOutputFile{out.Videos, out.Gifs} {
+				if len(list) > 0 && strings.TrimSpace(list[0].Filename) != "" {
+					f := list[0]
+					return f.Filename, f.Subfolder, f.Type, "video", "", true, nil
+				}
+			}
+		}
 	}
 	for _, out := range entry.Outputs {
+		if len(out.Videos) > 0 && strings.TrimSpace(out.Videos[0].Filename) != "" {
+			f := out.Videos[0]
+			return f.Filename, f.Subfolder, f.Type, "video", "", true, nil
+		}
+		if len(out.Gifs) > 0 && strings.TrimSpace(out.Gifs[0].Filename) != "" {
+			f := out.Gifs[0]
+			return f.Filename, f.Subfolder, f.Type, "video", "", true, nil
+		}
 		if len(out.Images) > 0 && strings.TrimSpace(out.Images[0].Filename) != "" {
 			img := out.Images[0]
-			return img.Filename, img.Subfolder, img.Type, "", true, nil
+			kind := "image"
+			if isVideoFilename(img.Filename) {
+				kind = "video"
+			}
+			return img.Filename, img.Subfolder, img.Type, kind, "", true, nil
 		}
 	}
 	if entry.Status.Completed {
-		return "", "", "", "workflow completed without image outputs", true, nil
+		return "", "", "", "", "workflow completed without media outputs", true, nil
 	}
-	return "", "", "", "", false, nil
+	return "", "", "", "", "", false, nil
+}
+
+func isVideoFilename(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, ext := range []string{".mp4", ".webm", ".mov", ".mkv", ".avi", ".gif"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func substituteComfyPlaceholder(val string, params ComfyUIParams) any {
+	switch strings.TrimSpace(val) {
+	case "$PROMPT":
+		return strings.TrimSpace(params.Prompt)
+	case "$NEGATIVE_PROMPT":
+		return strings.TrimSpace(params.NegativePrompt)
+	case "$SEED":
+		if params.Seed != nil {
+			return *params.Seed
+		}
+		return val
+	case "$FIRST_FRAME":
+		if strings.TrimSpace(params.FirstFrameURL) != "" {
+			return strings.TrimSpace(params.FirstFrameURL)
+		}
+		if len(params.ReferenceURLs) > 0 {
+			return strings.TrimSpace(params.ReferenceURLs[0])
+		}
+		return ""
+	case "$LAST_FRAME":
+		return strings.TrimSpace(params.LastFrameURL)
+	case "$AUDIO_URL":
+		return strings.TrimSpace(params.AudioURL)
+	case "$REF_1":
+		if len(params.ReferenceURLs) > 0 {
+			return strings.TrimSpace(params.ReferenceURLs[0])
+		}
+		return ""
+	case "$REF_2":
+		if len(params.ReferenceURLs) > 1 {
+			return strings.TrimSpace(params.ReferenceURLs[1])
+		}
+		return ""
+	case "$REF_3":
+		if len(params.ReferenceURLs) > 2 {
+			return strings.TrimSpace(params.ReferenceURLs[2])
+		}
+		return ""
+	case "$REF_4":
+		if len(params.ReferenceURLs) > 3 {
+			return strings.TrimSpace(params.ReferenceURLs[3])
+		}
+		return ""
+	default:
+		return val
+	}
 }
 
 func applyComfyUIParams(src map[string]any, params ComfyUIParams) map[string]any {
@@ -223,6 +346,25 @@ func applyComfyUIParams(src map[string]any, params ComfyUIParams) map[string]any
 		return src
 	}
 	positiveInjected := false
+	hasPlaceholderPrompt := false
+	for _, v := range cloned {
+		node, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		inputs, ok := node["inputs"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for k, fv := range inputs {
+			if s, ok := fv.(string); ok && strings.HasPrefix(strings.TrimSpace(s), "$") {
+				if strings.TrimSpace(s) == "$PROMPT" {
+					hasPlaceholderPrompt = true
+				}
+				inputs[k] = substituteComfyPlaceholder(s, params)
+			}
+		}
+	}
 	for _, v := range cloned {
 		node, ok := v.(map[string]any)
 		if !ok {
@@ -235,11 +377,13 @@ func applyComfyUIParams(src map[string]any, params ComfyUIParams) map[string]any
 		}
 		switch classType {
 		case "CLIPTextEncode":
-			if !positiveInjected && strings.TrimSpace(params.Prompt) != "" {
-				inputs["text"] = strings.TrimSpace(params.Prompt)
-				positiveInjected = true
-			} else if strings.TrimSpace(params.NegativePrompt) != "" {
-				inputs["text"] = strings.TrimSpace(params.NegativePrompt)
+			if !hasPlaceholderPrompt {
+				if !positiveInjected && strings.TrimSpace(params.Prompt) != "" {
+					inputs["text"] = strings.TrimSpace(params.Prompt)
+					positiveInjected = true
+				} else if strings.TrimSpace(params.NegativePrompt) != "" {
+					inputs["text"] = strings.TrimSpace(params.NegativePrompt)
+				}
 			}
 		case "KSampler", "KSamplerAdvanced":
 			if params.Seed != nil {

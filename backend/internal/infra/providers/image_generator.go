@@ -20,13 +20,15 @@ const maxImageResponseBytes = 16 << 20 // 16 MiB (supports base64 image payloads
 
 // ImageGenRequest carries normalized text-to-image / image-edit inputs for upstream gateways.
 type ImageGenRequest struct {
-	Prompt         string
-	NegativePrompt string
-	AspectRatio    string
-	Resolution     string
-	Seed           *int64
-	ReferenceURLs  []string
-	MaskData       string
+	Prompt            string
+	NegativePrompt    string
+	AspectRatio       string
+	Resolution        string
+	Seed              *int64
+	ReferenceURLs     []string
+	ReferenceBindings []ReferenceBinding
+	MaskData          string
+	PromptExtend      *bool
 }
 
 // ImageGenResult holds the generated media URL or data URI produced by an upstream provider.
@@ -129,6 +131,8 @@ func GenerateImage(
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	req = CompileImagePromptDialect(provider.Protocol, trimmedModel, req)
+
 	w, h := resolveImageDimensions(req.AspectRatio, req.Resolution)
 	openAIEndpoint := base + "/images/generations"
 	if err := netguard.ValidateOutboundEndpoint(openAIEndpoint); err != nil {
@@ -158,8 +162,10 @@ func GenerateImage(
 	var status int
 	var body []byte
 	var err error
-	// DashScope image editing takes image content in the multimodal API.
-	if len(req.ReferenceURLs) > 0 && shouldFallbackDashScopeMultimodal(base, trimmedModel, http.StatusBadRequest) {
+	// Route Bailian/DashScope native image models directly to multimodal-generation without a wasted 400 probe.
+	directDashScope := (IsDashScopeHost(base) && IsDashScopeNativeImageModel(trimmedModel)) ||
+		(len(req.ReferenceURLs) > 0 && shouldFallbackDashScopeMultimodal(base, trimmedModel, http.StatusBadRequest))
+	if directDashScope {
 		status = http.StatusBadRequest
 	} else if len(req.ReferenceURLs) > 0 {
 		return GenerateOpenAIImageEdit(reqCtx, client, provider, apiKey, trimmedModel, req, w, h)
@@ -190,8 +196,14 @@ func GenerateImage(
 				}
 				content = append(content, map[string]any{"text": req.Prompt})
 				params := map[string]any{
-					"size": fmt.Sprintf("%d*%d", w, h),
-					"n":    1,
+					"size":      fmt.Sprintf("%d*%d", w, h),
+					"n":         1,
+					"watermark": false,
+				}
+				if req.PromptExtend != nil {
+					params["prompt_extend"] = *req.PromptExtend
+				} else if len(req.ReferenceURLs) == 0 {
+					params["prompt_extend"] = true
 				}
 				if strings.TrimSpace(req.NegativePrompt) != "" {
 					params["negative_prompt"] = strings.TrimSpace(req.NegativePrompt)
