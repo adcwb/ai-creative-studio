@@ -211,3 +211,59 @@ func TestUnknownCloneNeverUsesPreset(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDashScopeVoiceMultimodalFallbackAndErrorPrecedence(t *testing.T) {
+	t.Run("multimodal retries Ethan and accepts audio.data base64", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Input map[string]any `json:"input"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			switch r.URL.Path {
+			case "/api/v1/services/audio/tts/SpeechSynthesizer":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"[cosyvoice:]Engine error [411]"}`))
+			case "/api/v1/services/aigc/multimodal-generation/generation":
+				if payload.Input["voice"] == "Ethan" {
+					_, _ = w.Write([]byte(`{"output":{"audio":{"data":"UklGRg=="}}}`))
+					return
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"voice not supported"}`))
+			default:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"url error, please check url"}`))
+			}
+		}))
+		defer server.Close()
+		provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+		voiceURL, err := GenerateShotVoice(context.Background(), server.Client(), provider, "fake-key", "qwen-audio-3.0-tts-plus", "雨夜观星台", "voice_corp_narrator")
+		if err != nil || voiceURL != "data:audio/wav;base64,UklGRg==" {
+			t.Fatalf("expected data:audio/wav;base64,UklGRg==, got url=%q err=%v", voiceURL, err)
+		}
+	})
+
+	t.Run("compatible speech url error never masks DashScope TTS error", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/services/audio/tts/SpeechSynthesizer":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"[cosyvoice:]Engine error [411]"}`))
+			case "/api/v1/services/aigc/multimodal-generation/generation":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"real multimodal tts error"}`))
+			case "/compatible-mode/v1/audio/speech":
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"url error, please check url"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+		provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+		_, err := GenerateShotVoice(context.Background(), server.Client(), provider, "fake-key", "qwen-audio-3.0-tts-plus", "测试", "voice_corp_narrator")
+		if err == nil || !strings.Contains(err.Error(), "real multimodal tts error") {
+			t.Fatalf("expected real multimodal error, got %v", err)
+		}
+	})
+}

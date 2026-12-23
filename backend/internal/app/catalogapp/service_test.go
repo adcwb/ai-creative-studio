@@ -605,6 +605,34 @@ func TestCatalogService_PreflightHotSwapIdempotencyAndLeaseFencing(t *testing.T)
 	if err != nil || !createdLocal || renderTask.SlotCode != "editor.render_mp4" || renderTask.CapabilityID != nil {
 		t.Fatalf("SubmitLocalTask failed: task=%+v created=%v err=%v", renderTask, createdLocal, err)
 	}
+
+	// 8) Video duration clamping against spec.Durations (14s -> 10s, 4s -> 5s)
+	vidEnabled := true
+	vidModel, _ := svc.CreateModel(ctx, admin, CreateModelInput{ProviderID: prov.ID, ModelCode: "wan3.0-video", DisplayName: "Wan 3.0 Video"})
+	vidCap, _ := svc.UpsertCapability(ctx, admin, vidModel.ID, UpsertCapabilityInput{
+		Modality: catalog.ModalityVideoGeneration,
+		Spec:     catalog.CapabilitySpec{Modality: catalog.ModalityVideoGeneration, Durations: []int{5, 10}},
+		Enabled:  &vidEnabled,
+	})
+	store.slots["drama.shot_video"] = catalog.SlotBinding{SlotCode: "drama.shot_video", Modality: catalog.ModalityVideoGeneration, PrimaryCapabilityID: &vidCap.ID}
+	_, _, clampedUp, err := svc.ValidateTaskInput(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-vid-4",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "drama.shot_video",
+		Params:         catalog.TaskRequestParams{Prompt: "shot 4s", DurationSeconds: 4, Extra: map[string]any{"min_duration_seconds": 4}},
+	})
+	if err != nil || clampedUp.DurationSeconds != 5 {
+		t.Fatalf("expected 4s to round up to 5s, got %d err=%v", clampedUp.DurationSeconds, err)
+	}
+	_, _, clampedDown, err := svc.ValidateTaskInput(ctx, designer, SubmitTaskInput{
+		IdempotencyKey: "idem-vid-14",
+		WorkspaceID:    "ws_1",
+		SlotCode:       "drama.shot_video",
+		Params:         catalog.TaskRequestParams{Prompt: "shot 14s", DurationSeconds: 14, Extra: map[string]any{"min_duration_seconds": 14}},
+	})
+	if err != nil || clampedDown.DurationSeconds != 10 {
+		t.Fatalf("expected 14s to clamp to 10s, got %d err=%v", clampedDown.DurationSeconds, err)
+	}
 }
 
 type fakeProviderProber struct {

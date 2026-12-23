@@ -785,10 +785,17 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		assetByID[a.ID] = a
 	}
 	refURLs := make([]string, 0)
+	seenAssetIDs := make(map[string]bool, len(sh.PinnedAssets))
+	seenRefURLs := make(map[string]bool)
 	for _, pin := range sh.PinnedAssets {
+		if seenAssetIDs[pin.AssetID] {
+			continue
+		}
+		seenAssetIDs[pin.AssetID] = true
 		if a, ok := assetByID[pin.AssetID]; ok {
 			for _, u := range a.RefImageURLs {
-				if trimmed := strings.TrimSpace(u); trimmed != "" {
+				if trimmed := strings.TrimSpace(u); trimmed != "" && !seenRefURLs[trimmed] {
+					seenRefURLs[trimmed] = true
 					refURLs = append(refURLs, trimmed)
 				}
 			}
@@ -832,7 +839,12 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 			appendLabeled("主体与动作", ten.SubjectAction)
 			appendLabeled("光影", ten.Lighting)
 			appendLabeled("氛围", ten.Atmosphere)
+			seenPromptAssets := make(map[string]bool, len(sh.PinnedAssets))
 			for _, pin := range sh.PinnedAssets {
+				if seenPromptAssets[pin.AssetID] {
+					continue
+				}
+				seenPromptAssets[pin.AssetID] = true
 				if a, ok := assetByID[pin.AssetID]; ok {
 					if cleanDesc := sanitizeVisualAssetDesc(a.Description); cleanDesc != "" {
 						parts = append(parts, fmt.Sprintf("%s（%s）", strings.TrimSpace(a.Name), cleanDesc))
@@ -840,7 +852,7 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 				}
 			}
 			if normalizedKind == "image" {
-				parts = append(parts, "单帧电影画面，纯净构图，无文字、无水印、无三视图、无分格边框")
+				parts = append(parts, "单帧电影画面，纯净构图，无文字、无水印、无三视图、无分格边框，画面中各角色外形服饰严格区分，禁止同一人物重复出现或分身")
 			}
 			prompt = strings.Join(parts, "；") + "。"
 		}
@@ -1362,15 +1374,30 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		return e
 	}
 
+	existingAssets, err := s.store.ListAssets(ctx, seriesID)
+	if err != nil {
+		return nil, failRun(err)
+	}
+	existingSpecs := make([]GeneratedAssetSpec, 0, len(existingAssets))
+	for _, ea := range existingAssets {
+		existingSpecs = append(existingSpecs, GeneratedAssetSpec{
+			Kind:        ea.Kind,
+			Name:        ea.Name,
+			Description: ea.Description,
+			VoiceID:     ea.VoiceID,
+		})
+	}
+
 	var generated *GeneratedScriptResult
 	if s.scriptGen != nil {
 		generated, err = s.scriptGen.GenerateScript(ctx, GenerateScriptRequest{
-			SeriesTitle:  ser.Title,
-			WorldSetting: ser.WorldSetting,
-			StyleGuide:   ser.StyleGuide,
-			SceneIdea:    idea,
-			Genre:        genre,
-			TargetShots:  targetShots,
+			SeriesTitle:    ser.Title,
+			WorldSetting:   ser.WorldSetting,
+			StyleGuide:     ser.StyleGuide,
+			SceneIdea:      idea,
+			Genre:          genre,
+			TargetShots:    targetShots,
+			ExistingAssets: existingSpecs,
 		})
 		if err != nil {
 			return nil, failRun(err)
@@ -1401,21 +1428,65 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		epTitle = fmt.Sprintf("第%d集", epNumber)
 	}
 
-	existingAssets, err := s.store.ListAssets(ctx, seriesID)
-	if err != nil {
-		return nil, failRun(err)
+	allSeriesAssets := make([]drama.BibleAsset, 0, len(existingAssets)+len(generated.Assets))
+	allSeriesAssets = append(allSeriesAssets, existingAssets...)
+	allByID := make(map[string]int, len(allSeriesAssets))
+	for i, ea := range allSeriesAssets {
+		allByID[ea.ID] = i
 	}
 	persistedAssets := make([]drama.BibleAsset, 0, len(generated.Assets))
+	seenGeneratedKeys := make(map[string]bool, len(generated.Assets))
 	for _, spec := range generated.Assets {
-		var matchID string
-		for _, ea := range existingAssets {
-			if strings.EqualFold(ea.Name, spec.Name) && ea.Kind == spec.Kind {
-				matchID = ea.ID
+		normKey := string(spec.Kind) + ":" + normalizeAssetMatchKey(spec.Name, false)
+		baseKey := string(spec.Kind) + ":" + normalizeAssetMatchKey(spec.Name, true)
+		if normalizeAssetMatchKey(spec.Name, false) == "" || seenGeneratedKeys[normKey] || seenGeneratedKeys[baseKey] {
+			continue
+		}
+		seenGeneratedKeys[normKey] = true
+		seenGeneratedKeys[baseKey] = true
+		var matched *drama.BibleAsset
+		for i := range allSeriesAssets {
+			ea := &allSeriesAssets[i]
+			if ea.Kind != spec.Kind {
+				continue
+			}
+			eaNorm := normalizeAssetMatchKey(ea.Name, false)
+			eaBase := normalizeAssetMatchKey(ea.Name, true)
+			specNorm := normalizeAssetMatchKey(spec.Name, false)
+			specBase := normalizeAssetMatchKey(spec.Name, true)
+			if eaNorm == specNorm || (eaBase != "" && eaBase == specBase) {
+				matched = ea
 				break
 			}
 		}
+		if matched != nil {
+			if strings.TrimSpace(matched.Description) == "" && strings.TrimSpace(spec.Description) != "" {
+				voiceID := matched.VoiceID
+				if strings.TrimSpace(voiceID) == "" {
+					voiceID = spec.VoiceID
+				}
+				saved, upsertErr := s.UpsertAsset(ctx, actor, seriesID, UpsertAssetInput{
+					ID:           matched.ID,
+					Kind:         matched.Kind,
+					Name:         matched.Name,
+					Description:  spec.Description,
+					RefImageURLs: matched.RefImageURLs,
+					VoiceID:      voiceID,
+					StyleTokens:  matched.StyleTokens,
+				})
+				if upsertErr != nil {
+					return nil, failRun(upsertErr)
+				}
+				if idx, ok := allByID[saved.ID]; ok {
+					allSeriesAssets[idx] = *saved
+				}
+				persistedAssets = append(persistedAssets, *saved)
+			} else {
+				persistedAssets = append(persistedAssets, *matched)
+			}
+			continue
+		}
 		saved, upsertErr := s.UpsertAsset(ctx, actor, seriesID, UpsertAssetInput{
-			ID:          matchID,
 			Kind:        spec.Kind,
 			Name:        spec.Name,
 			Description: spec.Description,
@@ -1424,6 +1495,8 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		if upsertErr != nil {
 			return nil, failRun(upsertErr)
 		}
+		allByID[saved.ID] = len(allSeriesAssets)
+		allSeriesAssets = append(allSeriesAssets, *saved)
 		persistedAssets = append(persistedAssets, *saved)
 	}
 
@@ -1438,7 +1511,7 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 
 	var persistedShots []drama.Shot
 	if in.AutoStoryboard {
-		persistedShots, err = s.persistGeneratedShots(ctx, actor, ep, persistedAssets, generated.Shots)
+		persistedShots, err = s.persistGeneratedShots(ctx, actor, ep, allSeriesAssets, generated.Shots)
 		if err != nil {
 			return nil, failRun(err)
 		}
@@ -1514,37 +1587,141 @@ func (s *Service) GenerateStoryboardFromEpisode(ctx context.Context, actor iam.S
 	}, nil
 }
 
-func (s *Service) persistGeneratedShots(ctx context.Context, actor iam.SubjectContext, ep *drama.Episode, assets []drama.BibleAsset, specs []GeneratedShotSpec) ([]drama.Shot, error) {
-	var pins []drama.AssetPinRef
-	for _, ast := range assets {
-		if ast.Kind == drama.AssetCharacter {
-			pins = append(pins, drama.AssetPinRef{
-				AssetID:       ast.ID,
-				AssetKind:     ast.Kind,
-				PinnedVersion: ast.LockedVer,
-				VoiceID:       ast.VoiceID,
-			})
-			break
+func normalizeAssetMatchKey(name string, stripParens bool) string {
+	s := strings.TrimSpace(name)
+	s = strings.ReplaceAll(s, "《", "")
+	s = strings.ReplaceAll(s, "》", "")
+	if stripParens {
+		for _, open := range []string{"（", "("} {
+			if idx := strings.Index(s, open); idx > 0 {
+				s = strings.TrimSpace(s[:idx])
+			}
+		}
+		if idx := strings.Index(s, "·"); idx > 0 {
+			// Keep full name unless parenthetical suffix was stripped; only trim whitespace below.
+		}
+	}
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+func selectShotPinnedAssets(allAssets []drama.BibleAsset, title string, ten drama.TenElements, para *drama.ScriptParagraph) []drama.AssetPinRef {
+	var textParts []string
+	textParts = append(textParts, title, ten.SubjectAction, ten.Dialogue)
+	if para != nil {
+		textParts = append(textParts, para.Speaker, para.Text)
+	}
+	combined := strings.ToLower(strings.Join(textParts, " "))
+
+	matchedChars := make([]drama.BibleAsset, 0)
+	allChars := make([]drama.BibleAsset, 0)
+	matchedScenes := make([]drama.BibleAsset, 0)
+	matchedProps := make([]drama.BibleAsset, 0)
+	seenID := make(map[string]bool)
+
+	assetMatches := func(a drama.BibleAsset) bool {
+		full := normalizeAssetMatchKey(a.Name, false)
+		base := normalizeAssetMatchKey(a.Name, true)
+		if full != "" && strings.Contains(combined, full) {
+			return true
+		}
+		if base != "" && len([]rune(base)) >= 2 && strings.Contains(combined, base) {
+			return true
+		}
+		return false
+	}
+
+	for _, a := range allAssets {
+		switch a.Kind {
+		case drama.AssetCharacter:
+			allChars = append(allChars, a)
+			if assetMatches(a) {
+				matchedChars = append(matchedChars, a)
+			}
+		case drama.AssetScene:
+			if len(matchedScenes) < 2 && assetMatches(a) {
+				matchedScenes = append(matchedScenes, a)
+			}
+		case drama.AssetProp:
+			if len(matchedProps) < 2 && assetMatches(a) {
+				matchedProps = append(matchedProps, a)
+			}
 		}
 	}
 
+	isMultiCharHint := strings.Contains(combined, "二人") ||
+		strings.Contains(combined, "两人") ||
+		strings.Contains(combined, "双人") ||
+		strings.Contains(combined, "一起")
+	if isMultiCharHint && len(matchedChars) < 2 {
+		for _, ch := range allChars {
+			if len(matchedChars) >= 2 {
+				break
+			}
+			exists := false
+			for _, m := range matchedChars {
+				if m.ID == ch.ID {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				matchedChars = append(matchedChars, ch)
+			}
+		}
+	}
+	if len(matchedChars) == 0 && len(allChars) > 0 {
+		matchedChars = append(matchedChars, allChars[0])
+	}
+
+	pins := make([]drama.AssetPinRef, 0, len(matchedChars)+len(matchedScenes)+len(matchedProps))
+	appendPin := func(ast drama.BibleAsset) {
+		if seenID[ast.ID] {
+			return
+		}
+		seenID[ast.ID] = true
+		pins = append(pins, drama.AssetPinRef{
+			AssetID:       ast.ID,
+			AssetKind:     ast.Kind,
+			PinnedVersion: ast.LockedVer,
+			VoiceID:       ast.VoiceID,
+		})
+	}
+	for _, a := range matchedChars {
+		appendPin(a)
+	}
+	for _, a := range matchedScenes {
+		appendPin(a)
+	}
+	for _, a := range matchedProps {
+		appendPin(a)
+	}
+	return pins
+}
+
+func (s *Service) persistGeneratedShots(ctx context.Context, actor iam.SubjectContext, ep *drama.Episode, assets []drama.BibleAsset, specs []GeneratedShotSpec) ([]drama.Shot, error) {
 	saved := make([]drama.Shot, 0, len(specs))
 	for idx, spec := range specs {
 		paraID := ""
+		var paraPtr *drama.ScriptParagraph
 		if len(ep.Paragraphs) > 0 {
 			pIdx := spec.ParagraphIndex
 			if pIdx < 0 || pIdx >= len(ep.Paragraphs) {
 				pIdx = idx % len(ep.Paragraphs)
 			}
 			paraID = ep.Paragraphs[pIdx].ID
+			p := ep.Paragraphs[pIdx]
+			paraPtr = &p
 		}
 		ten := spec.TenElements
 		if ten.DurationSec <= 0 {
-			ten.DurationSec = 4
+			ten.DurationSec = 5
+		} else if ten.DurationSec > 10 {
+			ten.DurationSec = 10
 		}
 		if ten.AspectRatio == "" {
 			ten.AspectRatio = "16:9"
 		}
+		pins := selectShotPinnedAssets(assets, spec.Title, ten, paraPtr)
 		sh, err := s.UpsertShot(ctx, actor, ep.ID, UpsertShotInput{
 			SequenceNo:        idx + 1,
 			SourceParagraphID: paraID,

@@ -103,6 +103,9 @@ func TestBuildRenderPlanAndProbeValidation(t *testing.T) {
 	if !strings.Contains(joined, "-map [vout] -map 1:a") {
 		t.Fatalf("expected explicit null audio mapping, got %s", joined)
 	}
+	if !strings.Contains(imgPlan.FilterComplex, "zoompan=") {
+		t.Fatalf("expected Ken Burns zoompan filter for still image clip, got %s", imgPlan.FilterComplex)
+	}
 }
 
 func TestRenderActualTimeline(t *testing.T) {

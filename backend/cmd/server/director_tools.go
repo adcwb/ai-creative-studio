@@ -368,7 +368,7 @@ func directorDomainTools(
 				if _, exists := args["auto_generate_kinds"]; exists {
 					kinds = normalizeMediaKinds(args["auto_generate_kinds"], nil)
 				} else {
-					kinds = []string{"image"}
+					kinds = []string{"image", "audio"}
 				}
 			}
 			batchResults := map[string]any{}
@@ -545,16 +545,37 @@ func directorDomainTools(
 			if renderTaskID != "" {
 				label = "AI 导演已装配剪辑工程并提交 MP4 渲染"
 			}
+			readyVideoCount := 0
+			readyImageCount := 0
+			readyAudioCount := 0
+			for _, sh := range shots {
+				if summarizeShotKindStatus(sh, "video") == "ready" {
+					readyVideoCount++
+				}
+				if summarizeShotKindStatus(sh, "image") == "ready" {
+					readyImageCount++
+				}
+				if summarizeShotKindStatus(sh, "audio") == "ready" {
+					readyAudioCount++
+				}
+			}
+			totalShots := len(shots)
 			return marshalToolJSON(map[string]any{
-				"status":            "pushed",
-				"series_id":         ser.ID,
-				"series_title":      ser.Title,
-				"episode_id":        ep.ID,
-				"episode_title":     ep.Title,
-				"editor_project_id": projID,
-				"clips_count":       clipsCount,
-				"render_task_id":    renderTaskID,
-				"render_error":      renderErrMsg,
+				"status":              "pushed",
+				"series_id":           ser.ID,
+				"series_title":        ser.Title,
+				"episode_id":          ep.ID,
+				"episode_title":       ep.Title,
+				"editor_project_id":   projID,
+				"clips_count":         clipsCount,
+				"total_shots":         totalShots,
+				"ready_video_count":   readyVideoCount,
+				"ready_image_count":   readyImageCount,
+				"ready_audio_count":   readyAudioCount,
+				"missing_video_count": max(0, totalShots-readyVideoCount),
+				"missing_audio_count": max(0, totalShots-readyAudioCount),
+				"render_task_id":      renderTaskID,
+				"render_error":        renderErrMsg,
 				"ui_action": map[string]any{
 					"kind":  "editor_action",
 					"route": route,

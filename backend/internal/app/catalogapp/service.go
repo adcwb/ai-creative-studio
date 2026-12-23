@@ -1181,13 +1181,30 @@ func (s *Service) ValidateTaskInput(ctx context.Context, actor iam.SubjectContex
 		return nil, nil, in.Params, err
 	}
 	params := in.Params
-	if minimum, ok := params.Extra["min_duration_seconds"].(int); in.SlotCode == "drama.shot_video" && ok && params.DurationSeconds == minimum {
-		for _, duration := range effectiveSpec.Durations {
-			if duration >= minimum && (params.DurationSeconds == minimum || duration < params.DurationSeconds) {
-				params.DurationSeconds = duration
-				if duration == minimum {
-					break
+	if in.SlotCode == "drama.shot_video" && len(effectiveSpec.Durations) > 0 {
+		var minimum int
+		hasMin := false
+		switch raw := params.Extra["min_duration_seconds"].(type) {
+		case int:
+			minimum, hasMin = raw, true
+		case float64:
+			minimum, hasMin = int(raw), true
+		}
+		if hasMin && params.DurationSeconds == minimum {
+			picked := 0
+			maxSupported := 0
+			for _, duration := range effectiveSpec.Durations {
+				if duration > maxSupported {
+					maxSupported = duration
 				}
+				if duration >= minimum && (picked == 0 || duration < picked) {
+					picked = duration
+				}
+			}
+			if picked > 0 {
+				params.DurationSeconds = picked
+			} else if maxSupported > 0 {
+				params.DurationSeconds = maxSupported
 			}
 		}
 	}

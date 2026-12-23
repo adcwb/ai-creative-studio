@@ -1181,6 +1181,13 @@ const messages: Record<string, string> = {
   '例如：\n无线降噪耳机, 40小时续航 通勤安静\n便携咖啡机, 30秒萃取 户外露营': 'e.g.\nWireless ANC Headphones, 40h battery quiet commute\nPortable Coffee Maker, 30s brew camping',
   '批量提交至队列': 'Submit Batch to Queue',
   'AI 导演已同步最新分集与任务进度': 'AI Director synced the latest episode and task progress',
+  '已删除成品': 'Deliverable deleted',
+  '已批量删除成品': 'Deliverables deleted',
+  '批量删除': 'Batch Delete',
+  '确认删除该成品？': 'Delete this deliverable?',
+  '确认批量删除所选成品？': 'Delete selected deliverables?',
+  '删除后将移除对应的工程、任务记录或资产，且无法恢复：': 'This will permanently remove the underlying project, task output, or asset: ',
+  '即将永久删除所选成品数量：': 'Selected deliverables to permanently delete: ',
 }
 
 export default messages

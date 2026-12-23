@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { isLegacyS3Url, isRenderableMediaUrl, resolveMediaUrl } from '../../api'
+import { ConfirmDialog } from '../../design-system/components/ConfirmDialog'
 import { StudioButton } from '../../design-system/components/StudioButton'
 import { StudioCard } from '../../design-system/components/StudioCard'
 import { StudioEmpty } from '../../design-system/components/StudioEmpty'
@@ -9,9 +10,9 @@ import { StudioInput } from '../../design-system/components/StudioInput'
 import { StudioSegmented } from '../../design-system/components/StudioSegmented'
 import { StudioTag } from '../../design-system/components/StudioTag'
 import { useI18n } from '../../i18n'
-import { listLibraryAssets } from '../../services/assets'
-import { listOwnTasks } from '../../services/catalog'
-import { exportJianYingDraft, listEditorProjects } from '../../services/editor'
+import { deleteLibraryAsset, listLibraryAssets } from '../../services/assets'
+import { deleteTask, listOwnTasks } from '../../services/catalog'
+import { deleteEditorProject, exportJianYingDraft, listEditorProjects } from '../../services/editor'
 import { useShellStore } from '../../stores/shell'
 import { downloadBlob } from '../download'
 
@@ -19,6 +20,7 @@ type DeliveryCategory = 'all' | 'video' | 'image' | 'audio'
 
 interface DeliverableItem {
   id: string
+  rawId: string
   category: Exclude<DeliveryCategory, 'all'>
   title: string
   source: 'editor' | 'task' | 'asset'
@@ -54,6 +56,9 @@ export function DeliveryCenterPage() {
   const [namePrefix, setNamePrefix] = useState('delivery')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [exportingId, setExportingId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [batchDeleting, setBatchDeleting] = useState(false)
+  const [confirmDeleteItems, setConfirmDeleteItems] = useState<DeliverableItem[] | null>(null)
   const loadSeqRef = useRef(0)
   const hasItemsRef = useRef(false)
 
@@ -91,6 +96,7 @@ export function DeliveryCenterPage() {
         seenUrls.add(p.last_render_url)
         collected.push({
           id: `proj_${p.id}`,
+          rawId: p.id,
           category: 'video',
           title: p.title,
           source: 'editor',
@@ -112,6 +118,7 @@ export function DeliveryCenterPage() {
         const label = String(payload.prompt ?? task.slot_code).slice(0, 40)
         collected.push({
           id: `task_${task.id}`,
+          rawId: task.id,
           category: inferCategory(task.slot_code, url),
           title: label || task.id,
           source: 'task',
@@ -127,6 +134,7 @@ export function DeliveryCenterPage() {
         seenUrls.add(a.media_url)
         collected.push({
           id: `asset_${a.id}`,
+          rawId: a.id,
           category: inferCategory(a.kind, a.media_url),
           title: a.name,
           source: 'asset',
@@ -217,6 +225,50 @@ export function DeliveryCenterPage() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
   }
 
+  const executeDeleteItems = async (targets: DeliverableItem[]) => {
+    if (targets.length === 0) return
+    const isBatch = targets.length > 1
+    if (isBatch) setBatchDeleting(true)
+    else setDeletingId(targets[0].id)
+    setError(undefined)
+    const deletedIds = new Set<string>()
+    let firstError: unknown = undefined
+    try {
+      for (const item of targets) {
+        try {
+          if (item.source === 'editor') {
+            await deleteEditorProject(item.rawId)
+          } else if (item.source === 'task') {
+            await deleteTask(item.rawId)
+          } else {
+            await deleteLibraryAsset(item.rawId)
+          }
+          deletedIds.add(item.id)
+        } catch (err) {
+          if (firstError === undefined) firstError = err
+        }
+      }
+      if (deletedIds.size > 0) {
+        setItems((prev) => {
+          const next = prev.filter((item) => !deletedIds.has(item.id))
+          hasItemsRef.current = next.length > 0
+          return next
+        })
+        setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)))
+        setNotice(
+          deletedIds.size === 1 ? t('已删除成品') : `${t('已批量删除成品')} · ${deletedIds.size}`,
+        )
+      }
+      if (firstError !== undefined) {
+        setError(firstError)
+      }
+    } finally {
+      setDeletingId(null)
+      setBatchDeleting(false)
+      setConfirmDeleteItems(null)
+    }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <header className="studio-page-header">
@@ -265,6 +317,17 @@ export function DeliveryCenterPage() {
           </div>
           <StudioButton disabled={selectedIds.length === 0} onClick={handleBatchDownload}>
             {`${t('批量下载')} (${selectedIds.length})`}
+          </StudioButton>
+          <StudioButton
+            variant="danger"
+            disabled={selectedIds.length === 0 || batchDeleting}
+            loading={batchDeleting}
+            onClick={() => {
+              const targets = filtered.filter((item) => selectedIds.includes(item.id))
+              if (targets.length > 0) setConfirmDeleteItems(targets)
+            }}
+          >
+            {`${t('批量删除')} (${selectedIds.length})`}
           </StudioButton>
           <StudioButton variant="primary" disabled={filtered.length === 0} onClick={handleExportManifest}>
             {t('导出交付清单')}
@@ -331,10 +394,35 @@ export function DeliveryCenterPage() {
                     {t('导出剪映草稿')}
                   </StudioButton>
                 )}
+                <StudioButton
+                  size="small"
+                  variant="danger"
+                  loading={deletingId === item.id}
+                  disabled={batchDeleting || deletingId === item.id}
+                  onClick={() => setConfirmDeleteItems([item])}
+                >
+                  {t('删除')}
+                </StudioButton>
               </div>
             </div>
           ))}
         </div>
+      )}
+
+      {confirmDeleteItems && confirmDeleteItems.length > 0 && (
+        <ConfirmDialog
+          title={confirmDeleteItems.length === 1 ? t('确认删除该成品？') : t('确认批量删除所选成品？')}
+          message={
+            confirmDeleteItems.length === 1
+              ? `${t('删除后将移除对应的工程、任务记录或资产，且无法恢复：')}${confirmDeleteItems[0].title}`
+              : `${t('即将永久删除所选成品数量：')}${confirmDeleteItems.length}`
+          }
+          cancelLabel={t('取消')}
+          confirmLabel={t('确认删除')}
+          busy={batchDeleting || Boolean(deletingId)}
+          onCancel={() => setConfirmDeleteItems(null)}
+          onConfirm={() => void executeDeleteItems(confirmDeleteItems)}
+        />
       )}
     </div>
   )

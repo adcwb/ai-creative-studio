@@ -29,7 +29,8 @@ type dashScopeResponse struct {
 		Message  string `json:"message"`
 		VideoURL string `json:"video_url"`
 		Audio    struct {
-			URL string `json:"url"`
+			URL  string `json:"url"`
+			Data string `json:"data"`
 		} `json:"audio"`
 		Results []struct {
 			URL string `json:"url"`
@@ -426,6 +427,39 @@ func GenerateShotVoiceWithUsage(ctx context.Context, client *http.Client, provid
 	return GenerateShotVoiceWithOptions(ctx, client, provider, key, model, text, voice, 1.0)
 }
 
+func extractDashScopeAudioMedia(out *dashScopeResponse) string {
+	if out == nil {
+		return ""
+	}
+	if u := strings.TrimSpace(out.Output.Audio.URL); u != "" {
+		return u
+	}
+	if d := strings.TrimSpace(out.Output.Audio.Data); d != "" {
+		if strings.HasPrefix(d, "data:") {
+			return d
+		}
+		return "data:audio/wav;base64," + d
+	}
+	return ""
+}
+
+func dedupeStrings(items ...string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, raw := range items {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
 func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, provider catalog.Provider, key, model, text, voice string, speed float64) (*MediaGenResult, error) {
 	resolvedVoice := normalizeDashScopeVoice(voice)
 	if resolvedVoice == "" {
@@ -434,9 +468,100 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 	if speed <= 0 {
 		speed = 1.0
 	}
+	lowerModel := strings.ToLower(strings.TrimSpace(model))
 	endpoint := "services/audio/tts/SpeechSynthesizer"
-	isQwenAudioTTS := strings.HasPrefix(model, "qwen-audio-") && strings.Contains(model, "-tts-")
+	isQwenAudioTTS := strings.HasPrefix(lowerModel, "qwen-audio-") && strings.Contains(lowerModel, "-tts-")
 	if isQwenAudioTTS {
+		candidates := qwenAudioTTSVoices(voice)
+		var synthErr, mmErr, compatErr error
+		for _, candidate := range candidates {
+			params := map[string]any{"format": "mp3", "sample_rate": 24000}
+			if speed != 1.0 {
+				params["rate"] = speed
+			}
+			payload := map[string]any{
+				"model":      model,
+				"input":      map[string]any{"text": text, "voice": candidate},
+				"parameters": params,
+			}
+			out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, false)
+			if err == nil {
+				if media := extractDashScopeAudioMedia(out); media != "" {
+					return &MediaGenResult{MediaURL: media, Usage: ParseUpstreamUsage(out.Usage)}, nil
+				}
+			}
+			if err != nil {
+				synthErr = err
+				if isDashScopeAuthError(err) || ctx.Err() != nil {
+					return nil, err
+				}
+			}
+		}
+		mmVoices := dedupeStrings(candidates[0], resolvedVoice, "Cherry", "Ethan")
+		for _, candidate := range mmVoices {
+			fallbackInput := map[string]any{"text": text, "voice": candidate, "language_type": "Auto"}
+			fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false)
+			if fbErr == nil {
+				if media := extractDashScopeAudioMedia(fbOut); media != "" {
+					return &MediaGenResult{MediaURL: media, Usage: ParseUpstreamUsage(fbOut.Usage)}, nil
+				}
+			}
+			if fbErr != nil {
+				mmErr = fbErr
+				if isDashScopeAuthError(fbErr) || ctx.Err() != nil {
+					return nil, fbErr
+				}
+			}
+		}
+		limit := len(candidates)
+		if limit > 2 {
+			limit = 2
+		}
+		for _, candidate := range candidates[:limit] {
+			if dataURI, speechErr := dashScopeCompatibleSpeech(ctx, client, provider, key, model, text, candidate); speechErr == nil && dataURI != "" {
+				return &MediaGenResult{MediaURL: dataURI}, nil
+			} else if speechErr != nil {
+				compatErr = speechErr
+				if isDashScopeAuthError(speechErr) || ctx.Err() != nil {
+					return nil, speechErr
+				}
+			}
+		}
+		if mmErr != nil {
+			return nil, mmErr
+		}
+		if synthErr != nil {
+			return nil, synthErr
+		}
+		if compatErr != nil {
+			return nil, compatErr
+		}
+		return nil, errors.New("配音未返回音频")
+	}
+	switch {
+	case strings.HasPrefix(lowerModel, "qwen3-tts-") || strings.HasPrefix(lowerModel, "qwen-tts"):
+		mmVoices := dedupeStrings(resolvedVoice, "Cherry", "Ethan")
+		var lastErr error
+		for _, candidate := range mmVoices {
+			input := map[string]any{"text": text, "voice": candidate, "language_type": "Auto"}
+			out, err := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": input}, false)
+			if err == nil {
+				if media := extractDashScopeAudioMedia(out); media != "" {
+					return &MediaGenResult{MediaURL: media, Usage: ParseUpstreamUsage(out.Usage)}, nil
+				}
+			}
+			if err != nil {
+				lastErr = err
+				if isDashScopeAuthError(err) || ctx.Err() != nil {
+					return nil, err
+				}
+			}
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, errors.New("配音未返回音频")
+	case strings.HasPrefix(lowerModel, "cosyvoice"):
 		candidates := qwenAudioTTSVoices(voice)
 		var lastErr error
 		for _, candidate := range candidates {
@@ -450,8 +575,10 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 				"parameters": params,
 			}
 			out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, false)
-			if err == nil && out.Output.Audio.URL != "" {
-				return &MediaGenResult{MediaURL: out.Output.Audio.URL, Usage: ParseUpstreamUsage(out.Usage)}, nil
+			if err == nil {
+				if media := extractDashScopeAudioMedia(out); media != "" {
+					return &MediaGenResult{MediaURL: media, Usage: ParseUpstreamUsage(out.Usage)}, nil
+				}
 			}
 			if err != nil {
 				lastErr = err
@@ -460,48 +587,11 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 				}
 			}
 		}
-		limit := len(candidates)
-		if limit > 2 {
-			limit = 2
-		}
-		for _, candidate := range candidates[:limit] {
-			if dataURI, speechErr := dashScopeCompatibleSpeech(ctx, client, provider, key, model, text, candidate); speechErr == nil && dataURI != "" {
-				return &MediaGenResult{MediaURL: dataURI}, nil
-			} else if speechErr != nil {
-				lastErr = speechErr
-				if isDashScopeAuthError(speechErr) || ctx.Err() != nil {
-					return nil, speechErr
-				}
-			}
-		}
-		fallbackInput := map[string]any{"text": text, "voice": candidates[0], "language_type": "Auto"}
-		if fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false); fbErr == nil && fbOut.Output.Audio.URL != "" {
-			return &MediaGenResult{MediaURL: fbOut.Output.Audio.URL, Usage: ParseUpstreamUsage(fbOut.Usage)}, nil
-		} else if fbErr != nil && lastErr == nil {
-			lastErr = fbErr
-		}
 		if lastErr != nil {
 			return nil, lastErr
 		}
 		return nil, errors.New("配音未返回音频")
-	}
-	input := map[string]any{"text": text, "voice": resolvedVoice, "format": "mp3"}
-	switch {
-	case strings.HasPrefix(model, "qwen3-tts-"):
-		endpoint = "services/aigc/multimodal-generation/generation"
-		delete(input, "format")
 	default:
 		return nil, fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
 	}
-	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, map[string]any{"model": model, "input": input}, false)
-	if err != nil {
-		return nil, err
-	}
-	if out.Output.Audio.URL == "" {
-		return nil, errors.New("配音未返回音频")
-	}
-	return &MediaGenResult{
-		MediaURL: out.Output.Audio.URL,
-		Usage:    ParseUpstreamUsage(out.Usage),
-	}, nil
 }

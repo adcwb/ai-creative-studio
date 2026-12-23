@@ -1394,8 +1394,8 @@ export function EditorStudioPage() {
                 })}
                 {!activeVideos.length && <div aria-hidden="true" data-testid="editor-preview-canvas"
                   style={{ position: 'absolute', inset: 0, background: 'black' }} />}
-                <div style={{ position: 'absolute', bottom: `${Math.round(((activeProject?.subtitle_style?.margin_v ?? 48) / Math.max(1, activeProject?.height ?? 1080)) * 100)}%`, width: '96%', textAlign: 'center',
-                  font: `${Math.max(12, Math.round(((activeProject?.subtitle_style?.font_size ?? 42) / Math.max(1, activeProject?.height ?? 1080)) * 100))}cqh "${activeProject?.subtitle_style?.font_name || 'Noto Sans CJK SC'}", sans-serif`,
+                <div style={{ position: 'absolute', left: '2%', bottom: `${Math.round(((activeProject?.subtitle_style?.margin_v ?? 48) / Math.max(1, activeProject?.height ?? 1080)) * 100)}%`, width: '96%', textAlign: 'center', lineHeight: 1.35,
+                  font: `${Math.max(2.5, Number((((activeProject?.subtitle_style?.font_size ?? 42) / Math.max(1, activeProject?.height ?? 1080)) * 100).toFixed(2)))}cqh "${activeProject?.subtitle_style?.font_name || 'Noto Sans CJK SC'}", sans-serif`,
                   color: activeProject?.subtitle_style?.primary_color || 'white', whiteSpace: 'pre-wrap',
                   textShadow: `0 0 2px ${activeProject?.subtitle_style?.outline_color || 'black'}, 0 0 3px ${activeProject?.subtitle_style?.outline_color || 'black'}`, overflowWrap: 'anywhere' }}>
                   {preview?.subtitles.map((clip) => <div key={clip.id}>{clip.text}</div>)}

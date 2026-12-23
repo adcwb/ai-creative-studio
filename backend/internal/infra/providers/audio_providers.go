@@ -47,8 +47,20 @@ func GenerateOpenAISpeech(
 	if speed > 4.0 {
 		speed = 4.0
 	}
-	if strings.TrimSpace(voice) == "" {
+	trimmedVoice := strings.TrimSpace(voice)
+	switch strings.ToLower(trimmedVoice) {
+	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
+		voice = "onyx"
+	case "voice_brand_warm":
+		voice = "nova"
+	case "":
 		voice = "alloy"
+	default:
+		if strings.HasPrefix(strings.ToLower(trimmedVoice), "voice_") {
+			voice = "alloy"
+		} else {
+			voice = trimmedVoice
+		}
 	}
 	raw, err := json.Marshal(map[string]any{
 		"model":           modelCode,

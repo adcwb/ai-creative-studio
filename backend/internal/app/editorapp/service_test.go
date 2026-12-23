@@ -204,6 +204,22 @@ func TestApplyDramaMediaFillsOriginalProject(t *testing.T) {
 		second.MediaURL != "https://example.test/manual.mp4" || got.Tracks[3].Clips[0].Text != "Keep the subtitle" {
 		t.Fatalf("unexpected timeline after update: %+v", got.Tracks)
 	}
+	// Replacing still-image media with generated video & backfilling missing voice audio.
+	stillProj, err := service.ImportFromDrama(ctx, actor, "ws_demo", "Still Episode", []DramaClipImport{
+		{ShotID: "shot_still", Title: "Still Shot", MediaURL: "/api/v1/media/outputs/ws_demo/still.png", Dialogue: "Hello", DurationMS: 5000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ApplyDramaMedia(ctx, actor, "ws_demo", stillProj.ID, []DramaClipImport{
+		{ShotID: "shot_still", Title: "Still Shot", HasVideo: true, MediaURL: "/api/v1/media/outputs/ws_demo/video.mp4", VoiceAudioURL: "/api/v1/media/outputs/ws_demo/vo.mp3", Dialogue: "Hello"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, _ := service.GetProject(ctx, actor, stillProj.ID)
+	if upgraded.Tracks[0].Clips[0].MediaURL != "/api/v1/media/outputs/ws_demo/video.mp4" || len(upgraded.Tracks[1].Clips) != 1 {
+		t.Fatalf("expected still image upgraded to video and voice backfilled, got %+v", upgraded.Tracks)
+	}
 	readOnly := iam.SubjectContext{UserID: "u_ro", Access: iam.EffectiveAccess{
 		PermissionSet: map[string]bool{PermissionWorkspaceRead: true},
 	}}

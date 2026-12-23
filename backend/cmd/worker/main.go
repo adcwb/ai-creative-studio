@@ -696,7 +696,7 @@ func buildLiveTaskExecutorWithAllDeps(
 						speedVal = 1.0
 					}
 					lowerTTS := strings.ToLower(strings.TrimSpace(execSlot.Model.ModelCode))
-					if strings.HasPrefix(lowerTTS, "qwen-audio-") || strings.HasPrefix(lowerTTS, "qwen3-tts-") {
+					if strings.HasPrefix(lowerTTS, "qwen-audio-") || strings.HasPrefix(lowerTTS, "qwen3-tts-") || strings.HasPrefix(lowerTTS, "qwen-tts") || strings.HasPrefix(lowerTTS, "cosyvoice") {
 						mediaRes, err = providers.GenerateShotVoiceWithOptions(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice, speedVal)
 					} else {
 						mediaRes, err = providers.GenerateOpenAISpeech(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, req.Prompt, voice, speedVal)

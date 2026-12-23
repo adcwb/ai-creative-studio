@@ -358,6 +358,35 @@ func (s *Service) ApplyDramaMedia(ctx context.Context, actor iam.SubjectContext,
 		byShot[clip.ShotID] = clip
 	}
 	matches, added := 0, 0
+	voiceBackfilled := make(map[string]bool)
+	var voiceTrack *editor.TimelineTrack
+	for ti := range project.Tracks {
+		if project.Tracks[ti].Kind == editor.TrackVoice {
+			voiceTrack = &project.Tracks[ti]
+			break
+		}
+	}
+	hasVoiceForShot := func(shotID string) bool {
+		if voiceTrack == nil {
+			return false
+		}
+		prefix := "vo_" + shotID + "_"
+		for _, vc := range voiceTrack.Clips {
+			if strings.HasPrefix(vc.ID, prefix) && strings.TrimSpace(vc.MediaURL) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	isStillImage := func(raw string) bool {
+		clean := strings.ToLower(strings.Split(strings.TrimSpace(raw), "?")[0])
+		for _, ext := range []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"} {
+			if strings.HasSuffix(clean, ext) {
+				return true
+			}
+		}
+		return false
+	}
 	for ti := range project.Tracks {
 		track := &project.Tracks[ti]
 		if track.Kind != editor.TrackVideo {
@@ -365,15 +394,34 @@ func (s *Service) ApplyDramaMedia(ctx context.Context, actor iam.SubjectContext,
 		}
 		for ci := range track.Clips {
 			clip := &track.Clips[ci]
-			source, ok := byShot[DramaShotID(clip.ID)]
+			shotID := DramaShotID(clip.ID)
+			source, ok := byShot[shotID]
 			if !ok {
 				continue
 			}
 			matches++
 			current := strings.TrimSpace(clip.MediaURL)
 			media := strings.TrimSpace(source.MediaURL)
-			if (current == "" || strings.HasPrefix(current, "s3://")) && source.HasVideo && media != "" && !strings.HasPrefix(media, "s3://") {
+			isStill := isStillImage(current)
+			if (current == "" || strings.HasPrefix(current, "s3://") || isStill) && source.HasVideo && media != "" && !strings.HasPrefix(media, "s3://") && current != media {
 				clip.MediaURL = media
+				added++
+			}
+			voiceURL := strings.TrimSpace(source.VoiceAudioURL)
+			if voiceTrack != nil && voiceURL != "" && !strings.HasPrefix(voiceURL, "s3://") && !voiceBackfilled[shotID] && !hasVoiceForShot(shotID) {
+				voiceBackfilled[shotID] = true
+				voiceTrack.Clips = append(voiceTrack.Clips, editor.TimelineClip{
+					ID:         fmt.Sprintf("vo_%s_%d", shotID, ci+1),
+					Label:      source.Title + " · 配音",
+					MediaURL:   voiceURL,
+					StartMS:    clip.StartMS,
+					DurationMS: clip.DurationMS,
+					TrimInMS:   0,
+					TrimOutMS:  clip.DurationMS,
+					Volume:     1,
+					VoiceID:    source.VoiceID,
+					Text:       source.Dialogue,
+				})
 				added++
 			}
 		}

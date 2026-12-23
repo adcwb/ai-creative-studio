@@ -478,3 +478,111 @@ func TestDramaCandidateReconcileSelectAndDeletes(t *testing.T) {
 		t.Fatalf("DeleteSeries failed: %v", err)
 	}
 }
+
+type fakeSequelScriptGen struct {
+	lastReq GenerateScriptRequest
+	res     *GeneratedScriptResult
+}
+
+func (f *fakeSequelScriptGen) GenerateScript(_ context.Context, req GenerateScriptRequest) (*GeneratedScriptResult, error) {
+	f.lastReq = req
+	return f.res, nil
+}
+
+func (f *fakeSequelScriptGen) GenerateStoryboard(_ context.Context, _ GenerateStoryboardRequest) (*GenerateStoryboardResult, error) {
+	return &GenerateStoryboardResult{EngineSource: "fake"}, nil
+}
+
+type seqDramaIDGen struct{ n int }
+
+func (g *seqDramaIDGen) NewToken() (string, error) {
+	g.n++
+	return "tok" + string(rune('0'+g.n%10)) + string(rune('a'+(g.n/10)%26)), nil
+}
+
+func TestGenerateEpisodePreservesAssetsAndPinsAllMentionedCharacters(t *testing.T) {
+	store := newMemDramaStore()
+	svc := NewService(store, nil, &fakeEditorPusher{}, &seqDramaIDGen{})
+	ctx := context.Background()
+	actor := iam.SubjectContext{
+		UserID:        "u1",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope:  iam.ScopeDept,
+			PermissionSet: map[string]bool{PermissionWorkspaceRead: true, PermissionWorkspaceWrite: true},
+		},
+	}
+
+	ser, _ := svc.CreateSeries(ctx, actor, CreateSeriesInput{WorkspaceID: "ws_1", Title: "二十四节气·春分奇遇"})
+	shen, _ := svc.UpsertAsset(ctx, actor, ser.ID, UpsertAssetInput{
+		Kind:         drama.AssetCharacter,
+		Name:         "沈砚",
+		Description:  "北宋司天监青年官员",
+		RefImageURLs: []string{"/api/v1/media/assets/shen.png"},
+		VoiceID:      "voice_corp_narrator",
+	})
+	lin, _ := svc.UpsertAsset(ctx, actor, ser.ID, UpsertAssetInput{
+		Kind:         drama.AssetCharacter,
+		Name:         "林青溪",
+		Description:  "北宋女画师",
+		RefImageURLs: []string{"/api/v1/media/assets/lin.png"},
+		VoiceID:      "voice_brand_warm",
+	})
+	fakeGen := &fakeSequelScriptGen{
+		res: &GeneratedScriptResult{
+			EpisodeTitle: "第3集 昼夜均分",
+			ScriptText:   "沈砚：嵌印。\n林青溪：雨落了。",
+			Assets: []GeneratedAssetSpec{
+				{Kind: drama.AssetCharacter, Name: "沈砚", Description: "新覆盖描述", VoiceID: "voice_other"},
+				{Kind: drama.AssetCharacter, Name: "沈砚（雨夜）", Description: "重复别名"},
+			},
+			Shots: []GeneratedShotSpec{
+				{
+					ParagraphIndex: 0,
+					Title:          "合印点亮日晷",
+					TenElements: drama.TenElements{
+						SubjectAction: "二人携印登观星台，沈砚与林青溪合力嵌印",
+						Dialogue:      "沈砚：嵌印。林青溪：雨落了。",
+						DurationSec:   14,
+						AspectRatio:   "16:9",
+					},
+				},
+			},
+			EngineSource: "fake_llm",
+		},
+	}
+	svc.SetScriptGenerator(fakeGen)
+
+	res, err := svc.GenerateEpisodeFromScene(ctx, actor, ser.ID, GenerateFromSceneInput{
+		EpisodeNumber:  3,
+		SceneIdea:      "昼夜均分",
+		AutoStoryboard: true,
+	})
+	if err != nil {
+		t.Fatalf("GenerateEpisodeFromScene failed: %v", err)
+	}
+	if len(fakeGen.lastReq.ExistingAssets) != 2 {
+		t.Fatalf("expected existing assets passed to scriptGen, got %+v", fakeGen.lastReq.ExistingAssets)
+	}
+	detail, _ := svc.GetSeriesDetail(ctx, actor, ser.ID)
+	if len(detail.Assets) != 2 {
+		t.Fatalf("expected no duplicate assets created, got %d (%+v)", len(detail.Assets), detail.Assets)
+	}
+	gotShen, _ := store.GetAsset(ctx, ser.ID, shen.ID)
+	if gotShen.LockedVer != 1 || len(gotShen.RefImageURLs) != 1 || gotShen.RefImageURLs[0] != "/api/v1/media/assets/shen.png" {
+		t.Fatalf("expected existing asset Shen preserved, got %+v", gotShen)
+	}
+	if len(res.Shots) != 1 {
+		t.Fatalf("expected 1 shot, got %d", len(res.Shots))
+	}
+	if res.Shots[0].TenElements.DurationSec != 10 {
+		t.Fatalf("expected duration clamped from 14 to 10, got %v", res.Shots[0].TenElements.DurationSec)
+	}
+	pinned := map[string]bool{}
+	for _, p := range res.Shots[0].PinnedAssets {
+		pinned[p.AssetID] = true
+	}
+	if !pinned[shen.ID] || !pinned[lin.ID] {
+		t.Fatalf("expected both Shen and Lin pinned on shot, got %+v", res.Shots[0].PinnedAssets)
+	}
+}

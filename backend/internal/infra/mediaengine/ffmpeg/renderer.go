@@ -225,7 +225,19 @@ func BuildTimeline(p editor.Project, outputPath string, sourceAudio map[string]b
 				if !stillImage && math.Abs(speed-1.0) >= 0.001 {
 					ptsExpr = fmt.Sprintf("(PTS-STARTPTS)/%.4f", speed)
 				}
-				picture := fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p", idx, ptsExpr, p.FPS, p.Width, p.Height, p.Width, p.Height)
+				picture := fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black", idx, ptsExpr, p.FPS, p.Width, p.Height, p.Width, p.Height)
+				if stillImage && !isOverlay && len(c.Keyframes) == 0 {
+					totalFrames := max(1, int(math.Round(float64(outDurMS)*float64(p.FPS)/1000.0)))
+					switch layers % 3 {
+					case 0:
+						picture += fmt.Sprintf(",zoompan=z='1+0.08*min(1,in/%d)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=%dx%d:fps=%d", totalFrames, p.Width, p.Height, p.FPS)
+					case 1:
+						picture += fmt.Sprintf(",zoompan=z='1.08-0.08*min(1,in/%d)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=%dx%d:fps=%d", totalFrames, p.Width, p.Height, p.FPS)
+					default:
+						picture += fmt.Sprintf(",zoompan=z='1.06':x='(iw-iw/zoom)*min(1,in/%d)':y='ih/2-(ih/zoom/2)':d=1:s=%dx%d:fps=%d", totalFrames, p.Width, p.Height, p.FPS)
+					}
+				}
+				picture += ",setsar=1,format=yuva420p"
 				if isOverlay {
 					picture = fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p", idx, ptsExpr, p.FPS, p.Width, p.Height)
 				}

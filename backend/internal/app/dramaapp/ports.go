@@ -208,12 +208,13 @@ type GeneratedShotSpec struct {
 }
 
 type GenerateScriptRequest struct {
-	SeriesTitle  string `json:"series_title"`
-	WorldSetting string `json:"world_setting"`
-	StyleGuide   string `json:"style_guide"`
-	SceneIdea    string `json:"scene_idea"`
-	Genre        string `json:"genre"`
-	TargetShots  int    `json:"target_shots"`
+	SeriesTitle    string               `json:"series_title"`
+	WorldSetting   string               `json:"world_setting"`
+	StyleGuide     string               `json:"style_guide"`
+	SceneIdea      string               `json:"scene_idea"`
+	Genre          string               `json:"genre"`
+	TargetShots    int                  `json:"target_shots"`
+	ExistingAssets []GeneratedAssetSpec `json:"existing_assets,omitempty"`
 }
 
 type GeneratedScriptResult struct {

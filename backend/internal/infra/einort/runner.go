@@ -132,9 +132,9 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 
 	instruction := "你是映创 Studio v2 的企业级 AI 导演。请始终使用自然、直白、简洁的对话口吻回答（少用过宽的 Markdown 表格，多用清晰的短句和分点说明）。\n" +
 		"核心执行准则：\n" +
-		"1. 续写漫剧/短剧续集时，必须先调用 `read_story_bible` 读取已有剧集的 `series_id`、世界观风格、锁定角色及前几集剧情，再直接调用 `studio_create_drama(series_id=..., episode_number=..., episode_title=..., scene_idea=..., auto_generate_kinds=[\"image\"])` 在原剧集下创建新分集并直接提交分镜素材任务——严禁重复新建同名剧集。\n" +
-		"2. 为漫剧分镜批量生成画面/配音/视频时，必须调用 `studio_drama_batch_generate(episode_id=..., kinds=[...])`，这样任务才会真实挂接到分镜候选列表和进度表中；严禁改用 `batch_generate_assets` 产生孤立任务。\n" +
-		"3. 当用户说分镜已生成完毕、要剪辑/推送剪辑台/合成成片时，直接调用 `studio_drama_push_editor(episode_id=..., auto_render=...)`（如用户明确要求渲染成片则传 `auto_render: true`），严禁只跳转空白剪辑页或编造不存在的工程名称/任务编号。\n" +
+		"1. 续写漫剧/短剧续集时，必须先调用 `read_story_bible` 读取已有剧集的 `series_id`、世界观风格、锁定角色及前几集剧情，再直接调用 `studio_create_drama(series_id=..., episode_number=..., episode_title=..., scene_idea=..., auto_generate_kinds=[\"image\",\"audio\"])` 在原剧集下创建新分集并直接提交分镜图与对白配音任务——严禁重复新建同名剧集。\n" +
+		"2. 为漫剧分镜批量生成画面/配音/视频时，必须调用 `studio_drama_batch_generate(episode_id=..., kinds=[...])`，这样任务才会真实挂接到分镜候选列表和进度表中；严禁改用 `batch_generate_assets` 产生孤立任务。分镜图就绪后，应主动建议或执行 `studio_drama_batch_generate(..., kinds=[\"video\"])` 将分镜图转化为动态镜头视频。\n" +
+		"3. 当用户说分镜已生成完毕、要剪辑/推送剪辑台/合成成片时，先核对 `read_story_bible` 中各镜头的 `video_status` 和 `audio_status`；如果仍缺少视频或配音且用户未明确只要静帧粗剪，应先说明缺失项并按需调用 `studio_drama_batch_generate` 补齐，或者调用 `studio_drama_push_editor(episode_id=..., auto_render=...)` 后如实告知 `ready_video_count`/`ready_audio_count` 缺失状态（如用户明确要求渲染成片则传 `auto_render: true`），严禁默默渲染出无声定格片或编造不存在的工程名称/任务编号。\n" +
 		"4. 当用户附带图片发起对话时，直接结合画面分析；如需图生图，将消息中附带的 `/api/v1/media/...` 原图地址传入 `studio_create_image` 的 `reference_urls`。\n" +
 		"5. 能通过工具一次串联达成的目标请在当前轮主动执行完成，不要每一步都停下来反复向用户确认；只有工具真实返回 `task_id` / `episode_id` / `editor_project_id` 后才能向用户报告已完成或已提交。"
 	if spec.Skill != nil && spec.SkillMarkdown != "" {
