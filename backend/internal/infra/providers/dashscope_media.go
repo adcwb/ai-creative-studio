@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
+	"github.com/adcwb/ai-creative-studio/backend/internal/domain/audio"
 	"github.com/adcwb/ai-creative-studio/backend/internal/domain/catalog"
 	"github.com/adcwb/ai-creative-studio/backend/internal/platform/netguard"
 )
@@ -340,11 +342,11 @@ func qwenAudioTTSVoices(voice string) []string {
 	var base []string
 	switch lower {
 	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
-		base = []string{"xunanchuan_v3.1", "longanyang", "longcheng", "Ethan"}
+		base = []string{"longanlufeng", "longanhuan_v3.6", "longanlingxin", "xunanchuan_v3.1", "longanyang", "longcheng"}
 	case "", "voice_brand_warm":
-		base = []string{"longanlingxin_v3.1", "longanhuan_v3.1", "longcanzhuyue", "longanhuan", "longxiaochun", "Cherry"}
+		base = []string{"longanhuan_v3.6", "longanlingxin", "longanlingxin_v3.1", "longanhuan_v3.1", "longxiaochun"}
 	case "ethan", "ryan":
-		base = []string{trimmed, "xunanchuan_v3.1", "longanyang", "longcheng"}
+		base = []string{trimmed, "longanlufeng", "longanhuan_v3.6", "longanlingxin"}
 	default:
 		base = []string{trimmed}
 	}
@@ -475,14 +477,18 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 		candidates := qwenAudioTTSVoices(voice)
 		var synthErr, mmErr, compatErr error
 		for _, candidate := range candidates {
-			params := map[string]any{"format": "mp3", "sample_rate": 24000}
+			inputMap := map[string]any{
+				"text":        text,
+				"voice":       candidate,
+				"format":      "mp3",
+				"sample_rate": 22050,
+			}
 			if speed != 1.0 {
-				params["rate"] = speed
+				inputMap["rate"] = speed
 			}
 			payload := map[string]any{
-				"model":      model,
-				"input":      map[string]any{"text": text, "voice": candidate},
-				"parameters": params,
+				"model": model,
+				"input": inputMap,
 			}
 			out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, false)
 			if err == nil {
@@ -527,11 +533,11 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 				}
 			}
 		}
-		if mmErr != nil {
-			return nil, mmErr
-		}
 		if synthErr != nil {
 			return nil, synthErr
+		}
+		if mmErr != nil {
+			return nil, mmErr
 		}
 		if compatErr != nil {
 			return nil, compatErr
@@ -594,4 +600,211 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 	default:
 		return nil, fmt.Errorf("模型 %s 未接入漫剧配音协议，请绑定 Qwen TTS 模型", model)
 	}
+}
+
+// TranscribeDashScopeASR calls the native Bailian Token Plan / DashScope ASR endpoint:
+// POST {origin}/api/v1/services/aigc/multimodal-generation/generation
+func TranscribeDashScopeASR(
+	ctx context.Context,
+	client *http.Client,
+	provider catalog.Provider,
+	key string,
+	model string,
+	audioBytes []byte,
+	filename string,
+	language string,
+) ([]audio.TranscriptSegment, error) {
+	if len(audioBytes) == 0 {
+		return nil, errors.New("asr input audio is empty")
+	}
+	base, err := url.Parse(provider.BaseURL)
+	if err != nil || base.Host == "" {
+		return nil, errors.New("DashScope Base URL 无效")
+	}
+	base.Path, base.RawPath, base.RawQuery, base.Fragment = "/api/v1/services/aigc/multimodal-generation/generation", "", "", ""
+	if err := netguard.ValidateOutboundEndpoint(base.String()); err != nil {
+		return nil, err
+	}
+
+	audioFormat := strings.TrimPrefix(strings.ToLower(path.Ext(strings.TrimSpace(filename))), ".")
+	if audioFormat == "" {
+		audioFormat = "mp3"
+	}
+	mimeByFormat := map[string]string{
+		"aac":  "audio/aac",
+		"amr":  "audio/amr",
+		"flac": "audio/flac",
+		"m4a":  "audio/mp4",
+		"mp3":  "audio/mpeg",
+		"ogg":  "audio/ogg",
+		"opus": "audio/opus",
+		"wav":  "audio/wav",
+		"webm": "audio/webm",
+	}
+	mimeType := mimeByFormat[audioFormat]
+	if mimeType == "" {
+		mimeType = http.DetectContentType(audioBytes)
+	}
+	dataURI := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(audioBytes)
+
+	params := map[string]any{
+		"format": audioFormat,
+	}
+	if lang := strings.TrimSpace(language); lang != "" {
+		short := strings.Split(lang, "-")[0]
+		if short != "" {
+			params["language_hints"] = []string{short}
+		}
+	}
+	payload := map[string]any{
+		"model": model,
+		"input": map[string]any{
+			"messages": []map[string]any{
+				{
+					"role": "user",
+					"content": []map[string]any{
+						{
+							"type": "input_audio",
+							"input_audio": map[string]any{
+								"data": dataURI,
+							},
+						},
+					},
+				},
+			},
+		},
+		"parameters": params,
+	}
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Minute}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	applyProviderAuthHeaders(req, provider.Protocol, key)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	var decoded struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Output  struct {
+			Text     string `json:"text"`
+			Sentence struct {
+				Text  string `json:"text"`
+				Words []struct {
+					BeginTime int    `json:"begin_time"`
+					EndTime   int    `json:"end_time"`
+					Text      string `json:"text"`
+				} `json:"words"`
+			} `json:"sentence"`
+			Choices []struct {
+				Message struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		} `json:"output"`
+		Usage struct {
+			Duration float64 `json:"duration"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return nil, fmt.Errorf("DashScope ASR HTTP %d: %w", res.StatusCode, err)
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 || decoded.Code != "" {
+		return nil, &dashScopeHTTPError{
+			status:  res.StatusCode,
+			code:    decoded.Code,
+			message: sanitizeImageErrorSnippet([]byte(decoded.Message)),
+		}
+	}
+	if words := decoded.Output.Sentence.Words; len(words) > 0 {
+		var segs []audio.TranscriptSegment
+		var buf strings.Builder
+		segStart := -1
+		segEnd := 0
+		flush := func() {
+			text := strings.TrimSpace(buf.String())
+			buf.Reset()
+			if text == "" {
+				segStart = -1
+				return
+			}
+			if segStart < 0 {
+				segStart = 0
+			}
+			if segEnd <= segStart {
+				segEnd = segStart + 1000
+			}
+			segs = append(segs, audio.TranscriptSegment{
+				ID:      fmt.Sprintf("seg_%d", len(segs)+1),
+				Text:    text,
+				StartMS: segStart,
+				EndMS:   segEnd,
+			})
+			segStart = -1
+		}
+		for _, w := range words {
+			wt := w.Text
+			if strings.TrimSpace(wt) == "" {
+				continue
+			}
+			if segStart < 0 {
+				segStart = max(0, w.BeginTime)
+			}
+			if w.EndTime > segEnd {
+				segEnd = w.EndTime
+			}
+			buf.WriteString(wt)
+			if strings.ContainsAny(wt, "。！？!?") || (segEnd-segStart >= 12000 && strings.ContainsAny(wt, "，,；;")) {
+				flush()
+			}
+		}
+		flush()
+		if len(segs) > 0 {
+			return segs, nil
+		}
+	}
+	text := strings.TrimSpace(decoded.Output.Sentence.Text)
+	if text == "" {
+		text = strings.TrimSpace(decoded.Output.Text)
+	}
+	if text == "" && len(decoded.Output.Choices) > 0 {
+		var parts []string
+		for _, c := range decoded.Output.Choices[0].Message.Content {
+			if t := strings.TrimSpace(c.Text); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		text = strings.Join(parts, "")
+	}
+	if text == "" {
+		return nil, errors.New("语音识别未返回转写文本")
+	}
+	endMS := int(decoded.Usage.Duration * 1000)
+	if endMS < 1000 {
+		endMS = 3000
+	}
+	return []audio.TranscriptSegment{
+		{
+			ID:      "seg_1",
+			Text:    text,
+			StartMS: 0,
+			EndMS:   endMS,
+		},
+	}, nil
 }

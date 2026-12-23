@@ -44,7 +44,7 @@ func TestDashScopeStudioMediaContracts(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"output":{"task_id":"video","task_status":"SUCCEEDED","video_url":"https://cdn.example.com/shot.mp4"}}`))
 		case "/api/v1/services/audio/tts/SpeechSynthesizer":
-			if payload.Input["voice"] != "Cherry" || payload.Input["text"] != "Hello" || payload.Parameters["format"] != "mp3" {
+			if payload.Input["voice"] != "Cherry" || payload.Input["text"] != "Hello" || payload.Input["format"] != "mp3" || payload.Input["sample_rate"] != float64(22050) || len(payload.Parameters) != 0 {
 				t.Errorf("wrong voice payload: %+v", payload)
 			}
 			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/shot.mp3"}}}`))
@@ -89,8 +89,8 @@ func TestDashScopeVoiceNormalizationAndQwenInpaintAndHappyVideo(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/services/audio/tts/SpeechSynthesizer":
-			if payload.Parameters["format"] != "mp3" {
-				t.Errorf("expected parameters.format=mp3, got %+v", payload.Parameters)
+			if payload.Input["format"] != "mp3" || payload.Input["sample_rate"] != float64(22050) {
+				t.Errorf("expected input.format=mp3 and input.sample_rate=22050, got %+v", payload.Input)
 			}
 			voiceStr, _ := payload.Input["voice"].(string)
 			if voiceStr == "" {
@@ -103,8 +103,8 @@ func TestDashScopeVoiceNormalizationAndQwenInpaintAndHappyVideo(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"message":"unsupported"}}`))
 		case "/api/v1/services/aigc/multimodal-generation/generation":
 			if payload.Model == "qwen-audio-3.0-tts-plus" {
-				if payload.Input["voice"] != "xunanchuan_v3.1" {
-					t.Errorf("expected fallback multimodal voice xunanchuan_v3.1, got %v", payload.Input["voice"])
+				if payload.Input["voice"] != "longanlufeng" {
+					t.Errorf("expected fallback multimodal voice longanlufeng, got %v", payload.Input["voice"])
 				}
 				_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/fallback.mp3"}}}`))
 				return
@@ -243,7 +243,7 @@ func TestDashScopeVoiceMultimodalFallbackAndErrorPrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("compatible speech url error never masks DashScope TTS error", func(t *testing.T) {
+	t.Run("multimodal url error never masks SpeechSynthesizer error", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/services/audio/tts/SpeechSynthesizer":
@@ -251,7 +251,7 @@ func TestDashScopeVoiceMultimodalFallbackAndErrorPrecedence(t *testing.T) {
 				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"[cosyvoice:]Engine error [411]"}`))
 			case "/api/v1/services/aigc/multimodal-generation/generation":
 				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"real multimodal tts error"}`))
+				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"url error, please check url"}`))
 			case "/compatible-mode/v1/audio/speech":
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"url error, please check url"}`))
@@ -262,8 +262,89 @@ func TestDashScopeVoiceMultimodalFallbackAndErrorPrecedence(t *testing.T) {
 		defer server.Close()
 		provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
 		_, err := GenerateShotVoice(context.Background(), server.Client(), provider, "fake-key", "qwen-audio-3.0-tts-plus", "测试", "voice_corp_narrator")
-		if err == nil || !strings.Contains(err.Error(), "real multimodal tts error") {
-			t.Fatalf("expected real multimodal error, got %v", err)
+		if err == nil || !strings.Contains(err.Error(), "Engine error [411]") {
+			t.Fatalf("expected SpeechSynthesizer error, got %v", err)
 		}
 	})
+}
+
+func TestDashScopeTokenPlanTTSContract(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/services/audio/tts/SpeechSynthesizer" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		var payload struct {
+			Model      string         `json:"model"`
+			Input      map[string]any `json:"input"`
+			Parameters map[string]any `json:"parameters"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Model != "qwen-audio-3.0-tts-plus" || payload.Input["format"] != "mp3" || payload.Input["sample_rate"] != float64(22050) || len(payload.Parameters) != 0 {
+			t.Fatalf("unexpected token-plan TTS payload: %+v", payload)
+		}
+		voice, _ := payload.Input["voice"].(string)
+		seen = append(seen, voice)
+		if voice == "longanhuan_v3.6" {
+			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/token-plan.mp3"}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"code":"InvalidParameter","message":"voice not found"}`))
+	}))
+	defer server.Close()
+	provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+	got, err := GenerateShotVoice(context.Background(), server.Client(), provider, "sk-sp-test", "qwen-audio-3.0-tts-plus", "春分雨夜", "voice_corp_narrator")
+	if err != nil || got != "https://cdn.example.com/token-plan.mp3" {
+		t.Fatalf("expected token-plan.mp3, got url=%q err=%v seen=%v", got, err, seen)
+	}
+	if len(seen) < 2 || seen[0] != "longanlufeng" || seen[1] != "longanhuan_v3.6" {
+		t.Fatalf("unexpected voice order: %v", seen)
+	}
+}
+
+func TestDashScopeTokenPlanASRContract(t *testing.T) {
+	mode := "words"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/services/aigc/multimodal-generation/generation" {
+			t.Fatalf("unexpected ASR path: %s", r.URL.Path)
+		}
+		var payload struct {
+			Model      string         `json:"model"`
+			Input      map[string]any `json:"input"`
+			Parameters map[string]any `json:"parameters"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Model != "qwen-audio-3.0-asr-flash" || payload.Parameters["format"] != "wav" {
+			t.Fatalf("unexpected ASR payload: %+v", payload)
+		}
+		hints, _ := payload.Parameters["language_hints"].([]any)
+		if len(hints) != 1 || hints[0] != "zh" {
+			t.Fatalf("expected language_hints=[zh], got %+v", hints)
+		}
+		msgs, _ := payload.Input["messages"].([]any)
+		if len(msgs) != 1 {
+			t.Fatalf("expected 1 message, got %+v", payload.Input)
+		}
+		if mode == "words" {
+			_, _ = w.Write([]byte(`{"output":{"sentence":{"text":"你好世界。","words":[{"begin_time":0,"end_time":500,"text":"你好"},{"begin_time":500,"end_time":1200,"text":"世界。"}]}},"usage":{"duration":1.2}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"output":{"text":"春分雨夜观星台"},"usage":{"duration":2.5}}`))
+	}))
+	defer server.Close()
+	provider := catalog.Provider{BaseURL: server.URL + "/compatible-mode/v1", Protocol: catalog.ProtocolOpenAIChat}
+	segs, err := TranscribeDashScopeASR(context.Background(), server.Client(), provider, "sk-sp-test", "qwen-audio-3.0-asr-flash", []byte("RIFFmock"), "clip.wav", "zh-CN")
+	if err != nil || len(segs) != 1 || segs[0].Text != "你好世界。" || segs[0].StartMS != 0 || segs[0].EndMS != 1200 {
+		t.Fatalf("unexpected word-timed ASR segments: %+v err=%v", segs, err)
+	}
+	mode = "text"
+	segs2, err := TranscribeDashScopeASR(context.Background(), server.Client(), provider, "sk-sp-test", "qwen-audio-3.0-asr-flash", []byte("RIFFmock"), "clip.wav", "zh-CN")
+	if err != nil || len(segs2) != 1 || segs2[0].Text != "春分雨夜观星台" || segs2[0].EndMS != 2500 {
+		t.Fatalf("unexpected plain-text ASR segments: %+v err=%v", segs2, err)
+	}
 }

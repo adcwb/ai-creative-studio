@@ -498,14 +498,23 @@ func buildLiveTaskExecutorWithAllDeps(
 						return nil, 1, readErr
 					}
 					lang, _ := extra["language"].(string)
-					segs, trErr := providers.TranscribeOpenAIAudio(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, audioBytes, fname, lang)
+					lowerASR := strings.ToLower(strings.TrimSpace(execSlot.Model.ModelCode))
+					var segs []audio.TranscriptSegment
+					var trErr error
+					mode := "openai_asr_live"
+					if (strings.HasPrefix(lowerASR, "qwen-audio-") && strings.Contains(lowerASR, "-asr")) || strings.HasPrefix(lowerASR, "qwen3-asr") {
+						segs, trErr = providers.TranscribeDashScopeASR(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, audioBytes, fname, lang)
+						mode = "dashscope_asr_live"
+					} else {
+						segs, trErr = providers.TranscribeOpenAIAudio(ctx, httpClient, execSlot.Provider, execSlot.APIKey, execSlot.Model.ModelCode, audioBytes, fname, lang)
+					}
 					if trErr != nil {
 						return nil, int(time.Since(started).Milliseconds()), trErr
 					}
 					if err := audio.ValidateTranscriptSegments(segs); err != nil {
 						return nil, 1, err
 					}
-					return map[string]any{"segments": segs, "mode": "openai_asr_live", "model_code": execSlot.Model.ModelCode}, int(time.Since(started).Milliseconds()), nil
+					return map[string]any{"segments": segs, "mode": mode, "model_code": execSlot.Model.ModelCode}, int(time.Since(started).Milliseconds()), nil
 				}
 			}
 			media, err := speechSource(ctx, httpClient, blobStore, source)
