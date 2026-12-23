@@ -1,41 +1,41 @@
 [data-theme='dark'] .landing-root {
-  --brand-canvas: #090a0b;
-  --brand-surface-1: #111215;
-  --brand-surface-2: #17191d;
-  --brand-elevated: rgb(20 22 26 / 78%);
+  --brand-canvas: #080a0c;
+  --brand-surface-1: #101316;
+  --brand-surface-2: #161a1f;
+  --brand-elevated: rgb(18 22 27 / 82%);
   --brand-hairline: rgb(255 255 255 / 9%);
-  --brand-border-strong: rgb(255 255 255 / 16%);
-  --brand-ink: #f3f4f2;
-  --brand-muted: #989ca3;
-  --brand-subtle: #6e727a;
-  --brand-accent-ink: #d9e4b5;
-  --brand-accent-soft: rgb(36 75 59 / 24%);
-  --brand-cta-bg: #d9e4b5;
-  --brand-cta-ink: #11241c;
-  --brand-cta-hover: #e5eec8;
-  --brand-glow-a: rgb(36 75 59 / 34%);
-  --brand-glow-b: rgb(92 104 212 / 16%);
-  --brand-shadow-stage: 0 32px 96px rgb(0 0 0 / 65%);
+  --brand-border-strong: rgb(255 255 255 / 17%);
+  --brand-ink: #f2f4f3;
+  --brand-muted: #9aa1a8;
+  --brand-subtle: #737a82;
+  --brand-accent-ink: #d4e4a8;
+  --brand-accent-soft: rgb(32 74 58 / 28%);
+  --brand-cta-bg: #d4e4a8;
+  --brand-cta-ink: #0f241c;
+  --brand-cta-hover: #e3f0be;
+  --brand-glow-a: rgb(31 82 63 / 32%);
+  --brand-glow-b: rgb(62 92 168 / 15%);
+  --brand-shadow-stage: 0 36px 96px rgb(0 0 0 / 68%);
 }
 
 [data-theme='light'] .landing-root {
-  --brand-canvas: #f6f7f4;
+  --brand-canvas: #f5f7f6;
   --brand-surface-1: #ffffff;
-  --brand-surface-2: #edf0ea;
-  --brand-elevated: rgb(255 255 255 / 84%);
-  --brand-hairline: rgb(18 24 20 / 9%);
-  --brand-border-strong: rgb(18 24 20 / 16%);
-  --brand-ink: #141715;
-  --brand-muted: #565c58;
-  --brand-subtle: #78807b;
-  --brand-accent-ink: #1f4a3a;
-  --brand-accent-soft: rgb(31 74 58 / 9%);
-  --brand-cta-bg: #1f4a3a;
+  --brand-surface-2: #ebefec;
+  --brand-elevated: rgb(255 255 255 / 88%);
+  --brand-hairline: rgb(16 24 22 / 9%);
+  --brand-border-strong: rgb(16 24 22 / 16%);
+  --brand-ink: #121716;
+  --brand-muted: #4f5855;
+  --brand-subtle: #6f7875;
+  --brand-accent-ink: #184e3d;
+  --brand-accent-soft: rgb(24 78 61 / 9%);
+  --brand-cta-bg: #184e3d;
   --brand-cta-ink: #ffffff;
-  --brand-cta-hover: #173a2d;
-  --brand-glow-a: rgb(31 74 58 / 14%);
-  --brand-glow-b: rgb(154 179 146 / 18%);
-  --brand-shadow-stage: 0 28px 84px rgb(18 24 20 / 12%);
+  --brand-cta-hover: #123d30;
+  --brand-glow-a: rgb(24 78 61 / 12%);
+  --brand-glow-b: rgb(92 146 132 / 16%);
+  --brand-shadow-stage: 0 28px 80px rgb(16 24 22 / 11%);
 }
 
 .landing-root {
@@ -660,7 +660,7 @@
 }
 
 .landing-workbench-cell {
-  grid-column: span 3;
+  grid-column: span 4;
   padding: 24px;
   background: var(--brand-surface-1);
   display: flex;

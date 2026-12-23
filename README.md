@@ -12,12 +12,15 @@
   - 创作端 **`StudioShell`（`/studio/*`）**：固定 **56px 极简图标导航轨**、黑曜石暗房（Obsidian Darkroom）/ 标准日光看样台（D65 Daylight）光学无偏色双主题、`⌘K` 全局指令与 Skill 面板、非模态可拖拽 **企业资产抽屉（`AssetDrawer`）** 与 340px 可收折 **AI 副驾 / 动态能力检查器**。
   - 企业后台 **`AdminShell`（`/admin/*`）**：2000 人层级部门树、跨部门虚拟项目组、五级数据范围 RBAC 矩阵、四层模型与 GPU 算力网关、在线 `SKILL.md` 仓库与 MCP Server 管理、用量与安全审计日志。
 - **纯 Web 自主注册制**：员工通过 `/auth` 自主注册（Argon2id + 可选企业邮箱后缀白名单），初始超级管理员由 `cmd/studio-admin` 离线引导；**无本地账号批量导入或后台代建账号入口**。
-- **五大专业创作域**：
-  1. `/studio/canvas` **无限设计画布**：多模型 1–4 并发出图对比、参考连线、局部重绘/抠图、ComfyUI 应用节点、非破坏性海报图层编辑与分层设计包导出。
-  2. `/studio/drama` **故事圣经漫剧工坊**：世界观与版本锁定角色/场景/道具/专属音色、剧本段落锚点 ⇄ 十要素导演分镜联动、连续性冲突拦截、一键推送至剪辑台。
-  3. `/studio/editor` **有声实时多轨剪辑台**：视频/配音/BGM/字幕四轨与人声自动闪避（Ducking）实时预监、H.264/AAC 分段 MP4 渲染计划 + FFprobe 质检，以及一键导出微秒级 **剪映专业版草稿 `.zip`**。
-  4. `/studio/audio` **声音实验室**：`CosyVoice 2/3`（Apache-2.0）5–15s 零样本克隆与多角色台词按句合成、`FunASR`（MIT/Apache-2.0）说话人分离与字级时间戳校对及 SRT/VTT 导出。
-  5. `/studio/avatar` **自研数字人演播厅（`super_admin` / `avatar:*` 独占）**：基于 `MediaPipe` + `MuseTalk 1.5` + `EchoMimicV2` + `SoulX-FlashHead` & `Silero VAD`（零 `InsightFace`、零 AGPL/GPL），交付 1080p 科普成片、WebRTC 全双工可打断实时对话与防风控直播导播台（脚本巡航 + 弹幕插播 + 真人麦克风一键接管 + OBS 纯净源/RTMP），默认强制 AI 生成水印。
+- **全栈私有化创作与自动化域**：
+  1. `/studio/image` **图像创作**：多供应商协议适配（OpenAI / Ark / Gemini / 百炼）、主备槽位故障转移、提示词增强与五级资产入库。
+  2. `/studio/canvas` **无限设计画布**：多模型 1–4 并发出图对比、参考连线、撤销/重做、抠图羽化去绿边、超分 2x / 智能扩图、可执行 ComfyUI 工作流节点，以及真分层 ZIP（真实资产 + 可编辑 SVG）导出。
+  3. `/studio/drama` **故事圣经漫剧工坊**：世界观与版本锁定角色/场景/道具/专属音色、剧本在线编辑、镜头顺序重排、服务端全集批处理（图/音/视）、首尾帧视频协议（Kling / MiniMax / Ark / 百炼）及推送剪辑台。
+  4. `/studio/editor` **有声实时多轨剪辑台**：视频/画中画贴纸（`overlay`）/配音/BGM/字幕多轨、片段倍速（`0.25x–4x`）、自定义字幕样式、人声自动闪避（Ducking）、FFmpeg MP4 渲染与兼容剪映专业版 5.x/6.x 协议（`jianying-pro-v6`）流式 `.zip` 导出。
+  5. `/studio/audio` **声音实验室**：多供应商 TTS/ASR（OpenAI / DashScope）、`CosyVoice 2/3`（Apache-2.0）零样本克隆、配音工程删除、干声与对齐字幕 ZIP 打包导出，以及 AI / 程序合成来源清晰的音效工坊。
+  6. `/studio/copywriting` **文案工坊**：服务端 PostgreSQL 云端草稿持久化（迁移 `0017`）、广告法风险词实时合规检测与一键送入配音/漫剧。
+  7. `/studio/workflows` **模板与工作流**：服务端共享模板、后台队列持久化流水线（`workflow.execute`）、批量 CSV 矩阵任务与 `/admin/agent/orchestration` 专职 Agent 配置 CRUD。
+  8. `/studio/avatar` **自研数字人演播厅（`super_admin` / `avatar:*` 独占）**：基于 `MediaPipe` + `MuseTalk 1.5` + `EchoMimicV2` + `SoulX-FlashHead` & `Silero VAD`（零 `InsightFace`、零 AGPL/GPL），交付 1080p 科普成片、WebRTC 全双工可打断实时对话与防风控直播导播台（OBS 纯净源/RTMP）。
 
 ---
 

@@ -38,11 +38,11 @@ export interface DocSection {
 }
 
 export const DOC_WORKFLOW_STEPS: readonly BilingualText[] = [
-  { zh: '1. 模型接入与槽位绑定', en: '1. Provider & Slot Binding' },
-  { zh: '2. 图像创作 / 无限画布', en: '2. Image & Infinite Canvas' },
-  { zh: '3. 漫剧分镜与动态视频', en: '3. Drama Storyboard & Video' },
-  { zh: '4. 多轨剪辑与配音成片', en: '4. Multi-Track Cut & Dubbing' },
-  { zh: '5. 导出交付与生态连接器', en: '5. Export & Connectors' },
+  { zh: '1. 模型接入与主备槽位', en: '1. Provider & Fallback Slots' },
+  { zh: '2. 文案合规与草稿持久化', en: '2. Copywriting & Compliance' },
+  { zh: '3. 图像 / 画布 / ComfyUI', en: '3. Image, Canvas & ComfyUI' },
+  { zh: '4. 漫剧批处理与多轨剪辑', en: '4. Drama Batch & NLE Cut' },
+  { zh: '5. 声库打包与剪映 v6 交付', en: '5. Audio Bundle & Jianying v6' },
 ]
 
 export const DOC_SECTIONS: readonly DocSection[] = [
@@ -290,10 +290,10 @@ export const DOC_SECTIONS: readonly DocSection[] = [
         },
       },
       {
-        title: { zh: '拖拽资产与分层导出', en: 'Asset Drag-and-Drop & Package Export' },
+        title: { zh: '拖拽资产、ComfyUI 节点与分层 ZIP 导出', en: 'Asset Drop, ComfyUI Execution & Layered ZIP' },
         detail: {
-          zh: '直接从资产抽屉拖拽图片落入画布生成可连线节点，或导出画板海报分层 JSON / PNG 交付下游设计流程。',
-          en: 'Drag workspace assets onto the board to spawn reference nodes, or export structured poster layer JSON / PNG packages.',
+          zh: '支持撤销/重做、超分 2x / 智能扩图后期动作、在 ComfyUI 节点内编辑并运行工作流 JSON，以及导出包含真实素材与可编辑 SVG 的分层 ZIP 设计包。',
+          en: 'Supports undo/redo, 2x upscale/outpaint actions, inline ComfyUI workflow JSON execution, and layered ZIP exports with real assets and editable SVGs.',
         },
       },
     ],
@@ -355,10 +355,10 @@ export const DOC_SECTIONS: readonly DocSection[] = [
         },
       },
       {
-        title: { zh: '生成配音并一键推送至剪辑台', en: 'Synthesize Dubbing & Push to Editor' },
+        title: { zh: '生成配音、调整顺序并一键推送至剪辑台', en: 'Reorder Shots, Batch Generate & Push to Editor' },
         detail: {
-          zh: '可按镜头生成角色对白配音，全部视频与配音就绪后点击顶部「一键推送至剪辑台」，系统自动按顺序装配视频轨、配音轨与字幕轨。',
-          en: 'Optionally synthesize dialogue dubbing per shot, then click "Push to Editor" to assemble video, voice, and subtitle tracks automatically.',
+          zh: '支持在线修订分集脚本、上下按钮重排分镜顺序，以及服务端一键全集批量生成分镜图、对白配音与镜头视频（自动跳过已有成功产物的镜头），就绪后推送至剪辑台。',
+          en: 'Edit episode scripts inline, reorder shots up/down, and run server-side batch generation for images, audio, and videos (skipping already succeeded shots) before pushing to Editor.',
         },
       },
     ],
@@ -410,10 +410,10 @@ export const DOC_SECTIONS: readonly DocSection[] = [
         },
       },
       {
-        title: { zh: '多轨时间轴精细编辑与素材拖入', en: 'Multi-Track Editing & Asset Drop' },
+        title: { zh: '多轨时间轴精细编辑、倍速与字幕样式', en: 'Multi-Track Editing, Speed & Subtitle Styling' },
         detail: {
-          zh: '支持主视频轨、配音轨、BGM 轨与字幕轨：可拖入企业资产库视频/图片/音频，拖拽边缘裁剪入出点、在播放指针处「分割片段」、「复制片段」、「消除空隙」、锁定/独奏/静音轨道及撤销重做。',
-          en: 'Drag assets onto video, voice, BGM, or subtitle tracks; trim edges, split at playhead, duplicate, close gaps, mute/solo/lock tracks, and undo/redo.',
+          zh: '支持主视频轨、画中画/贴纸轨（overlay）、配音轨、BGM 轨与字幕轨：可拖入资产、裁剪分割、调节片段倍速（0.25x–4x），并自定义字幕字号、颜色、描边与对齐位置。',
+          en: 'Edit video, overlay/sticker, voice, BGM, and subtitle tracks with asset drops, trimming, clip speed (0.25x–4x), and customizable subtitle font size, colors, outline, and alignment.',
         },
       },
       {
@@ -424,10 +424,10 @@ export const DOC_SECTIONS: readonly DocSection[] = [
         },
       },
       {
-        title: { zh: '流式渲染 MP4 与导出剪映草稿包', en: 'Render MP4 & Export Jianying Draft' },
+        title: { zh: '流式渲染 MP4 与导出剪映 v6 草稿包', en: 'Render MP4 & Export Jianying Pro v6 Draft' },
         detail: {
-          zh: '点击「流式渲染 MP4」由后端 FFmpeg 合成完整带音轨成片并在页面直接播放/下载；点击「导出剪映草稿包」获取含本地化素材的 .zip 包在剪映专业版继续精修。',
-          en: 'Trigger Stream Render MP4 for a unified FFmpeg MP4 deliverable, or Export Jianying Draft (.zip) for desktop finishing in Jianying Pro.',
+          zh: '点击「流式渲染 MP4」由后端 FFmpeg 合成完整带音轨成片（含倍速、画中画与自定义字幕样式）；点击「导出剪映草稿包」流式打包兼容剪映专业版 5.x/6.x 协议的 .zip 工程。',
+          en: 'Render a complete FFmpeg MP4 (with speed, overlay tracks, and subtitle styling), or stream-export a Jianying Pro 5.x/6.x compatible draft ZIP.',
         },
       },
     ],
@@ -467,10 +467,10 @@ export const DOC_SECTIONS: readonly DocSection[] = [
         },
       },
       {
-        title: { zh: '多角色台词批量合成并推送剪辑台', en: 'Multi-Character Dubbing & Editor Push' },
+        title: { zh: '多角色台词批量合成、干声打包与删除管理', en: 'Dubbing Synthesis, Audio+SRT Bundle & Cleanup' },
         detail: {
-          zh: '在「多角色台词合成台」新增配音工程与分句台词，为每行指定角色音色、情绪与语速并点击合成，试听满意后一键推送到剪辑台配音轨。',
-          en: 'Build multi-line dubbing scripts with per-line voice, emotion, and speed controls, audition results, and push directly to Editor voice tracks.',
+          zh: '支持 OpenAI 与百炼多协议 TTS/ASR、逐句设定情绪与语速；合成完成后可一键「导出干声与字幕」ZIP 包、推送剪辑台或点击「删除工程」清理旧项目，音效工坊清晰标注 AI 模型生成或程序合成预览来源。',
+          en: 'Supports OpenAI and DashScope TTS/ASR with emotion and speed controls, one-click audio + aligned SRT ZIP export, project deletion, and clear AI vs. procedural SFX provenance badges.',
         },
       },
       {
@@ -485,6 +485,46 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       {
         zh: '合成完成的台词、BGM 与听写字幕均可直接「保存至企业素材库」或「推送至剪辑台」，实现音画零门槛对齐。',
         en: 'Save synthesized dialogue, BGM, or transcribed SRT/VTT files straight into your asset library or active editor project.',
+      },
+    ],
+  },
+  {
+    id: 'copywriting-workflows',
+    icon: 'script',
+    route: '/studio/workflows',
+    badge: { zh: '文案与工作流', en: 'Copy & Workflows' },
+    title: { zh: '文案工坊、持久化工作流与专职 Agent 编排', en: 'Copywriting, Durable Workflows & Agent Profiles' },
+    summary: {
+      zh: '文案草稿、创作模板、自动化工作流与专职 Agent 配置均已升级为服务端 PostgreSQL 持久化（迁移 0017），支持广告法合规检查与批量 CSV 矩阵生成。',
+      en: 'Copywriting drafts, creative templates, automated pipelines, and editable Agent profiles are now persisted in PostgreSQL (migration 0017) with ad-law compliance checks and batch CSV execution.',
+    },
+    steps: [
+      {
+        title: { zh: '文案云端草稿与广告法合规检查', en: 'Cloud Copywriting Drafts & Compliance Check' },
+        detail: {
+          zh: '在「文案工坊」生成的内容自动写入服务端草稿库（支持载入与删除）；点击「广告法合规检查」实时识别绝对化与违禁用语并给出整改建议，无风险通过后可一键送入配音或漫剧。',
+          en: 'Generated copy saves automatically to server-side drafts; run Compliance Check to flag risky ad-law claims with remediation hints before sending to Audio or Drama.',
+        },
+      },
+      {
+        title: { zh: '后台持久化流水线与批量矩阵', en: 'Durable Queue Pipeline & Batch Matrix' },
+        detail: {
+          zh: '在「模板与工作流」创建可复用模板，提交单条或「批量矩阵」（每行一条主题, 卖点）任务至 Worker 队列（workflow.execute），自动串联文案、主视觉、配音并生成可直连打开的剪辑工程。',
+          en: 'Save shared templates and submit single or batch CSV jobs to the worker queue (workflow.execute) to chain copy, image, voice, and an auto-populated Editor project.',
+        },
+      },
+      {
+        title: { zh: '专职 Agent 配置中心 CRUD', en: 'Editable Agent Profiles' },
+        detail: {
+          zh: '管理员在 /admin/agent/orchestration 可新增、编辑与删除专职 Agent（slug、所属工作台、推理槽位、温度、系统提示词、绑定 Skills 与 MCP 工具网关）。',
+          en: 'Administrators can create, edit, and delete Agent profiles (slug, studio domain, slot, temperature, system prompt, bound skills, and MCP servers) at /admin/agent/orchestration.',
+        },
+      },
+    ],
+    tips: [
+      {
+        zh: '升级生产环境时请确保执行数据库迁移以应用 0017_production_enhancements.sql。',
+        en: 'Ensure migration 0017_production_enhancements.sql is applied before serving these endpoints in production.',
       },
     ],
   },

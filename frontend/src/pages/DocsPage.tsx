@@ -201,7 +201,6 @@ export function DocsPage() {
               <>
                 {activeSection.id === 'quickstart' && (
                   <section className="docs-hero-card">
-                    <span className="docs-hero-kicker">{t('产品使用文档')}</span>
                     <h1 className="docs-hero-title">{t('映创 Studio v2 功能使用指南')}</h1>
                     <p className="docs-hero-desc">
                       {t(

@@ -21,11 +21,9 @@
 }
 
 .docs-sidebar-heading {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--brand-subtle);
+  color: var(--brand-ink);
 }
 
 .docs-search-wrap {
@@ -117,36 +115,25 @@
 
 .docs-hero-card {
   border-radius: 16px;
-  border: 1px solid var(--brand-border-strong);
+  border: 1px solid var(--brand-hairline);
+  border-top: 2px solid var(--brand-accent-ink);
   background: var(--brand-surface-1);
-  padding: 28px;
+  padding: 30px 32px;
   box-shadow: var(--brand-shadow-stage);
 }
 
-.docs-hero-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--brand-accent-soft);
-  color: var(--brand-accent-ink);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
 .docs-hero-title {
-  margin: 14px 0 0;
+  margin: 0;
   font-size: clamp(1.75rem, 1.3rem + 1.5vw, 2.35rem);
-  line-height: 1.18;
-  letter-spacing: -0.025em;
+  line-height: 1.16;
+  letter-spacing: -0.028em;
   font-weight: 650;
   color: var(--brand-ink);
 }
 
 .docs-hero-desc {
   margin: 12px 0 0;
-  max-width: 68ch;
+  max-width: 64ch;
   font-size: 0.9375rem;
   line-height: 1.7;
   color: var(--brand-muted);
@@ -321,12 +308,12 @@
 }
 
 .docs-subhead {
-  margin: 18px 0 10px;
-  font-size: 0.8125rem;
+  margin: 22px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--brand-hairline);
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--brand-ink);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .docs-steps-list {
@@ -346,7 +333,6 @@
   padding: 12px 14px;
   border-radius: 10px;
   background: var(--brand-surface-2);
-  border: 1px solid var(--brand-hairline);
 }
 
 .docs-step-num {
@@ -425,7 +411,6 @@
   padding: 14px 16px;
   border-radius: 12px;
   background: var(--brand-surface-2);
-  border: 1px solid var(--brand-hairline);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -517,6 +502,16 @@
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--brand-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-search-input,
+  .docs-toc-link,
+  .docs-toc-btn,
+  .docs-github-btn,
+  .docs-pager-btn {
+    transition: none;
+  }
 }
 
 @media (max-width: 960px) {

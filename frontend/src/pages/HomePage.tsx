@@ -31,43 +31,40 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     key: 'canvas',
     tabLabel: '无限设计画布',
     img: '/brand/generated/hero-stage.jpg',
-    title: '无限设计画布 · 多模型并行对比与分层重绘',
-    desc: '同一提示词同时分发至多个绑定模型，画幅比例与参考图上限入队前严格校验。',
+    title: '无限设计画布 · 多模型对比、ComfyUI 与分层 ZIP',
+    desc: '同一提示词并发分发至多模型，内置超分扩图、撤销重做、ComfyUI 节点运行与可编辑 SVG 分层包导出。',
     slot: 'canvas.image_hq',
     railTitle: '节点编排 & 五级资产域',
     railItems: [
       { label: '部门参考资产', badge: 'scope:3' },
-      { label: '全公司品牌标', badge: 'scope:5' },
-      { label: '多模型对比组', badge: '1-4 slots' },
-      { label: '海报分层导出', badge: 'JSON / PNG' },
+      { label: '超分扩图后期', badge: '2x / outpaint' },
+      { label: 'ComfyUI 工作流', badge: 'run-comfy' },
+      { label: '真分层设计包', badge: 'ZIP / SVG' },
     ],
     inspectorTitle: 'capability_spec 物理契约',
     specs: [
       { label: '绑定能力模态', value: 'image_generation', mono: true },
-      { label: '白名单画幅比例', value: '1:1 · 16:9 · 9:16', mono: true },
-      { label: '队列与画布保障', value: 'PG 单事务租约锁 · 蒙版重绘与抠图' },
+      { label: '多模型与故障转移', value: 'OpenAI / Ark / Gemini', mono: true },
+      { label: '队列与画布保障', value: 'PG 单事务租约锁 · 撤销重做与抠图去绿边' },
     ],
   },
   {
     key: 'drama',
     tabLabel: '漫剧工坊',
     img: '/brand/generated/drama-stage.jpg',
-    title: '漫剧工坊 · 十要素分镜拆解与剪辑联动',
-    desc: '通过 Eino ADK 与标准 @Skill 对剧本完成连续性校对，一键推入多轨剪辑线。',
+    title: '漫剧工坊 · 十要素分镜、排序与全集批处理',
+    desc: '在线修订分集脚本、上下重排镜头，并支持服务端全集批量出图、配音与首尾帧视频合成。',
     slot: 'drama.storyboard_llm',
     railTitle: '剧本锚点 & Story Bible',
     railItems: [
-      { label: '剧本段落锚点', badge: 'para_1..N' },
-      { label: '固定角色与场景', badge: 'v1 locked' },
-      { label: '十要素分镜板', badge: '10-elem' },
-      {
-        label: '连接器素材导入',
-        badge: 'cli-hub',
-      },
+      { label: '剧本在线修订', badge: 'PATCH ep' },
+      { label: '镜头顺序重排', badge: 'reorder' },
+      { label: '全集批量生成', badge: 'img/aud/vid' },
+      { label: '连接器素材导入', badge: 'cli-hub' },
     ],
     inspectorTitle: '剧集与分镜契约',
     specs: [
-      { label: '绑定能力模态', value: 'text_chat + video_gen', mono: true },
+      { label: '视频协议适配', value: 'Kling / MiniMax / Ark', mono: true },
       { label: '生产流水线', value: 'Script -> Shot -> Timeline', mono: true },
       { label: '连续性与导出', value: '版本冲突一键修复 · 推送剪辑台' },
     ],
@@ -97,15 +94,15 @@ const STAGE_TABS: readonly StageTabSpec[] = [
     key: 'audio',
     tabLabel: '声音实验室',
     img: '/brand/generated/audio-stage.jpg',
-    title: '声音实验室 · 零样本音色克隆与台词合成',
-    desc: '建立企业专属声库，批量合成剧集角色对白并导出带时间轴字幕文件。',
+    title: '声音实验室 · 多供应商语音与干声字幕打包',
+    desc: '支持 OpenAI 与百炼多协议 TTS/ASR、配音工程删除与干声加对齐 SRT 一键 ZIP 导出。',
     slot: 'audio.voice_tts',
     railTitle: '企业声库 & 字幕同步',
     railItems: [
-      { label: '零样本音色克隆', badge: 'zero-shot' },
+      { label: '多供应商语音', badge: 'TTS / ASR' },
       { label: '剧集对白合成', badge: 'batch TTS' },
-      { label: '角色音色绑定', badge: 'voice_id' },
-      { label: '字幕轨推剪辑', badge: 'SRT / VTT' },
+      { label: '音效来源标识', badge: 'AI / synth' },
+      { label: '干声字幕打包', badge: 'ZIP / SRT' },
     ],
     inspectorTitle: '声音与字幕契约',
     specs: [
@@ -398,13 +395,13 @@ export function HomePage() {
             <span className="landing-protocol-label">{t('原生兼容主流协议与企业基础设施')}</span>
             <div className="landing-protocol-items">
               <span>OpenAI Compatible</span>
-              <span>Anthropic</span>
               <span>Gemini Native</span>
+              <span>Kling / MiniMax Video</span>
               <span>Aliyun Bailian / Ark</span>
-              <span>ComfyUI GPU Pool</span>
+              <span>ComfyUI Workflow</span>
+              <span>Jianying Pro v6</span>
               <span>PostgreSQL 18</span>
               <span>S3 / MinIO</span>
-              <span>1Panel v2</span>
             </div>
           </div>
         </div>
@@ -412,10 +409,10 @@ export function HomePage() {
         <section id="workbenches" className="landing-section">
           <div className="landing-section-head">
             <div>
-              <h2>{t('六大专业创作工作台')}</h2>
+              <h2>{t('八大专业创作工作台')}</h2>
             </div>
             <p>
-              {t('不再是孤立的单点生图工具，而是从脚本分镜、视觉定妆到多轨成片与声音演播的完整协同流水线。')}
+              {t('覆盖文案合规、视觉画布、漫剧分镜、多轨剪辑、声库配音与持久化自动化工作流。')}
             </p>
           </div>
 
@@ -518,6 +515,38 @@ export function HomePage() {
                   {WAVE_HEIGHTS.map((height, idx) => (
                     <span key={idx} style={{ height }} />
                   ))}
+                </div>
+              </div>
+            </article>
+
+            <article className="landing-workbench-cell">
+              <div className="landing-workbench-copy">
+                <h3>
+                  <Icon name="script" />
+                  <span>{t('文案工坊')}</span>
+                </h3>
+                <p>{t('云端持久化草稿与广告法风险词实时检测，一键送入配音或漫剧。')}</p>
+              </div>
+              <div className="landing-workbench-readout">
+                <div className="landing-readout-row">
+                  <strong>Compliance</strong>
+                  <span>{t('绝对化用语检测')}</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="landing-workbench-cell">
+              <div className="landing-workbench-copy">
+                <h3>
+                  <Icon name="spark" />
+                  <span>{t('自动化工作流')}</span>
+                </h3>
+                <p>{t('Worker 队列持久化流水线、批量矩阵与专职 Agent 配置中心。')}</p>
+              </div>
+              <div className="landing-workbench-readout">
+                <div className="landing-readout-row">
+                  <strong>workflow.execute</strong>
+                  <span>{t('直连成片剪辑工程')}</span>
                 </div>
               </div>
             </article>

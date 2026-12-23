@@ -325,6 +325,63 @@ const messages: Record<string, string> = {
   '帮我画一张国风二十四节气竖版海报': 'Draw a vertical Chinese 24 Solar Terms poster',
   '跳到漫剧工坊写一集 3 镜赛博茶馆短剧': 'Open Drama Studio and write a 3-shot cyber teahouse episode',
   '打开剪辑合成台': 'Open Video Editor',
+  '无限设计画布 · 多模型对比、ComfyUI 与分层 ZIP': 'Infinite Canvas · Multi-Model, ComfyUI & Layered ZIP',
+  '同一提示词并发分发至多模型，内置超分扩图、撤销重做、ComfyUI 节点运行与可编辑 SVG 分层包导出。':
+    'Dispatch prompts across models with upscale/outpaint, undo/redo, ComfyUI node execution, and editable SVG layered ZIP export.',
+  '超分扩图后期': 'Upscale & Outpaint',
+  'ComfyUI 工作流': 'ComfyUI Workflow',
+  '真分层设计包': 'Layered Design ZIP',
+  '多模型与故障转移': 'Multi-Provider & Failover',
+  'PG 单事务租约锁 · 撤销重做与抠图去绿边': 'PG transactional lease · Undo/redo & green-screen despill',
+  '漫剧工坊 · 十要素分镜、排序与全集批处理': 'Drama Studio · Storyboard, Reorder & Episode Batch',
+  '在线修订分集脚本、上下重排镜头，并支持服务端全集批量出图、配音与首尾帧视频合成。':
+    'Edit episode scripts inline, reorder shots, and run server-side batch image, voice, and first/last-frame video generation.',
+  '剧本在线修订': 'Inline Script Editing',
+  '镜头顺序重排': 'Shot Reordering',
+  '全集批量生成': 'Episode Batch Run',
+  '视频协议适配': 'Video Protocols',
+  '声音实验室 · 多供应商语音与干声字幕打包': 'Audio Lab · Multi-Provider Voice & ZIP Bundles',
+  '支持 OpenAI 与百炼多协议 TTS/ASR、配音工程删除与干声加对齐 SRT 一键 ZIP 导出。':
+    'OpenAI and DashScope TTS/ASR with dubbing project cleanup and one-click audio + aligned SRT ZIP export.',
+  '多供应商语音': 'Multi-Provider Speech',
+  '音效来源标识': 'SFX Provenance',
+  '干声字幕打包': 'Audio & SRT Bundle',
+  '八大专业创作工作台': 'Eight Specialized Creative Workbenches',
+  '覆盖文案合规、视觉画布、漫剧分镜、多轨剪辑、声库配音与持久化自动化工作流。':
+    'Covering compliant copywriting, visual canvas, drama storyboards, multi-track editing, audio dubbing, and durable workflows.',
+  '云端持久化草稿与广告法风险词实时检测，一键送入配音或漫剧。':
+    'Server-persisted drafts with real-time ad-law risk detection and one-click handoff to Audio or Drama.',
+  '绝对化用语检测': 'Absolute-Claim Check',
+  '自动化工作流': 'Automated Workflows',
+  'Worker 队列持久化流水线、批量矩阵与专职 Agent 配置中心。':
+    'Worker-backed durable pipelines, batch CSV matrix runs, and editable Agent profiles.',
+  '直连成片剪辑工程': 'Linked Editor Projects',
+  '从左侧导航轨或 ⌘K 快速进入全部创作工作台，右侧可随时呼出 AI 导演与参数检查器。':
+    'Jump to any studio from the left rail or ⌘K, and summon the AI Director or Inspector anytime on the right.',
+  '文生图 · 多协议故障转移': 'Txt2Img · Multi-Provider Failover',
+  '支持 OpenAI、Ark、Gemini 与百炼协议，契约级画幅校验、提示词增强与五级资产入库。':
+    'OpenAI, Ark, Gemini, and DashScope adapters with contract-checked aspect ratios, prompt enhancement, and 5-scope assets.',
+  'ComfyUI · 分层 ZIP': 'ComfyUI · Layered ZIP',
+  '多模型并行对比、撤销/重做、超分扩图后期、可执行 ComfyUI 节点与可编辑 SVG 分层包导出。':
+    'Multi-model comparison, undo/redo, upscale/outpaint, executable ComfyUI nodes, and editable SVG layered ZIP exports.',
+  '批处理 · 首尾帧视频': 'Batch · First/Last-Frame Video',
+  '剧本在线修订、镜头排序、Story Bible 连续性校验与全集批量出图/配音/视频合成。':
+    'Inline script edits, shot reordering, Story Bible continuity checks, and server-side episode batch generation.',
+  '倍速画中画 · 剪映 v6': 'Speed & Overlay · Jianying v6',
+  '画中画贴纸轨、0.25x–4x 片段倍速、自定义字幕样式、BGM 自动闪避与剪映 v6 流式导出。':
+    'Overlay/sticker tracks, 0.25x–4x clip speed, custom subtitle styling, BGM ducking, and Jianying v6 streaming export.',
+  '多供应商语音 · 干声打包': 'Multi-Provider TTS · Audio ZIP',
+  '零样本克隆、OpenAI 与百炼多协议 TTS/ASR、干声与对齐 SRT 打包导出及 SFX 来源标识。':
+    'Zero-shot cloning, OpenAI and DashScope TTS/ASR, audio + aligned SRT ZIP export, and SFX provenance labels.',
+  '云端草稿 · 合规检测': 'Cloud Drafts · Compliance',
+  '服务端 PostgreSQL 草稿持久化、广告法风险词实时检测，一键送入配音或漫剧工坊。':
+    'PostgreSQL-persisted drafts with real-time ad-law risk detection and handoff to Audio or Drama Studio.',
+  '后台队列 · 批量矩阵': 'Durable Queue · Batch Matrix',
+  '共享创作模板、Worker 持久化自动化流水线、批量 CSV 矩阵生成并直连剪辑工程。':
+    'Shared templates, durable worker pipelines, batch CSV matrix execution, and linked Editor projects.',
+  '成片体检 · 打包交付': 'Checks · Packaged Delivery',
+  '集中汇总成片视频、图像与配音资产，完成完整性检查、前缀命名下载与草稿包交付。':
+    'Central hub for videos, images, and audio with integrity checks, custom-prefix downloads, and draft export.',
 }
 
 export default messages

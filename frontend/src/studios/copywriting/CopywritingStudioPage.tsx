@@ -51,6 +51,7 @@ export function CopywritingStudioPage() {
   const [pushingAudio, setPushingAudio] = useState(false)
   const [error, setError] = useState<unknown>(undefined)
   const [notice, setNotice] = useState('')
+  const [noticeTone, setNoticeTone] = useState<'success' | 'warning'>('success')
   const [drafts, setDrafts] = useState<CopywritingDraft[]>([])
 
   const loadDrafts = useCallback(async () => {
@@ -108,6 +109,7 @@ export function CopywritingStudioPage() {
         output_text: text,
       })
       setDrafts((prev) => [saved, ...prev.filter((d) => d.id !== saved.id)].slice(0, 50))
+      setNoticeTone('success')
       setNotice(t('文案生成并已保存至云端草稿'))
     } catch (err) {
       setError(err)
@@ -123,6 +125,7 @@ export function CopywritingStudioPage() {
     try {
       const res = await checkCopywritingCompliance(outputText)
       setComplianceIssues(res.issues)
+      setNoticeTone(res.passed ? 'success' : 'warning')
       setNotice(res.passed ? t('广告法合规检测通过') : `${t('发现合规风险项')}: ${res.issues.length}`)
     } catch (err) {
       setError(err)
@@ -136,6 +139,7 @@ export function CopywritingStudioPage() {
     try {
       await deleteCopywritingDraft(id)
       setDrafts((prev) => prev.filter((d) => d.id !== id))
+      setNoticeTone('success')
       setNotice(t('已删除草稿'))
     } catch (err) {
       setError(err)
@@ -146,8 +150,10 @@ export function CopywritingStudioPage() {
     if (!outputText.trim()) return
     try {
       await navigator.clipboard.writeText(outputText)
+      setNoticeTone('success')
       setNotice(t('已复制文案'))
     } catch {
+      setNoticeTone('warning')
       setNotice(t('复制失败，请手动选中复制'))
     }
   }
@@ -207,7 +213,7 @@ export function CopywritingStudioPage() {
       {error !== undefined && <StudioError error={error} />}
       {notice && (
         <div>
-          <StudioTag tone="success">{notice}</StudioTag>
+          <StudioTag tone={noticeTone}>{notice}</StudioTag>
         </div>
       )}
 
