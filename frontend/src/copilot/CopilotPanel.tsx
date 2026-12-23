@@ -108,6 +108,10 @@ export function CopilotPanel({
   const [skills, setSkills] = useState<SkillItem[]>([])
   const [mcps, setMcps] = useState<MCPServerItem[]>([])
   const [prompt, setPrompt] = useState('')
+  const promptRef = useRef('')
+  useEffect(() => {
+    promptRef.current = prompt
+  }, [prompt])
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [attachments, setAttachments] = useState<CopilotImageAttachment[]>([])
   const [uploadingImages, setUploadingImages] = useState(false)
@@ -318,6 +322,11 @@ export function CopilotPanel({
     setRunning(true)
     setError(undefined)
     setStreamEvents([])
+    if (!overridePrompt) {
+      promptRef.current = ''
+      setPrompt('')
+      setAttachments([])
+    }
     let streamedActionCount = 0
     try {
       const run = await startCopilotRun(
@@ -343,11 +352,11 @@ export function CopilotPanel({
         },
       )
       recordRun(run, streamedActionCount)
-      if (!overridePrompt) {
-        setPrompt('')
-        setAttachments([])
-      }
     } catch (err) {
+      if (!overridePrompt && promptRef.current === '') {
+        setPrompt(draft)
+        setAttachments(currentImages)
+      }
       setError(err)
     } finally {
       setPendingTurn(null)
@@ -474,7 +483,7 @@ export function CopilotPanel({
         aria-label={t('AI 导演')}
         tabIndex={0}
       >
-        {runs.length === 0 && streamEvents.length === 0 ? (
+        {runs.length === 0 && streamEvents.length === 0 && !pendingTurn && !running ? (
           <div className="studio-director-welcome">
             <div className="studio-director-welcome-title">
               {t('直接用自然语言告诉我你想做什么')}

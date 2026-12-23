@@ -911,7 +911,29 @@ export function DramaStudioPage() {
     const action = pendingUiAction
     consumeUiAction(action.id)
     const p = action.params ?? {}
+    if (p.already_executed === true) {
+      const targetSeriesId = String(p.series_id ?? '').trim()
+      const targetEpisodeId = String(p.episode_id ?? '').trim()
+      const seq = workspaceSeqRef.current
+      void (async () => {
+        try {
+          const items = await listDramaSeries(workspaceId)
+          if (workspaceSeqRef.current !== seq) return
+          setSeriesList(items)
+          const chosen = targetSeriesId || activeSeriesId || items[0]?.id || ''
+          if (chosen) {
+            setActiveSeriesId(chosen)
+            await loadSeriesDetail(chosen, seq, targetEpisodeId, true)
+          }
+          setEngineNotice(action.label || t('AI 导演已同步最新分集与任务进度'))
+        } catch (err) {
+          if (workspaceSeqRef.current === seq) setError(err)
+        }
+      })()
+      return
+    }
     const idea = String(p.scene_idea ?? '').trim()
+    const reqSeriesId = String(p.series_id ?? '').trim()
     const reqSeriesTitle = String(p.series_title ?? '').trim()
     const reqGenre = String(p.genre ?? '').trim() || genre
     const reqShots = Math.max(1, Math.min(20, Number(p.target_shots) || 3))
@@ -924,8 +946,19 @@ export function DramaStudioPage() {
       setGeneratingLLM(true)
       setError(null)
       try {
-        let targetSeriesId = activeSeriesId
-        if (!targetSeriesId || reqSeriesTitle) {
+        const lowerReqTitle = reqSeriesTitle.toLowerCase()
+        const matched =
+          (reqSeriesId ? seriesList.find((s) => s.id === reqSeriesId) : undefined) ??
+          (lowerReqTitle
+            ? seriesList.find(
+                (s) =>
+                  s.title.trim().toLowerCase() === lowerReqTitle ||
+                  s.title.toLowerCase().includes(lowerReqTitle) ||
+                  lowerReqTitle.includes(s.title.trim().toLowerCase()),
+              )
+            : undefined)
+        let targetSeriesId = matched?.id || activeSeriesId
+        if (!targetSeriesId) {
           const createdSeries = await createDramaSeries({
             workspace_id: workspaceId,
             title: reqSeriesTitle || `${t('AI 导演新建剧集')} · ${idea.slice(0, 12)}`,
@@ -933,6 +966,8 @@ export function DramaStudioPage() {
           setSeriesList((prev) => [createdSeries, ...prev])
           setActiveSeriesId(createdSeries.id)
           targetSeriesId = createdSeries.id
+        } else if (targetSeriesId !== activeSeriesId) {
+          setActiveSeriesId(targetSeriesId)
         }
         const res = await generateDramaFromScene(targetSeriesId, {
           scene_idea: idea,
@@ -965,8 +1000,10 @@ export function DramaStudioPage() {
     activeSeriesId,
     consumeUiAction,
     genre,
+    loadSeriesDetail,
     pendingUiAction,
     refreshGenerationRuns,
+    seriesList,
     seriesLoaded,
     t,
     workspaceId,

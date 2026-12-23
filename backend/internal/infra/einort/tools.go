@@ -137,12 +137,14 @@ func (t *douyinReadTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 }
 
 type studioUIActionTool struct {
-	name   string
-	kind   string
-	route  string
-	label  string
-	desc   string
-	params map[string]*schema.ParameterInfo
+	name    string
+	kind    string
+	route   string
+	label   string
+	desc    string
+	params  map[string]*schema.ParameterInfo
+	spec    agentapp.RunExecutionSpec
+	invoker func(context.Context, agentapp.RunExecutionSpec, string, string) (string, error)
 }
 
 func (t *studioUIActionTool) Info(_ context.Context) (*schema.ToolInfo, error) {
@@ -156,14 +158,17 @@ func (t *studioUIActionTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 func allowedStudioRoute(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	switch trimmed {
-	case "/studio", "/studio/image", "/studio/canvas", "/studio/drama", "/studio/editor", "/studio/audio", "/studio/connectors":
+	case "/studio", "/studio/image", "/studio/canvas", "/studio/drama", "/studio/editor", "/studio/audio", "/studio/connectors", "/studio/copywriting", "/studio/workflows", "/studio/delivery":
 		return trimmed
 	default:
 		return "/studio"
 	}
 }
 
-func (t *studioUIActionTool) InvokableRun(_ context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
+func (t *studioUIActionTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ...einoTool.Option) (string, error) {
+	if t.invoker != nil {
+		return t.invoker(ctx, t.spec, t.name, argumentsInJSON)
+	}
 	args := map[string]any{}
 	if strings.TrimSpace(argumentsInJSON) != "" {
 		_ = json.Unmarshal([]byte(argumentsInJSON), &args)
@@ -238,17 +243,55 @@ func buildBuiltinTools(
 			},
 		},
 		&studioUIActionTool{
-			name:  "studio_create_drama",
-			kind:  "create_drama",
-			route: "/studio/drama",
-			label: "AI 导演已跳转「漫剧工坊」并生成剧本分镜",
-			desc:  "自动跳转到「漫剧工坊」(/studio/drama)，创建剧集并调用 LLM 一键生成剧本与十要素分镜。",
+			name:    "studio_create_drama",
+			kind:    "create_drama",
+			route:   "/studio/drama",
+			label:   "AI 导演已跳转「漫剧工坊」并生成剧本分镜",
+			spec:    spec,
+			invoker: domainInvoker,
+			desc:    "在服务端直接创建或续写漫剧分集并拆解十要素分镜（续写现有剧集请传 series_id 或 series_title，严禁重复建剧），默认自动提交本集分镜图批量生成任务并联动左侧「漫剧工坊」。",
 			params: map[string]*schema.ParameterInfo{
-				"series_title": {Type: schema.String, Desc: "剧集名称（可选；不传则使用当前选中剧集或自动创建）"},
-				"scene_idea":   {Type: schema.String, Required: true, Desc: "故事创意或单集剧情大纲"},
-				"genre":        {Type: schema.String, Desc: "题材风格（如 都市、国风奇幻、赛博科幻）"},
-				"target_shots": {Type: schema.Integer, Desc: "目标分镜数量，默认 3"},
-				"auto_submit":  {Type: schema.Boolean, Desc: "是否自动执行剧本与分镜拆解，默认 true"},
+				"series_id":           {Type: schema.String, Desc: "已有漫剧系列 ID（续集必填，先用 read_story_bible 获取）"},
+				"series_title":        {Type: schema.String, Desc: "剧集名称（若匹配现有剧集将自动续写；不匹配才新建）"},
+				"episode_number":      {Type: schema.Integer, Desc: "目标集数编号（例如第 3 集传 3）"},
+				"episode_title":       {Type: schema.String, Desc: "本集标题（可选，例如《昼夜均分·星图归位》）"},
+				"scene_idea":          {Type: schema.String, Required: true, Desc: "故事创意或单集剧情大纲"},
+				"genre":               {Type: schema.String, Desc: "题材风格（如 都市、国风奇幻、赛博科幻）"},
+				"target_shots":        {Type: schema.Integer, Desc: "目标分镜数量，默认 4"},
+				"auto_submit":         {Type: schema.Boolean, Desc: "是否自动提交素材批量生成任务，默认 true"},
+				"auto_generate_kinds": {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "自动批量生成的素材类型数组，可选 image、audio、video，默认 [\"image\"]"},
+			},
+		},
+		&studioUIActionTool{
+			name:    "studio_drama_batch_generate",
+			kind:    "create_drama",
+			route:   "/studio/drama",
+			label:   "AI 导演已批量提交分镜素材任务",
+			spec:    spec,
+			invoker: domainInvoker,
+			desc:    "对指定漫剧分集执行服务端全集批量素材生成（自动挂载到每个分镜的 candidates 并返回真实任务 ID），会自动跳过已有成功产物的镜头。生成分镜图/配音/视频时必须调用此工具，不要调用 batch_generate_assets。",
+			params: map[string]*schema.ParameterInfo{
+				"series_id":    {Type: schema.String, Desc: "漫剧系列 ID（可选，不传 episode_id 时取最新一集）"},
+				"series_title": {Type: schema.String, Desc: "漫剧系列名称（可选）"},
+				"episode_id":   {Type: schema.String, Desc: "目标分集 ID（推荐传入）"},
+				"kinds":        {Type: schema.Array, ElemInfo: &schema.ParameterInfo{Type: schema.String}, Desc: "要批量生成的类型数组：image、audio、video"},
+			},
+		},
+		&studioUIActionTool{
+			name:    "studio_drama_push_editor",
+			kind:    "editor_action",
+			route:   "/studio/editor",
+			label:   "AI 导演已装配剪辑工程并打开剪辑台",
+			spec:    spec,
+			invoker: domainInvoker,
+			desc:    "把指定漫剧分集已生成的分镜视频/画面/配音/字幕自动选中并装配到真实剪辑工程（创建新工程或更新原工程），可选直接提交 MP4 渲染，并自动跳转到剪辑台打开该工程。",
+			params: map[string]*schema.ParameterInfo{
+				"series_id":         {Type: schema.String, Desc: "漫剧系列 ID（可选）"},
+				"series_title":      {Type: schema.String, Desc: "漫剧系列名称（可选）"},
+				"episode_id":        {Type: schema.String, Desc: "目标分集 ID（推荐传入）"},
+				"editor_project_id": {Type: schema.String, Desc: "若需更新已有剪辑工程则传入；留空则新建"},
+				"auto_render":       {Type: schema.Boolean, Desc: "装配完成后是否立即提交 MP4 渲染，默认 false"},
+				"subtitles":         {Type: schema.String, Desc: "字幕模式：burn、embedded 或 off"},
 			},
 		},
 		&studioUIActionTool{
@@ -256,9 +299,9 @@ func buildBuiltinTools(
 			kind:  "editor_action",
 			route: "/studio/editor",
 			label: "AI 导演已跳转「剪辑合成」执行操作",
-			desc:  "自动跳转到「剪辑合成」(/studio/editor)，可切换指定工程、播放预览、切换 BGM 闪避或提交 MP4 渲染。",
+			desc:  "自动跳转到「剪辑合成」(/studio/editor)，可切换指定工程、播放预览、AI 粗剪、切换 BGM 闪避或提交 MP4 渲染。",
 			params: map[string]*schema.ParameterInfo{
-				"action":     {Type: schema.String, Required: true, Desc: "操作类型：open、play、render_mp4 或 toggle_ducking"},
+				"action":     {Type: schema.String, Required: true, Desc: "操作类型：open、play、rough_cut、render_mp4 或 toggle_ducking"},
 				"project_id": {Type: schema.String, Desc: "目标剪辑工程 ID（可选）"},
 			},
 		},

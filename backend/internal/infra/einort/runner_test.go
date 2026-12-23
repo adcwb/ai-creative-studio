@@ -104,6 +104,38 @@ func TestDomainToolsInvokeConfiguredHandlers(t *testing.T) {
 	}
 }
 
+func TestDramaOrchestrationToolsDelegateToDomainInvoker(t *testing.T) {
+	ctx := context.Background()
+	var called []string
+	invoker := func(_ context.Context, _ agentapp.RunExecutionSpec, name, _ string) (string, error) {
+		called = append(called, name)
+		return `{"status":"ok"}`, nil
+	}
+	spec := agentapp.RunExecutionSpec{
+		Run: agentic.CopilotRun{ID: "run_drama_orch", WorkspaceID: "ws_1"},
+	}
+	tools := buildBuiltinTools(spec, nil, invoker, nil, nil)
+	targets := []string{"studio_create_drama", "studio_drama_batch_generate", "studio_drama_push_editor"}
+	for _, target := range targets {
+		found := false
+		for _, tl := range tools {
+			if st, ok := tl.(*studioUIActionTool); ok && st.name == target {
+				found = true
+				out, err := st.InvokableRun(ctx, `{}`)
+				if err != nil || out != `{"status":"ok"}` {
+					t.Fatalf("tool %s unexpected result: out=%s err=%v", target, out, err)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("missing tool %s", target)
+		}
+	}
+	if len(called) != len(targets) {
+		t.Fatalf("expected %d delegated calls, got %v", len(targets), called)
+	}
+}
+
 func TestEinoRuntime_StudioAutopilotDispatchesUIAction(t *testing.T) {
 	ctx := context.Background()
 	rt := NewRuntime(nil, nil)

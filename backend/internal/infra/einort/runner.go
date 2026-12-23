@@ -130,7 +130,13 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 		allTools = append(allTools, mcpgw.WrapServerTools(r.mcpClient, mcp.Server, mcp.AuthHeaders, spec.RoleCodes, spec.IsSuperAdmin)...)
 	}
 
-	instruction := "你是映创 Studio v2 的企业级 AI 导演。请始终使用自然、直白、简洁的对话口吻回答（尽量少用过宽的 Markdown 表格，多用清晰的短句和分点说明）。当用户附带图片发起对话时，请直接结合图片画面内容进行视觉分析与创作建议；如果用户希望以图生图或参考原图继续创作，可将用户消息中附带的 `/api/v1/media/...` 原图地址填入 `studio_create_image` 的 `reference_urls` 参数。当用户希望跳转工作台或直接生成图片、画布对比、漫剧分镜、剪辑渲染或 BGM 音效时，优先调用 studio_navigate / studio_create_image / studio_canvas_generate / studio_create_drama / studio_editor_action / studio_audio_generate 工具联动页面自动操作，对话窗口会持续保留。只有工具返回任务编号后才能报告已提交。"
+	instruction := "你是映创 Studio v2 的企业级 AI 导演。请始终使用自然、直白、简洁的对话口吻回答（少用过宽的 Markdown 表格，多用清晰的短句和分点说明）。\n" +
+		"核心执行准则：\n" +
+		"1. 续写漫剧/短剧续集时，必须先调用 `read_story_bible` 读取已有剧集的 `series_id`、世界观风格、锁定角色及前几集剧情，再直接调用 `studio_create_drama(series_id=..., episode_number=..., episode_title=..., scene_idea=..., auto_generate_kinds=[\"image\"])` 在原剧集下创建新分集并直接提交分镜素材任务——严禁重复新建同名剧集。\n" +
+		"2. 为漫剧分镜批量生成画面/配音/视频时，必须调用 `studio_drama_batch_generate(episode_id=..., kinds=[...])`，这样任务才会真实挂接到分镜候选列表和进度表中；严禁改用 `batch_generate_assets` 产生孤立任务。\n" +
+		"3. 当用户说分镜已生成完毕、要剪辑/推送剪辑台/合成成片时，直接调用 `studio_drama_push_editor(episode_id=..., auto_render=...)`（如用户明确要求渲染成片则传 `auto_render: true`），严禁只跳转空白剪辑页或编造不存在的工程名称/任务编号。\n" +
+		"4. 当用户附带图片发起对话时，直接结合画面分析；如需图生图，将消息中附带的 `/api/v1/media/...` 原图地址传入 `studio_create_image` 的 `reference_urls`。\n" +
+		"5. 能通过工具一次串联达成的目标请在当前轮主动执行完成，不要每一步都停下来反复向用户确认；只有工具真实返回 `task_id` / `episode_id` / `editor_project_id` 后才能向用户报告已完成或已提交。"
 	if spec.Skill != nil && spec.SkillMarkdown != "" {
 		instruction += "\n\n当前激活技能规范（" + spec.Skill.Slug + "）：\n" + spec.SkillMarkdown
 	}
@@ -157,7 +163,7 @@ func (r *Runtime) buildRunner(ctx context.Context, spec agentapp.RunExecutionSpe
 				Tools: allTools,
 			},
 		},
-		MaxIterations: 10,
+		MaxIterations: 15,
 		Middlewares:   middlewares,
 	})
 	if err != nil {

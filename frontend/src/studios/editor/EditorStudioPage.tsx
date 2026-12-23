@@ -146,6 +146,7 @@ export function EditorStudioPage() {
   const rulerScrubbingRef = useRef(false)
   const workspaceSeqRef = useRef(0)
   const activeRenderTaskIdRef = useRef<string | null>(null)
+  const roughCutRef = useRef<() => Promise<void>>(async () => {})
 
   const resetHistory = useCallback(() => {
     setHistoryPast([])
@@ -987,6 +988,16 @@ export function EditorStudioPage() {
         },
         { replace: true },
       )
+      const seq = workspaceSeqRef.current
+      void listEditorProjects(workspaceId)
+        .then((items) => {
+          if (workspaceSeqRef.current !== seq) return
+          setProjects(items)
+          return selectProject(targetProjectId, seq)
+        })
+        .catch(() => {
+          void selectProject(targetProjectId, seq)
+        })
       setNotice(t('AI 导演已切换目标剪辑工程'))
       return
     }
@@ -996,6 +1007,8 @@ export function EditorStudioPage() {
     if (op === 'play') {
       setPlaying(true)
       setNotice(t('AI 导演已开始播放时间轴预览'))
+    } else if (op === 'rough_cut') {
+      void roughCutRef.current()
     } else if (op === 'render_mp4') {
       void handleRenderMP4()
     } else if (op === 'toggle_ducking') {
@@ -1014,7 +1027,7 @@ export function EditorStudioPage() {
     } else {
       setNotice(t('AI 导演已就位当前剪辑工程'))
     }
-  }, [activeProject, consumeUiAction, handleRenderMP4, pendingUiAction, setSearchParams, t, workspaceId])
+  }, [activeProject, consumeUiAction, handleRenderMP4, pendingUiAction, selectProject, setSearchParams, t, workspaceId])
 
   const appendDroppedAssetToTrack = useCallback(async (dropped: StudioAssetItem, targetTrackId: string) => {
     if (!activeProject || activeProject.workspace_id !== workspaceId) return
@@ -1158,6 +1171,7 @@ export function EditorStudioPage() {
       setRoughCutRunning(false)
     }
   }
+  roughCutRef.current = handleRoughCut
 
   const rulerTicks = useMemo(() => {
     if (totalMS <= 0) return [0]

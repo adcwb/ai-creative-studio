@@ -1180,6 +1180,7 @@ const messages: Record<string, string> = {
   '批量任务清单（每行一条：主题, 卖点描述）': 'Batch items (one per line: title, brief)',
   '例如：\n无线降噪耳机, 40小时续航 通勤安静\n便携咖啡机, 30秒萃取 户外露营': 'e.g.\nWireless ANC Headphones, 40h battery quiet commute\nPortable Coffee Maker, 30s brew camping',
   '批量提交至队列': 'Submit Batch to Queue',
+  'AI 导演已同步最新分集与任务进度': 'AI Director synced the latest episode and task progress',
 }
 
 export default messages

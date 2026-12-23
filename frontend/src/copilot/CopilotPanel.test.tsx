@@ -448,4 +448,41 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
       '/api/v1/media/assets/ws_img/usr_1/ref.png',
     )
   })
+
+  it('clears the composer input immediately on send before the response completes', async () => {
+    useShellStore.setState({ selectedSkillSlug: null, pendingUiAction: null, autopilotStatus: null })
+    let resolveRun!: (resp: Response) => void
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (!String(input).endsWith('/copilot/runs')) return Response.json({ items: [] })
+      return new Promise<Response>((resolve) => {
+        resolveRun = resolve
+      })
+    })
+
+    render(
+      <StudioTheme>
+        <CopilotPanel studioDomain="drama" workspaceId="ws_clear" />
+      </StudioTheme>,
+    )
+
+    const input = screen.getByRole('textbox', { name: '导演指令' }) as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '帮我继续创作第3集' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送给 AI 导演' }))
+
+    // Immediately cleared while request is still in-flight
+    await waitFor(() => expect(input.value).toBe(''))
+    expect(screen.getByText('帮我继续创作第3集')).toBeTruthy()
+
+    resolveRun(
+      Response.json({
+        id: 'run_clear_1',
+        workspace_id: 'ws_clear',
+        studio_domain: 'drama',
+        prompt: '帮我继续创作第3集',
+        status: 'completed',
+        output_text: '已生成第3集。',
+      }),
+    )
+    expect(await screen.findByText('已生成第3集。')).toBeTruthy()
+  })
 })
