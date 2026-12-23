@@ -51,9 +51,18 @@
 }
 
 .studio-dialog-body {
+  flex: 1 1 auto;
   padding: 24px;
   overflow: auto;
   min-height: 0;
+}
+
+.studio-dialog-content > :not(.studio-dialog-header):not(.studio-dialog-body):not(.studio-dialog-actions):not(.studio-alert) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .studio-dialog-actions {

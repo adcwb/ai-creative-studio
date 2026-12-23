@@ -373,7 +373,10 @@ export function TaskCenterPanel() {
               detailTask.status === 'leased' ||
               detailTask.status === 'running'
             return (
-              <div data-testid="task-center-detail-dialog">
+              <div
+                data-testid="task-center-detail-dialog"
+                style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
+              >
                 <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                     <StudioStatusTag status={mapStatus(detailTask.status)} />

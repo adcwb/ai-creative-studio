@@ -44,6 +44,93 @@ func safeSSEError(err error) map[string]any {
 	}
 }
 
+func handleListCopilotThreads(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		limit := 50
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		items, err := svc.ListCopilotThreads(r.Context(), subj, r.URL.Query().Get("workspace_id"), limit)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleGetCopilotThread(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		thread, runs, err := svc.GetCopilotThread(r.Context(), subj, r.PathValue("id"))
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"thread": thread, "runs": runs})
+	}
+}
+
+func handleRenameCopilotThread(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		var body struct {
+			Title string `json:"title"`
+		}
+		if !DecodeJSON(w, r, &body) {
+			return
+		}
+		thread, err := svc.RenameCopilotThread(r.Context(), subj, r.PathValue("id"), body.Title)
+		if err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, thread)
+	}
+}
+
+func handleDeleteCopilotThread(svc *agentapp.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAgentService(w, svc) {
+			return
+		}
+		subj, _, ok := subjectFromRequest(r)
+		if !ok {
+			WriteError(w, http.StatusUnauthorized, "authentication_required", "需要登录")
+			return
+		}
+		if err := svc.DeleteCopilotThread(r.Context(), subj, r.PathValue("id")); err != nil {
+			writeAgentError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": r.PathValue("id")})
+	}
+}
+
 func handleListCopilotRuns(svc *agentapp.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireAgentService(w, svc) {

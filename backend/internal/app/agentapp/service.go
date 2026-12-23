@@ -578,6 +578,111 @@ func (s *Service) ListCopilotRuns(ctx context.Context, actor iam.SubjectContext,
 	return s.store.ListCopilotRuns(ctx, actor.UserID, limit)
 }
 
+func deriveThreadTitle(promptText string, chosenSkill *agentic.Skill) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(promptText, "\r", " "), "\n", " "))
+	trimmed = strings.Join(strings.Fields(trimmed), " ")
+	if trimmed != "" {
+		runes := []rune(trimmed)
+		if len(runes) > 28 {
+			return string(runes[:28]) + "…"
+		}
+		return trimmed
+	}
+	if chosenSkill != nil && strings.TrimSpace(chosenSkill.Name) != "" {
+		return strings.TrimSpace(chosenSkill.Name)
+	}
+	return "新对话"
+}
+
+func (s *Service) ListCopilotThreads(ctx context.Context, actor iam.SubjectContext, workspaceID string, limit int) ([]agentic.CopilotThread, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, err
+	}
+	ts, ok := s.store.(ThreadStore)
+	if !ok {
+		return []agentic.CopilotThread{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	items, err := ts.ListCopilotThreads(ctx, actor.UserID, strings.TrimSpace(workspaceID), limit)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []agentic.CopilotThread{}, nil
+	}
+	return items, nil
+}
+
+func (s *Service) GetCopilotThread(ctx context.Context, actor iam.SubjectContext, threadID string) (*agentic.CopilotThread, []agentic.CopilotRun, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, nil, err
+	}
+	ts, ok := s.store.(ThreadStore)
+	if !ok {
+		return nil, nil, agentic.NewError(503, "storage_unavailable", "会话历史存储尚未就绪")
+	}
+	thread, err := ts.GetCopilotThread(ctx, strings.TrimSpace(threadID))
+	if err != nil {
+		return nil, nil, err
+	}
+	if thread.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return nil, nil, iam.NewError(403, "permission_denied", "无权查看该对话历史")
+	}
+	runs, err := ts.ListCopilotRunsByThread(ctx, thread.ID, 100)
+	if err != nil {
+		return nil, nil, err
+	}
+	if runs == nil {
+		runs = []agentic.CopilotRun{}
+	}
+	return thread, runs, nil
+}
+
+func (s *Service) RenameCopilotThread(ctx context.Context, actor iam.SubjectContext, threadID, title string) (*agentic.CopilotThread, error) {
+	if err := requireCopilotExecute(actor); err != nil {
+		return nil, err
+	}
+	ts, ok := s.store.(ThreadStore)
+	if !ok {
+		return nil, agentic.NewError(503, "storage_unavailable", "会话历史存储尚未就绪")
+	}
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		return nil, agentic.NewFieldError(400, "invalid_input", "对话标题不能为空", "title")
+	}
+	if runes := []rune(cleanTitle); len(runes) > 80 {
+		cleanTitle = string(runes[:80])
+	}
+	thread, err := ts.GetCopilotThread(ctx, strings.TrimSpace(threadID))
+	if err != nil {
+		return nil, err
+	}
+	if thread.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return nil, iam.NewError(403, "permission_denied", "无权修改该对话历史")
+	}
+	return ts.UpdateCopilotThread(ctx, thread.ID, cleanTitle, thread.SkillSlug, s.now())
+}
+
+func (s *Service) DeleteCopilotThread(ctx context.Context, actor iam.SubjectContext, threadID string) error {
+	if err := requireCopilotExecute(actor); err != nil {
+		return err
+	}
+	ts, ok := s.store.(ThreadStore)
+	if !ok {
+		return agentic.NewError(503, "storage_unavailable", "会话历史存储尚未就绪")
+	}
+	thread, err := ts.GetCopilotThread(ctx, strings.TrimSpace(threadID))
+	if err != nil {
+		return err
+	}
+	if thread.UserID != actor.UserID && !actor.Access.IsSuperAdmin {
+		return iam.NewError(403, "permission_denied", "无权删除该对话历史")
+	}
+	return ts.DeleteCopilotThread(ctx, thread.ID)
+}
+
 func sanitizeCopilotImages(raw []agentic.CopilotImageAttachment) ([]agentic.CopilotImageAttachment, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -698,6 +803,57 @@ func (s *Service) StartCopilotRun(
 	if deptID == "" {
 		deptID = iam.PendingDepartmentID
 	}
+	threadID := strings.TrimSpace(in.ThreadID)
+	var activeThread *agentic.CopilotThread
+	threadStore, hasThreads := s.store.(ThreadStore)
+	if hasThreads {
+		if threadID != "" {
+			th, thErr := threadStore.GetCopilotThread(ctx, threadID)
+			if thErr != nil {
+				return nil, thErr
+			}
+			if th.UserID != actor.UserID || th.WorkspaceID != wsID {
+				return nil, agentic.NewFieldError(403, "permission_denied", "该对话不属于当前用户或工作空间", "thread_id")
+			}
+			activeThread = th
+			if len(in.HistoryRunIDs) == 0 {
+				if threadRuns, lrErr := threadStore.ListCopilotRunsByThread(ctx, th.ID, 30); lrErr == nil {
+					var eligible []agentic.CopilotRun
+					for _, prior := range threadRuns {
+						if (prior.StudioDomain == "avatar" && !iam.CanAccessAvatar(actor.Access)) ||
+							(prior.Status != agentic.RunCompleted && prior.Status != agentic.RunRejected) {
+							continue
+						}
+						eligible = append(eligible, prior)
+					}
+					if len(eligible) > 8 {
+						eligible = eligible[len(eligible)-8:]
+					}
+					history = eligible
+				}
+			}
+		} else {
+			newThreadID, idErr := s.newID("thr_")
+			if idErr != nil {
+				return nil, idErr
+			}
+			createdThread, thErr := threadStore.CreateCopilotThread(ctx, agentic.CopilotThread{
+				ID:          newThreadID,
+				UserID:      actor.UserID,
+				DeptID:      deptID,
+				WorkspaceID: wsID,
+				Title:       deriveThreadTitle(promptText, chosenSkill),
+				SkillSlug:   strings.TrimSpace(in.SkillSlug),
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			})
+			if thErr != nil {
+				return nil, thErr
+			}
+			activeThread = createdThread
+			threadID = createdThread.ID
+		}
+	}
 	inputs := make(map[string]any, len(in.Inputs)+1)
 	if in.Inputs != nil {
 		maps.Copy(inputs, in.Inputs)
@@ -708,6 +864,7 @@ func (s *Service) StartCopilotRun(
 
 	run := agentic.CopilotRun{
 		ID:           runID,
+		ThreadID:     threadID,
 		UserID:       actor.UserID,
 		DeptID:       deptID,
 		WorkspaceID:  wsID,
@@ -799,6 +956,13 @@ func (s *Service) StartCopilotRun(
 
 	if err := s.store.UpdateCopilotRunState(ctx, run.ID, run.Status, run.Events, run.OutputText, run.ErrorCode, run.UpdatedAt); err != nil {
 		return nil, err
+	}
+	if hasThreads && activeThread != nil {
+		nextSkill := activeThread.SkillSlug
+		if s := strings.TrimSpace(run.SkillSlug); s != "" {
+			nextSkill = s
+		}
+		_, _ = threadStore.UpdateCopilotThread(ctx, activeThread.ID, activeThread.Title, nextSkill, run.UpdatedAt)
 	}
 	return &run, nil
 }

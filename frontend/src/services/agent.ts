@@ -100,8 +100,22 @@ export interface CopilotImageAttachment {
   mime_type?: string
 }
 
+export interface CopilotThread {
+  id: string
+  user_id: string
+  dept_id: string
+  workspace_id: string
+  title: string
+  skill_slug?: string
+  run_count: number
+  last_prompt?: string
+  created_at: string
+  updated_at: string
+}
+
 export interface CopilotRun {
   id: string
+  thread_id?: string
   user_id: string
   dept_id: string
   workspace_id: string
@@ -235,6 +249,35 @@ export function probeMCPServer(id: string): Promise<MCPServerItem> {
   })
 }
 
+export async function listCopilotThreads(workspaceId?: string): Promise<CopilotThread[]> {
+  const qs = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''
+  const res = await request<{ items: CopilotThread[] }>(`/copilot/threads${qs}`)
+  return res.items ?? []
+}
+
+export async function getCopilotThread(
+  threadId: string,
+): Promise<{ thread: CopilotThread; runs: CopilotRun[] }> {
+  return request<{ thread: CopilotThread; runs: CopilotRun[] }>(
+    `/copilot/threads/${encodeURIComponent(threadId)}`,
+  )
+}
+
+export function renameCopilotThread(threadId: string, title: string): Promise<CopilotThread> {
+  return request<CopilotThread>(`/copilot/threads/${encodeURIComponent(threadId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })
+}
+
+export function deleteCopilotThread(threadId: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(
+    `/copilot/threads/${encodeURIComponent(threadId)}`,
+    { method: 'DELETE' },
+  )
+}
+
 export async function listCopilotRuns(): Promise<CopilotRun[]> {
   const res = await request<{ items: CopilotRun[] }>('/copilot/runs')
   return res.items
@@ -243,6 +286,7 @@ export async function listCopilotRuns(): Promise<CopilotRun[]> {
 export async function startCopilotRun(
   payload: {
     workspace_id: string
+    thread_id?: string
     studio_domain: string
     skill_slug?: string
     prompt: string

@@ -170,6 +170,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/admin/agent/mcp/{id}", handleDeleteMCPServer(cfg.AgentService))
 	mux.HandleFunc("POST /api/v1/admin/agent/mcp/{id}/probe", handleProbeMCPServer(cfg.AgentService))
 
+	mux.HandleFunc("GET /api/v1/copilot/threads", handleListCopilotThreads(cfg.AgentService))
+	mux.HandleFunc("GET /api/v1/copilot/threads/{id}", handleGetCopilotThread(cfg.AgentService))
+	mux.HandleFunc("PATCH /api/v1/copilot/threads/{id}", handleRenameCopilotThread(cfg.AgentService))
+	mux.HandleFunc("DELETE /api/v1/copilot/threads/{id}", handleDeleteCopilotThread(cfg.AgentService))
 	mux.HandleFunc("GET /api/v1/copilot/runs", handleListCopilotRuns(cfg.AgentService))
 	mux.HandleFunc("POST /api/v1/copilot/runs", handleStartCopilotRun(cfg.AgentService))
 	mux.HandleFunc("POST /api/v1/copilot/runs/{id}/resume", handleResumeCopilotRun(cfg.AgentService))

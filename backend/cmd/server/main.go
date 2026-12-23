@@ -746,6 +746,9 @@ func (b dramaTaskBridge) GetTaskStatus(ctx context.Context, actor iam.SubjectCon
 		if mc, ok := t.Result["model_code"].(string); ok {
 			snap.ModelCode = strings.TrimSpace(mc)
 		}
+		if lf, ok := t.Result["last_frame_url"].(string); ok && strings.TrimSpace(lf) != "" {
+			snap.LastFrameURL = strings.TrimSpace(lf)
+		}
 	}
 	return snap, nil
 }

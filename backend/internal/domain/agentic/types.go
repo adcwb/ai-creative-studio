@@ -206,9 +206,24 @@ func ExtractCopilotImages(inputs map[string]any) []CopilotImageAttachment {
 	}
 }
 
+// CopilotThread groups multi-turn AI Director runs into a persistent conversation.
+type CopilotThread struct {
+	ID          string    `json:"id"`
+	UserID      string    `json:"user_id"`
+	DeptID      string    `json:"dept_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Title       string    `json:"title"`
+	SkillSlug   string    `json:"skill_slug,omitempty"`
+	RunCount    int       `json:"run_count"`
+	LastPrompt  string    `json:"last_prompt,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 // CopilotRun records one full execution trace of the Right AI Copilot.
 type CopilotRun struct {
 	ID               string             `json:"id"`
+	ThreadID         string             `json:"thread_id,omitempty"`
 	UserID           string             `json:"user_id"`
 	DeptID           string             `json:"dept_id"`
 	WorkspaceID      string             `json:"workspace_id"`

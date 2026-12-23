@@ -126,6 +126,7 @@ type TaskStatusSnapshot struct {
 	TaskID       string
 	Status       string
 	MediaURL     string
+	LastFrameURL string
 	ModelCode    string
 	ErrorMessage string
 }
@@ -207,14 +208,24 @@ type GeneratedShotSpec struct {
 	TenElements    drama.TenElements `json:"ten_elements"`
 }
 
+type PreviousEpisodeSummary struct {
+	EpisodeNumber    int    `json:"episode_number"`
+	Title            string `json:"title"`
+	ScriptSummary    string `json:"script_summary"`
+	EndingShotTitle  string `json:"ending_shot_title,omitempty"`
+	EndingShotAction string `json:"ending_shot_action,omitempty"`
+	EndingDialogue   string `json:"ending_dialogue,omitempty"`
+}
+
 type GenerateScriptRequest struct {
-	SeriesTitle    string               `json:"series_title"`
-	WorldSetting   string               `json:"world_setting"`
-	StyleGuide     string               `json:"style_guide"`
-	SceneIdea      string               `json:"scene_idea"`
-	Genre          string               `json:"genre"`
-	TargetShots    int                  `json:"target_shots"`
-	ExistingAssets []GeneratedAssetSpec `json:"existing_assets,omitempty"`
+	SeriesTitle      string                   `json:"series_title"`
+	WorldSetting     string                   `json:"world_setting"`
+	StyleGuide       string                   `json:"style_guide"`
+	SceneIdea        string                   `json:"scene_idea"`
+	Genre            string                   `json:"genre"`
+	TargetShots      int                      `json:"target_shots"`
+	ExistingAssets   []GeneratedAssetSpec     `json:"existing_assets,omitempty"`
+	PreviousEpisodes []PreviousEpisodeSummary `json:"previous_episodes,omitempty"`
 }
 
 type GeneratedScriptResult struct {

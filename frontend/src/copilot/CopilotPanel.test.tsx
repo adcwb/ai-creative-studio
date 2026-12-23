@@ -485,4 +485,111 @@ describe('Right AI Copilot (@Skill + Interrupt / Resume)', () => {
     )
     expect(await screen.findByText('已生成第3集。')).toBeTruthy()
   })
+
+  it('loads, switches, renames, and deletes persistent conversation threads', async () => {
+    localStorage.clear()
+    let threads = [
+      {
+        id: 'thr_1',
+        user_id: 'usr_1',
+        dept_id: 'd1',
+        workspace_id: 'ws_hist',
+        title: '春分奇遇导演对话',
+        run_count: 1,
+        last_prompt: '生成第3集',
+        created_at: '2026-12-23T08:00:00Z',
+        updated_at: '2026-12-23T09:00:00Z',
+      },
+      {
+        id: 'thr_2',
+        user_id: 'usr_1',
+        dept_id: 'd1',
+        workspace_id: 'ws_hist',
+        title: '赛博茶馆策划',
+        run_count: 1,
+        last_prompt: '写茶馆脚本',
+        created_at: '2026-12-22T08:00:00Z',
+        updated_at: '2026-12-22T09:00:00Z',
+      },
+    ]
+    const runsByThread: Record<string, unknown[]> = {
+      thr_1: [
+        {
+          id: 'run_t1',
+          thread_id: 'thr_1',
+          workspace_id: 'ws_hist',
+          studio_domain: 'drama',
+          prompt: '生成第3集',
+          status: 'completed',
+          output_text: '第3集已创建。',
+          events_json: [],
+        },
+      ],
+      thr_2: [
+        {
+          id: 'run_t2',
+          thread_id: 'thr_2',
+          workspace_id: 'ws_hist',
+          studio_domain: 'drama',
+          prompt: '写茶馆脚本',
+          status: 'completed',
+          output_text: '茶馆脚本已生成。',
+          events_json: [],
+        },
+      ],
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/copilot/threads?')) {
+        return Response.json({ items: threads })
+      }
+      if (url.includes('/copilot/threads/thr_1') && method === 'GET') {
+        return Response.json({ thread: threads[0], runs: runsByThread.thr_1 })
+      }
+      if (url.includes('/copilot/threads/thr_2') && method === 'GET') {
+        return Response.json({ thread: threads[1], runs: runsByThread.thr_2 })
+      }
+      if (url.includes('/copilot/threads/thr_2') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { title: string }
+        threads = threads.map((t) => (t.id === 'thr_2' ? { ...t, title: body.title } : t))
+        return Response.json(threads.find((t) => t.id === 'thr_2'))
+      }
+      if (url.includes('/copilot/threads/thr_2') && method === 'DELETE') {
+        threads = threads.filter((t) => t.id !== 'thr_2')
+        return Response.json({ deleted: true, id: 'thr_2' })
+      }
+      return Response.json({ items: [] })
+    })
+
+    render(
+      <StudioTheme>
+        <CopilotPanel studioDomain="drama" workspaceId="ws_hist" userId="usr_1" />
+      </StudioTheme>,
+    )
+
+    // Auto-loads the latest thread (thr_1)
+    expect(await screen.findByText('第3集已创建。')).toBeTruthy()
+
+    // Open history drawer and switch to thr_2
+    fireEvent.click(screen.getByRole('button', { name: '历史对话 (2)' }))
+    expect(await screen.findByTestId('copilot-history-drawer')).toBeTruthy()
+    fireEvent.click(screen.getByText('赛博茶馆策划'))
+    expect(await screen.findByText('茶馆脚本已生成。')).toBeTruthy()
+
+    // Rename thr_2
+    fireEvent.click(screen.getByRole('button', { name: '历史对话 (2)' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '重命名' })[1])
+    fireEvent.change(screen.getByRole('textbox', { name: '重命名对话' }), {
+      target: { value: '茶馆第二版' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByText('茶馆第二版')).toBeTruthy()
+
+    // Delete thr_2
+    fireEvent.click(screen.getAllByRole('button', { name: '删除' })[1])
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(screen.queryByText('茶馆第二版')).toBeNull())
+    expect(screen.queryByText('茶馆脚本已生成。')).toBeNull()
+  })
 })

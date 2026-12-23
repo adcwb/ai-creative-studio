@@ -776,6 +776,10 @@ func buildLiveTaskExecutorWithAllDeps(
 					}
 					_ = rc.Close()
 				}
+			} else if isVideoTask {
+				if lf := extractAndPersistVideoLastFrame(ctx, blobStore, task.WorkspaceID, task.ID, media.Key); lf != "" {
+					outMap["last_frame_url"] = lf
+				}
 			}
 			return outMap, latencyMS, nil
 		}

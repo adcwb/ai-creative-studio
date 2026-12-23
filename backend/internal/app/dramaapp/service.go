@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -504,6 +505,12 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 			continue
 		}
 		if c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+			if c.Kind == "video" && strings.TrimSpace(c.LastFrameURL) == "" && c.TaskID != "" {
+				if snap, err := s.taskReader.GetTaskStatus(ctx, actor, workspaceID, c.TaskID); err == nil && snap != nil && strings.TrimSpace(snap.LastFrameURL) != "" {
+					c.LastFrameURL = strings.TrimSpace(snap.LastFrameURL)
+					changed = true
+				}
+			}
 			continue
 		}
 		if c.Status == "failed" {
@@ -524,9 +531,12 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 				changed = true
 			}
 		case "succeeded":
-			if c.Status != "succeeded" || c.MediaURL != snap.MediaURL {
+			if c.Status != "succeeded" || c.MediaURL != snap.MediaURL || (strings.TrimSpace(snap.LastFrameURL) != "" && c.LastFrameURL != strings.TrimSpace(snap.LastFrameURL)) {
 				c.Status = "succeeded"
 				c.MediaURL = snap.MediaURL
+				if strings.TrimSpace(snap.LastFrameURL) != "" {
+					c.LastFrameURL = strings.TrimSpace(snap.LastFrameURL)
+				}
 				c.ModelCode = snap.ModelCode
 				c.ErrorMessage = ""
 				changed = true
@@ -733,6 +743,122 @@ func (s *Service) RepairEpisodeContinuity(ctx context.Context, actor iam.Subject
 	}, nil
 }
 
+func pickShotAnchorVisualURL(sh drama.Shot) string {
+	for i := len(sh.Candidates) - 1; i >= 0; i-- {
+		c := sh.Candidates[i]
+		if c.Kind == "video" && c.Status == "succeeded" && strings.TrimSpace(c.LastFrameURL) != "" {
+			return strings.TrimSpace(c.LastFrameURL)
+		}
+	}
+	for i := len(sh.Candidates) - 1; i >= 0; i-- {
+		c := sh.Candidates[i]
+		if c.Kind == "image" && c.Status == "succeeded" && c.ID == sh.SelectedCandidateID && strings.TrimSpace(c.MediaURL) != "" {
+			return strings.TrimSpace(c.MediaURL)
+		}
+	}
+	for i := len(sh.Candidates) - 1; i >= 0; i-- {
+		c := sh.Candidates[i]
+		if c.Kind == "image" && c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+			return strings.TrimSpace(c.MediaURL)
+		}
+	}
+	return ""
+}
+
+func (s *Service) findCharacterSeriesFallbackRef(ctx context.Context, seriesID, charAssetID string) string {
+	eps, err := s.store.ListEpisodes(ctx, seriesID)
+	if err != nil || len(eps) == 0 {
+		return ""
+	}
+	sort.Slice(eps, func(i, j int) bool {
+		if eps[i].EpisodeNumber != eps[j].EpisodeNumber {
+			return eps[i].EpisodeNumber < eps[j].EpisodeNumber
+		}
+		return eps[i].CreatedAt.Before(eps[j].CreatedAt)
+	})
+	for _, ep := range eps {
+		shots, sErr := s.store.ListShots(ctx, ep.ID)
+		if sErr != nil {
+			continue
+		}
+		sort.Slice(shots, func(i, j int) bool {
+			return shots[i].SequenceNo < shots[j].SequenceNo
+		})
+		for _, candShot := range shots {
+			pinned := false
+			for _, p := range candShot.PinnedAssets {
+				if p.AssetID == charAssetID {
+					pinned = true
+					break
+				}
+			}
+			if !pinned {
+				continue
+			}
+			for i := len(candShot.Candidates) - 1; i >= 0; i-- {
+				c := candShot.Candidates[i]
+				if c.Kind == "image" && c.Status == "succeeded" && strings.TrimSpace(c.MediaURL) != "" {
+					return strings.TrimSpace(c.MediaURL)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) findPreviousContinuityAnchor(ctx context.Context, seriesID string, ep *drama.Episode, sh *drama.Shot) (visualRefURL, anchorTitle, anchorAction string, fromPrevEpisode bool) {
+	if ep == nil || sh == nil {
+		return "", "", "", false
+	}
+	if curShots, err := s.store.ListShots(ctx, ep.ID); err == nil {
+		var prev *drama.Shot
+		for i := range curShots {
+			cs := curShots[i]
+			if cs.ID == sh.ID || cs.SequenceNo >= sh.SequenceNo {
+				continue
+			}
+			if prev == nil || cs.SequenceNo > prev.SequenceNo {
+				cp := cs
+				prev = &cp
+			}
+		}
+		if prev != nil {
+			return pickShotAnchorVisualURL(*prev), prev.Title, strings.TrimSpace(prev.TenElements.SubjectAction), false
+		}
+	}
+	if ep.EpisodeNumber <= 1 {
+		return "", "", "", false
+	}
+	eps, err := s.store.ListEpisodes(ctx, seriesID)
+	if err != nil {
+		return "", "", "", false
+	}
+	var prevEp *drama.Episode
+	for i := range eps {
+		if eps[i].ID == ep.ID || eps[i].EpisodeNumber >= ep.EpisodeNumber {
+			continue
+		}
+		if prevEp == nil || eps[i].EpisodeNumber > prevEp.EpisodeNumber {
+			cp := eps[i]
+			prevEp = &cp
+		}
+	}
+	if prevEp == nil {
+		return "", "", "", false
+	}
+	prevShots, err := s.store.ListShots(ctx, prevEp.ID)
+	if err != nil || len(prevShots) == 0 {
+		return "", "", "", false
+	}
+	last := prevShots[0]
+	for _, ps := range prevShots[1:] {
+		if ps.SequenceNo >= last.SequenceNo {
+			last = ps
+		}
+	}
+	return pickShotAnchorVisualURL(last), last.Title, strings.TrimSpace(last.TenElements.SubjectAction), true
+}
+
 func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectContext, episodeID, shotID, slotCode, kind string) (string, *drama.Shot, error) {
 	if err := requireWrite(actor); err != nil {
 		return "", nil, err
@@ -787,18 +913,36 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 	refURLs := make([]string, 0)
 	seenAssetIDs := make(map[string]bool, len(sh.PinnedAssets))
 	seenRefURLs := make(map[string]bool)
+	appendRef := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed != "" && !seenRefURLs[trimmed] {
+			seenRefURLs[trimmed] = true
+			refURLs = append(refURLs, trimmed)
+		}
+	}
 	for _, pin := range sh.PinnedAssets {
 		if seenAssetIDs[pin.AssetID] {
 			continue
 		}
 		seenAssetIDs[pin.AssetID] = true
 		if a, ok := assetByID[pin.AssetID]; ok {
-			for _, u := range a.RefImageURLs {
-				if trimmed := strings.TrimSpace(u); trimmed != "" && !seenRefURLs[trimmed] {
-					seenRefURLs[trimmed] = true
-					refURLs = append(refURLs, trimmed)
+			if len(a.RefImageURLs) > 0 {
+				for _, u := range a.RefImageURLs {
+					appendRef(u)
+				}
+			} else if normalizedKind == "image" && a.Kind == drama.AssetCharacter && len(refURLs) < 3 {
+				if fallbackCharRef := s.findCharacterSeriesFallbackRef(ctx, ep.SeriesID, a.ID); fallbackCharRef != "" {
+					appendRef(fallbackCharRef)
 				}
 			}
+		}
+	}
+
+	anchorRefURL, anchorTitle, anchorAction, anchorFromPrevEp := "", "", "", false
+	if normalizedKind == "image" || normalizedKind == "video" {
+		anchorRefURL, anchorTitle, anchorAction, anchorFromPrevEp = s.findPreviousContinuityAnchor(ctx, ep.SeriesID, ep, sh)
+		if normalizedKind == "image" && anchorRefURL != "" && len(refURLs) < 3 {
+			appendRef(anchorRefURL)
 		}
 	}
 
@@ -852,7 +996,20 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 				}
 			}
 			if normalizedKind == "image" {
+				if anchorAction != "" {
+					labelPrefix := "承接上一镜头画面"
+					if anchorFromPrevEp {
+						labelPrefix = "承接上集结尾画面"
+					}
+					if strings.TrimSpace(anchorTitle) != "" {
+						parts = append(parts, fmt.Sprintf("%s（%s：%s），保持人物五官、服饰与光影色调延续", labelPrefix, strings.TrimSpace(anchorTitle), trimTitle(anchorAction, 80)))
+					} else {
+						parts = append(parts, fmt.Sprintf("%s（%s），保持人物五官、服饰与光影色调延续", labelPrefix, trimTitle(anchorAction, 80)))
+					}
+				}
 				parts = append(parts, "单帧电影画面，纯净构图，无文字、无水印、无三视图、无分格边框，画面中各角色外形服饰严格区分，禁止同一人物重复出现或分身")
+			} else if normalizedKind == "video" && anchorAction != "" {
+				parts = append(parts, fmt.Sprintf("承接上一镜头结尾动作与氛围：%s", trimTitle(anchorAction, 80)))
 			}
 			prompt = strings.Join(parts, "；") + "。"
 		}
@@ -873,6 +1030,10 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 			}
 			if _, hasFirst := extra["first_frame"]; !hasFirst && fallbackImg != "" {
 				refURLs = []string{fallbackImg}
+				extra["first_frame"] = true
+			}
+			if _, hasFirst := extra["first_frame"]; !hasFirst && anchorRefURL != "" {
+				refURLs = []string{anchorRefURL}
 				extra["first_frame"] = true
 			}
 		}
@@ -1388,24 +1549,6 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		})
 	}
 
-	var generated *GeneratedScriptResult
-	if s.scriptGen != nil {
-		generated, err = s.scriptGen.GenerateScript(ctx, GenerateScriptRequest{
-			SeriesTitle:    ser.Title,
-			WorldSetting:   ser.WorldSetting,
-			StyleGuide:     ser.StyleGuide,
-			SceneIdea:      idea,
-			Genre:          genre,
-			TargetShots:    targetShots,
-			ExistingAssets: existingSpecs,
-		})
-		if err != nil {
-			return nil, failRun(err)
-		}
-	} else {
-		generated = fallbackGenerateScript(ser.Title, idea, genre, targetShots)
-	}
-
 	existingEps, err := s.store.ListEpisodes(ctx, seriesID)
 	if err != nil {
 		return nil, failRun(err)
@@ -1420,6 +1563,59 @@ func (s *Service) GenerateEpisodeFromScene(ctx context.Context, actor iam.Subjec
 		}
 		epNumber = maxEp + 1
 	}
+
+	var priorEps []drama.Episode
+	for _, ex := range existingEps {
+		if ex.EpisodeNumber < epNumber {
+			priorEps = append(priorEps, ex)
+		}
+	}
+	sort.Slice(priorEps, func(i, j int) bool {
+		return priorEps[i].EpisodeNumber < priorEps[j].EpisodeNumber
+	})
+	if len(priorEps) > 3 {
+		priorEps = priorEps[len(priorEps)-3:]
+	}
+	previousSummaries := make([]PreviousEpisodeSummary, 0, len(priorEps))
+	for _, pe := range priorEps {
+		summary := PreviousEpisodeSummary{
+			EpisodeNumber: pe.EpisodeNumber,
+			Title:         pe.Title,
+			ScriptSummary: trimTitle(strings.ReplaceAll(pe.ScriptText, "\n", " "), 220),
+		}
+		if peShots, sErr := s.store.ListShots(ctx, pe.ID); sErr == nil && len(peShots) > 0 {
+			last := peShots[0]
+			for _, ps := range peShots[1:] {
+				if ps.SequenceNo >= last.SequenceNo {
+					last = ps
+				}
+			}
+			summary.EndingShotTitle = last.Title
+			summary.EndingShotAction = trimTitle(last.TenElements.SubjectAction, 140)
+			summary.EndingDialogue = trimTitle(last.TenElements.Dialogue, 100)
+		}
+		previousSummaries = append(previousSummaries, summary)
+	}
+
+	var generated *GeneratedScriptResult
+	if s.scriptGen != nil {
+		generated, err = s.scriptGen.GenerateScript(ctx, GenerateScriptRequest{
+			SeriesTitle:      ser.Title,
+			WorldSetting:     ser.WorldSetting,
+			StyleGuide:       ser.StyleGuide,
+			SceneIdea:        idea,
+			Genre:            genre,
+			TargetShots:      targetShots,
+			ExistingAssets:   existingSpecs,
+			PreviousEpisodes: previousSummaries,
+		})
+		if err != nil {
+			return nil, failRun(err)
+		}
+	} else {
+		generated = fallbackGenerateScript(ser.Title, idea, genre, targetShots)
+	}
+
 	epTitle := strings.TrimSpace(in.EpisodeTitle)
 	if epTitle == "" {
 		epTitle = strings.TrimSpace(generated.EpisodeTitle)

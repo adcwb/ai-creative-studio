@@ -586,3 +586,110 @@ func TestGenerateEpisodePreservesAssetsAndPinsAllMentionedCharacters(t *testing.
 		t.Fatalf("expected both Shen and Lin pinned on shot, got %+v", res.Shots[0].PinnedAssets)
 	}
 }
+
+type capturingTaskDispatcher struct {
+	lastReq TaskDispatchRequest
+}
+
+func (c *capturingTaskDispatcher) DispatchTask(_ context.Context, _ iam.SubjectContext, req TaskDispatchRequest) (string, error) {
+	c.lastReq = req
+	return "tsk_cap_1", nil
+}
+
+func TestEpisodeAndShotContinuityChain(t *testing.T) {
+	store := newMemDramaStore()
+	disp := &capturingTaskDispatcher{}
+	svc := NewService(store, disp, &fakeEditorPusher{}, &seqDramaIDGen{})
+	ctx := context.Background()
+	actor := iam.SubjectContext{
+		UserID:        "u1",
+		PrimaryDeptID: "d1",
+		Access: iam.EffectiveAccess{
+			MaxDataScope:  iam.ScopeDept,
+			PermissionSet: map[string]bool{PermissionWorkspaceRead: true, PermissionWorkspaceWrite: true},
+		},
+	}
+
+	ser, _ := svc.CreateSeries(ctx, actor, CreateSeriesInput{WorkspaceID: "ws_1", Title: "春分奇遇"})
+	shen, _ := svc.UpsertAsset(ctx, actor, ser.ID, UpsertAssetInput{
+		Kind:        drama.AssetCharacter,
+		Name:        "沈砚",
+		Description: "青色圆领官袍",
+		VoiceID:     "voice_corp_narrator",
+	})
+	ep1, _ := svc.CreateEpisode(ctx, actor, ser.ID, CreateEpisodeInput{
+		EpisodeNumber: 1,
+		Title:         "第1集",
+		ScriptText:    "沈砚：印记消失了。",
+	})
+	_, _ = svc.UpsertShot(ctx, actor, ep1.ID, UpsertShotInput{
+		SequenceNo:  1,
+		Title:       "尾镜·星门开启",
+		TenElements: drama.TenElements{SubjectAction: "沈砚推开青铜星门", Dialogue: "走！", DurationSec: 8, AspectRatio: "16:9"},
+		PinnedAssets: []drama.AssetPinRef{
+			{AssetID: shen.ID, AssetKind: drama.AssetCharacter, PinnedVersion: 1},
+		},
+		Candidates: []drama.ShotCandidate{
+			{ID: "c_img1", Kind: "image", Status: "succeeded", MediaURL: "/api/v1/media/outputs/ws_1/ep1_s1.png"},
+			{ID: "c_vid1", Kind: "video", Status: "succeeded", MediaURL: "/api/v1/media/outputs/ws_1/ep1_s1.mp4", LastFrameURL: "/api/v1/media/outputs/ws_1/ep1_s1-lastframe.png"},
+		},
+		SelectedCandidateID: "c_vid1",
+	})
+
+	fakeGen := &fakeSequelScriptGen{
+		res: &GeneratedScriptResult{
+			EpisodeTitle: "第2集",
+			ScriptText:   "沈砚：跨入画中。",
+			Shots: []GeneratedShotSpec{
+				{
+					ParagraphIndex: 0,
+					Title:          "第2集首镜",
+					TenElements:    drama.TenElements{SubjectAction: "沈砚踏入星门", Dialogue: "到了。", DurationSec: 8, AspectRatio: "16:9"},
+				},
+			},
+			EngineSource: "fake",
+		},
+	}
+	svc.SetScriptGenerator(fakeGen)
+
+	res, err := svc.GenerateEpisodeFromScene(ctx, actor, ser.ID, GenerateFromSceneInput{
+		EpisodeNumber:  2,
+		SceneIdea:      "踏入星门",
+		AutoStoryboard: true,
+	})
+	if err != nil {
+		t.Fatalf("GenerateEpisodeFromScene failed: %v", err)
+	}
+	if len(fakeGen.lastReq.PreviousEpisodes) != 1 || fakeGen.lastReq.PreviousEpisodes[0].EndingShotAction != "沈砚推开青铜星门" {
+		t.Fatalf("expected PreviousEpisodes ending shot passed to LLM, got %+v", fakeGen.lastReq.PreviousEpisodes)
+	}
+
+	// Episode 2 Shot 1 image should chain Episode 1 tail frame + Shen's fallback series image.
+	ep2Shot1 := res.Shots[0]
+	if _, _, err := svc.GenerateShotCandidate(ctx, actor, res.Episode.ID, ep2Shot1.ID, "", "image"); err != nil {
+		t.Fatalf("GenerateShotCandidate image failed: %v", err)
+	}
+	refs, _ := disp.lastReq.Extra["reference_urls"].([]string)
+	hasTail := false
+	hasCharFallback := false
+	for _, u := range refs {
+		if u == "/api/v1/media/outputs/ws_1/ep1_s1-lastframe.png" {
+			hasTail = true
+		}
+		if u == "/api/v1/media/outputs/ws_1/ep1_s1.png" {
+			hasCharFallback = true
+		}
+	}
+	if !hasTail || !hasCharFallback {
+		t.Fatalf("expected Ep1 tail frame and character fallback ref in reference_urls, got %+v", refs)
+	}
+
+	// Episode 2 Shot 1 video (with no own image yet) should automatically use Ep1 tail frame as first_frame.
+	if _, _, err := svc.GenerateShotCandidate(ctx, actor, res.Episode.ID, ep2Shot1.ID, "", "video"); err != nil {
+		t.Fatalf("GenerateShotCandidate video failed: %v", err)
+	}
+	vRefs, _ := disp.lastReq.Extra["reference_urls"].([]string)
+	if len(vRefs) != 1 || vRefs[0] != "/api/v1/media/outputs/ws_1/ep1_s1-lastframe.png" || disp.lastReq.Extra["first_frame"] != true {
+		t.Fatalf("expected Ep1 tail frame used as video first_frame, got refs=%+v first_frame=%v", vRefs, disp.lastReq.Extra["first_frame"])
+	}
+}

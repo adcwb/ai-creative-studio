@@ -217,7 +217,10 @@ export function TasksPage() {
           width={780}
           onClose={() => setDetailTask(null)}
         >
-          <div data-testid="admin-task-detail-dialog">
+          <div
+            data-testid="admin-task-detail-dialog"
+            style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
+          >
             <div className="studio-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                 <StudioStatusTag status={normalizeTagStatus(detailTask.status)} />

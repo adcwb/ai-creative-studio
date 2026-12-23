@@ -50,7 +50,15 @@ func summarizeShotKindStatus(sh drama.Shot, kind string) string {
 }
 
 func summarizeShot(sh drama.Shot) map[string]any {
-	return map[string]any{
+	lastFrameURL := ""
+	for i := len(sh.Candidates) - 1; i >= 0; i-- {
+		c := sh.Candidates[i]
+		if c.Kind == "video" && c.Status == "succeeded" && strings.TrimSpace(c.LastFrameURL) != "" {
+			lastFrameURL = strings.TrimSpace(c.LastFrameURL)
+			break
+		}
+	}
+	out := map[string]any{
 		"id":                    sh.ID,
 		"sequence_no":           sh.SequenceNo,
 		"title":                 sh.Title,
@@ -61,6 +69,10 @@ func summarizeShot(sh drama.Shot) map[string]any {
 		"selected_candidate_id": sh.SelectedCandidateID,
 		"has_dialogue":          strings.TrimSpace(sh.TenElements.Dialogue) != "",
 	}
+	if lastFrameURL != "" {
+		out["last_frame_url"] = lastFrameURL
+	}
+	return out
 }
 
 func clipText(s string, maxRunes int) string {

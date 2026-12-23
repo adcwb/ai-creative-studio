@@ -830,3 +830,88 @@ func executeSoundFXGenerate(
 		"size_bytes":          info.SizeBytes,
 	}, latencyMS, nil
 }
+
+// extractVideoLastFrame extracts the final display frame of a video as a PNG via ffmpeg.
+func extractVideoLastFrame(ctx context.Context, videoPath, outPNGPath string) error {
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return err
+	}
+	attempts := [][]string{
+		{"-nostdin", "-hide_banner", "-loglevel", "error", "-sseof", "-0.15", "-i", videoPath, "-frames:v", "1", "-q:v", "2", "-y", outPNGPath},
+		{"-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0", "-i", videoPath, "-frames:v", "1", "-q:v", "2", "-y", outPNGPath},
+	}
+	var lastErr error
+	for _, args := range attempts {
+		cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+		if out, runErr := cmd.CombinedOutput(); runErr != nil {
+			lastErr = fmt.Errorf("ffmpeg last frame failed: %w (%s)", runErr, strings.TrimSpace(string(out)))
+			continue
+		}
+		if fi, statErr := os.Stat(outPNGPath); statErr == nil && fi.Size() > 0 {
+			return nil
+		}
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	return errors.New("last frame png empty")
+}
+
+// extractAndPersistVideoLastFrame implements best-effort tail-frame continuity anchoring
+// (Clip Storyboard Director clue-frame chain): stores <taskID>-lastframe.png alongside the video.
+func extractAndPersistVideoLastFrame(ctx context.Context, store blob.Store, workspaceID, taskID, videoStorageKey string) string {
+	if store == nil || strings.TrimSpace(videoStorageKey) == "" {
+		return ""
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return ""
+	}
+	rc, err := store.GetStream(ctx, videoStorageKey)
+	if err != nil {
+		return ""
+	}
+	defer rc.Close()
+
+	workDir, err := os.MkdirTemp("", "studio-lastframe-*")
+	if err != nil {
+		return ""
+	}
+	defer os.RemoveAll(workDir)
+
+	ext := path.Ext(videoStorageKey)
+	if ext == "" {
+		ext = ".mp4"
+	}
+	videoPath := filepath.Join(workDir, "shot"+ext)
+	outFile, err := os.Create(videoPath)
+	if err != nil {
+		return ""
+	}
+	if _, err := io.Copy(outFile, io.LimitReader(rc, 256<<20)); err != nil {
+		_ = outFile.Close()
+		return ""
+	}
+	if err := outFile.Close(); err != nil {
+		return ""
+	}
+
+	pngPath := filepath.Join(workDir, "lastframe.png")
+	extractCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := extractVideoLastFrame(extractCtx, videoPath, pngPath); err != nil {
+		return ""
+	}
+	f, err := os.Open(pngPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	key := "outputs/" + safePathSegment(workspaceID, "ws_default") + "/" + safePathSegment(taskID, "shot") + "-lastframe.png"
+	info, err := store.PutStream(ctx, key, f, "image/png")
+	if err != nil {
+		return ""
+	}
+	return "/api/v1/media/" + info.Key
+}

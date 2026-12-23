@@ -373,10 +373,10 @@ func (r *AgentRepo) CreateCopilotRun(ctx context.Context, run agentic.CopilotRun
 	eventsRaw, _ := json.Marshal(run.Events)
 	_, err := r.pool.Exec(ctx, `
 INSERT INTO agent_copilot_runs (
-    id, user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
+    id, thread_id, user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
     status, events_json, output_text, error_code, created_at, updated_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		run.ID, run.UserID, run.DeptID, run.WorkspaceID, run.StudioDomain, run.SkillSlug, run.Prompt, inputsRaw,
+) VALUES ($1,NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		run.ID, run.ThreadID, run.UserID, run.DeptID, run.WorkspaceID, run.StudioDomain, run.SkillSlug, run.Prompt, inputsRaw,
 		string(run.Status), eventsRaw, run.OutputText, run.ErrorCode, run.CreatedAt, run.UpdatedAt,
 	)
 	if err != nil {
@@ -390,7 +390,7 @@ func scanCopilotRun(row pgx.Row) (*agentic.CopilotRun, error) {
 	var st string
 	var inputsRaw, eventsRaw []byte
 	if err := row.Scan(
-		&run.ID, &run.UserID, &run.DeptID, &run.WorkspaceID, &run.StudioDomain, &run.SkillSlug, &run.Prompt, &inputsRaw,
+		&run.ID, &run.ThreadID, &run.UserID, &run.DeptID, &run.WorkspaceID, &run.StudioDomain, &run.SkillSlug, &run.Prompt, &inputsRaw,
 		&st, &eventsRaw, &run.OutputText, &run.ErrorCode, &run.CreatedAt, &run.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -409,7 +409,7 @@ func scanCopilotRun(row pgx.Row) (*agentic.CopilotRun, error) {
 
 func (r *AgentRepo) GetCopilotRun(ctx context.Context, id string) (*agentic.CopilotRun, error) {
 	row := r.pool.QueryRow(ctx, `
-SELECT id, user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
+SELECT id, COALESCE(thread_id,''), user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
        status, events_json, output_text, error_code, created_at, updated_at
 FROM agent_copilot_runs WHERE id=$1`, id)
 	run, err := scanCopilotRun(row)
@@ -430,7 +430,7 @@ FROM agent_interrupts WHERE run_id=$1 AND status='pending' ORDER BY created_at D
 
 func (r *AgentRepo) ListCopilotRuns(ctx context.Context, userID string, limit int) ([]agentic.CopilotRun, error) {
 	rows, err := r.pool.Query(ctx, `
-SELECT id, user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
+SELECT id, COALESCE(thread_id,''), user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
        status, events_json, output_text, error_code, created_at, updated_at
 FROM agent_copilot_runs WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2`, userID, limit)
 	if err != nil {
@@ -438,6 +438,129 @@ FROM agent_copilot_runs WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2`, use
 	}
 	defer rows.Close()
 	var out []agentic.CopilotRun
+	for rows.Next() {
+		run, err := scanCopilotRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].Status != agentic.RunInterrupted {
+			continue
+		}
+		run, err := r.GetCopilotRun(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].PendingInterrupt = run.PendingInterrupt
+	}
+	return out, nil
+}
+
+func (r *AgentRepo) CreateCopilotThread(ctx context.Context, thread agentic.CopilotThread) (*agentic.CopilotThread, error) {
+	_, err := r.pool.Exec(ctx, `
+INSERT INTO agent_copilot_threads (id, user_id, dept_id, workspace_id, title, skill_slug, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		thread.ID, thread.UserID, thread.DeptID, thread.WorkspaceID, thread.Title, thread.SkillSlug, thread.CreatedAt, thread.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetCopilotThread(ctx, thread.ID)
+}
+
+func (r *AgentRepo) GetCopilotThread(ctx context.Context, id string) (*agentic.CopilotThread, error) {
+	var th agentic.CopilotThread
+	err := r.pool.QueryRow(ctx, `
+SELECT t.id, t.user_id, t.dept_id, t.workspace_id, t.title, t.skill_slug,
+       (SELECT COUNT(*)::int FROM agent_copilot_runs r WHERE r.thread_id = t.id),
+       COALESCE((SELECT r.prompt FROM agent_copilot_runs r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1), ''),
+       t.created_at, t.updated_at
+FROM agent_copilot_threads t
+WHERE t.id = $1`, id).Scan(
+		&th.ID, &th.UserID, &th.DeptID, &th.WorkspaceID, &th.Title, &th.SkillSlug,
+		&th.RunCount, &th.LastPrompt, &th.CreatedAt, &th.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, agentic.NewError(404, "not_found", "AI 导演对话不存在")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &th, nil
+}
+
+func (r *AgentRepo) ListCopilotThreads(ctx context.Context, userID, workspaceID string, limit int) ([]agentic.CopilotThread, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT t.id, t.user_id, t.dept_id, t.workspace_id, t.title, t.skill_slug,
+       (SELECT COUNT(*)::int FROM agent_copilot_runs r WHERE r.thread_id = t.id),
+       COALESCE((SELECT r.prompt FROM agent_copilot_runs r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1), ''),
+       t.created_at, t.updated_at
+FROM agent_copilot_threads t
+WHERE t.user_id = $1 AND ($2 = '' OR t.workspace_id = $2)
+ORDER BY t.updated_at DESC
+LIMIT $3`, userID, workspaceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]agentic.CopilotThread, 0)
+	for rows.Next() {
+		var th agentic.CopilotThread
+		if err := rows.Scan(
+			&th.ID, &th.UserID, &th.DeptID, &th.WorkspaceID, &th.Title, &th.SkillSlug,
+			&th.RunCount, &th.LastPrompt, &th.CreatedAt, &th.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, th)
+	}
+	return out, rows.Err()
+}
+
+func (r *AgentRepo) UpdateCopilotThread(ctx context.Context, id, title, skillSlug string, updatedAt time.Time) (*agentic.CopilotThread, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE agent_copilot_threads SET title=$1, skill_slug=$2, updated_at=$3 WHERE id=$4`,
+		title, skillSlug, updatedAt, id,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, agentic.NewError(404, "not_found", "AI 导演对话不存在")
+	}
+	return r.GetCopilotThread(ctx, id)
+}
+
+func (r *AgentRepo) DeleteCopilotThread(ctx context.Context, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM agent_copilot_threads WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return agentic.NewError(404, "not_found", "AI 导演对话不存在")
+	}
+	return nil
+}
+
+func (r *AgentRepo) ListCopilotRunsByThread(ctx context.Context, threadID string, limit int) ([]agentic.CopilotRun, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT id, COALESCE(thread_id,''), user_id, dept_id, workspace_id, studio_domain, skill_slug, prompt, inputs_json,
+       status, events_json, output_text, error_code, created_at, updated_at
+FROM agent_copilot_runs
+WHERE thread_id = $1
+ORDER BY created_at ASC
+LIMIT $2`, threadID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]agentic.CopilotRun, 0)
 	for rows.Next() {
 		run, err := scanCopilotRun(rows)
 		if err != nil {

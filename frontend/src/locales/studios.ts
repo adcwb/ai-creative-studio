@@ -1188,6 +1188,11 @@ const messages: Record<string, string> = {
   '确认批量删除所选成品？': 'Delete selected deliverables?',
   '删除后将移除对应的工程、任务记录或资产，且无法恢复：': 'This will permanently remove the underlying project, task output, or asset: ',
   '即将永久删除所选成品数量：': 'Selected deliverables to permanently delete: ',
+  '历史对话': 'History',
+  '搜索历史对话': 'Search conversations',
+  '暂无历史对话': 'No saved conversations yet',
+  '重命名对话': 'Rename conversation',
+  '轮对话': 'turns',
 }
 
 export default messages

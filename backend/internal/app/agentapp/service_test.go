@@ -40,6 +40,7 @@ type fakeAgentStore struct {
 	skills     map[string]agentic.Skill
 	versions   map[string][]agentic.SkillVersion
 	mcps       map[string]MCPServerRecord
+	threads    map[string]agentic.CopilotThread
 	runs       map[string]agentic.CopilotRun
 	interrupts map[string]agentic.InterruptProposal
 }
@@ -49,9 +50,98 @@ func newFakeAgentStore() *fakeAgentStore {
 		skills:     map[string]agentic.Skill{},
 		versions:   map[string][]agentic.SkillVersion{},
 		mcps:       map[string]MCPServerRecord{},
+		threads:    map[string]agentic.CopilotThread{},
 		runs:       map[string]agentic.CopilotRun{},
 		interrupts: map[string]agentic.InterruptProposal{},
 	}
+}
+
+func (f *fakeAgentStore) CreateCopilotThread(_ context.Context, th agentic.CopilotThread) (*agentic.CopilotThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threads[th.ID] = th
+	cp := th
+	return &cp, nil
+}
+func (f *fakeAgentStore) GetCopilotThread(_ context.Context, id string) (*agentic.CopilotThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	th, ok := f.threads[id]
+	if !ok {
+		return nil, agentic.NewError(404, "not_found", "thread not found")
+	}
+	cp := th
+	for _, r := range f.runs {
+		if r.ThreadID == id {
+			cp.RunCount++
+			cp.LastPrompt = r.Prompt
+		}
+	}
+	return &cp, nil
+}
+func (f *fakeAgentStore) ListCopilotThreads(_ context.Context, userID, wsID string, limit int) ([]agentic.CopilotThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]agentic.CopilotThread, 0)
+	for _, th := range f.threads {
+		if th.UserID != userID || (wsID != "" && th.WorkspaceID != wsID) {
+			continue
+		}
+		cp := th
+		for _, r := range f.runs {
+			if r.ThreadID == th.ID {
+				cp.RunCount++
+				cp.LastPrompt = r.Prompt
+			}
+		}
+		out = append(out, cp)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+func (f *fakeAgentStore) UpdateCopilotThread(_ context.Context, id, title, skillSlug string, updatedAt time.Time) (*agentic.CopilotThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	th, ok := f.threads[id]
+	if !ok {
+		return nil, agentic.NewError(404, "not_found", "thread not found")
+	}
+	th.Title = title
+	th.SkillSlug = skillSlug
+	th.UpdatedAt = updatedAt
+	f.threads[id] = th
+	cp := th
+	return &cp, nil
+}
+func (f *fakeAgentStore) DeleteCopilotThread(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.threads[id]; !ok {
+		return agentic.NewError(404, "not_found", "thread not found")
+	}
+	delete(f.threads, id)
+	for rid, r := range f.runs {
+		if r.ThreadID == id {
+			delete(f.runs, rid)
+		}
+	}
+	return nil
+}
+func (f *fakeAgentStore) ListCopilotRunsByThread(_ context.Context, threadID string, limit int) ([]agentic.CopilotRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]agentic.CopilotRun, 0)
+	for _, r := range f.runs {
+		if r.ThreadID == threadID {
+			out = append(out, r)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (f *fakeAgentStore) ListSkills(context.Context) ([]agentic.Skill, error) {
@@ -433,5 +523,66 @@ func TestCopilotCrossDomainHistoryContinuation(t *testing.T) {
 	}, nil)
 	if !errors.As(err, &agErr) || agErr.HTTPStatus != 400 {
 		t.Fatalf("expected 400 invalid_input for cross-user history, got %v", err)
+	}
+}
+
+type capturingHistoryRuntime struct {
+	lastHistoryLen int
+}
+
+func (c *capturingHistoryRuntime) Execute(_ context.Context, spec RunExecutionSpec, _ func(agentic.CopilotEvent) error) (RunOutcome, error) {
+	c.lastHistoryLen = len(spec.History)
+	return RunOutcome{Status: agentic.RunCompleted, OutputText: "ok"}, nil
+}
+
+func (c *capturingHistoryRuntime) Resume(_ context.Context, _ RunExecutionSpec, _ agentic.InterruptProposal, _ string, _ func(agentic.CopilotEvent) error) (RunOutcome, error) {
+	return RunOutcome{Status: agentic.RunCompleted, OutputText: "ok"}, nil
+}
+
+func TestCopilotThreadLifecycleAndAutoHistory(t *testing.T) {
+	ctx := context.Background()
+	rt := &capturingHistoryRuntime{}
+	svc := NewService(newFakeAgentStore(), fakeAgentCipher{}, nil, rt, &seqAgentID{})
+	userA := iam.SubjectContext{UserID: "usr_a", PrimaryDeptID: "d1", Access: iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionSkillExecute: true}}}
+	userB := iam.SubjectContext{UserID: "usr_b", PrimaryDeptID: "d1", Access: iam.EffectiveAccess{PermissionSet: map[string]bool{PermissionSkillExecute: true}}}
+
+	r1, err := svc.StartCopilotRun(ctx, userA, StartCopilotRunInput{
+		WorkspaceID: "ws_t",
+		Prompt:      "创建二十四节气第1集",
+	}, nil)
+	if err != nil || r1.ThreadID == "" {
+		t.Fatalf("expected auto-created thread_id, got r1=%+v err=%v", r1, err)
+	}
+
+	r2, err := svc.StartCopilotRun(ctx, userA, StartCopilotRunInput{
+		WorkspaceID: "ws_t",
+		ThreadID:    r1.ThreadID,
+		Prompt:      "继续生成第2集",
+	}, nil)
+	if err != nil || r2.ThreadID != r1.ThreadID || rt.lastHistoryLen != 1 {
+		t.Fatalf("expected second run to attach thread and auto-load 1 history turn, got r2=%+v histLen=%d err=%v", r2, rt.lastHistoryLen, err)
+	}
+
+	threads, err := svc.ListCopilotThreads(ctx, userA, "ws_t", 20)
+	if err != nil || len(threads) != 1 || threads[0].RunCount != 2 {
+		t.Fatalf("expected 1 thread with 2 runs, got %+v err=%v", threads, err)
+	}
+	renamed, err := svc.RenameCopilotThread(ctx, userA, r1.ThreadID, "春分奇遇导演对话")
+	if err != nil || renamed.Title != "春分奇遇导演对话" {
+		t.Fatalf("rename failed: %+v err=%v", renamed, err)
+	}
+	// Cross-user isolation
+	if _, _, err := svc.GetCopilotThread(ctx, userB, r1.ThreadID); err == nil {
+		t.Fatal("expected userB forbidden from reading userA thread")
+	}
+	if err := svc.DeleteCopilotThread(ctx, userB, r1.ThreadID); err == nil {
+		t.Fatal("expected userB forbidden from deleting userA thread")
+	}
+	if err := svc.DeleteCopilotThread(ctx, userA, r1.ThreadID); err != nil {
+		t.Fatalf("delete thread failed: %v", err)
+	}
+	after, _ := svc.ListCopilotThreads(ctx, userA, "ws_t", 20)
+	if len(after) != 0 {
+		t.Fatalf("expected 0 threads after delete, got %+v", after)
 	}
 }

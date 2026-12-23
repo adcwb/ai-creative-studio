@@ -11,15 +11,20 @@ import { StudioSelect } from '../design-system/components/StudioSelect'
 import { StudioTag } from '../design-system/components/StudioTag'
 import { useI18n } from '../i18n'
 import {
+  deleteCopilotThread,
+  getCopilotThread,
   listCopilotRuns,
+  listCopilotThreads,
   listVisibleMCPServers,
   listVisibleSkills,
   rejectCopilotRun,
+  renameCopilotThread,
   resumeCopilotRun,
   startCopilotRun,
   type CopilotEvent,
   type CopilotImageAttachment,
   type CopilotRun,
+  type CopilotThread,
   type CopilotTokenUsage,
   type MCPServerItem,
   type SkillItem,
@@ -123,30 +128,116 @@ export function CopilotPanel({
   const [running, setRunning] = useState(false)
   const [streamEvents, setStreamEvents] = useState<CopilotEvent[]>([])
   const [runs, setRuns] = useState<CopilotRun[]>([])
+  const [threads, setThreads] = useState<CopilotThread[]>([])
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historySearch, setHistorySearch] = useState('')
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null)
+  const freshSessionRef = useRef(false)
   const activeRun = runs.at(-1)
   const logEnd = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const userPickedSkillRef = useRef(false)
   const bannerTimerRef = useRef<number | null>(null)
+  const threadsSeqRef = useRef(0)
   const storageKey = `studio:director:${userId}:${workspaceId}`
+  const threadStorageKey = `studio:director:thread:${userId}:${workspaceId}`
+
+  const refreshThreads = useCallback(async () => {
+    const seq = ++threadsSeqRef.current
+    try {
+      const items = await listCopilotThreads(workspaceId)
+      const list = Array.isArray(items) ? items : []
+      if (seq === threadsSeqRef.current) {
+        setThreads(list)
+      }
+      return list
+    } catch {
+      return []
+    }
+  }, [workspaceId])
+
+  const loadThread = useCallback(
+    async (threadId: string) => {
+      try {
+        const res = await getCopilotThread(threadId)
+        setActiveThreadId(res.thread.id)
+        freshSessionRef.current = false
+        try {
+          localStorage.setItem(threadStorageKey, res.thread.id)
+        } catch {
+          /* ignore storage errors */
+        }
+        setRuns(Array.isArray(res.runs) ? res.runs : [])
+        setStreamEvents([])
+        setPendingTurn(null)
+        setHistoryOpen(false)
+      } catch (err) {
+        setError(err)
+      }
+    },
+    [threadStorageKey],
+  )
 
   useEffect(() => {
-    const ids = sessionStorage.getItem(storageKey)?.split(',')
-    if (!ids) return
     let mounted = true
-    void listCopilotRuns()
+    freshSessionRef.current = false
+    let savedThreadId: string | null = null
+    try {
+      savedThreadId = localStorage.getItem(threadStorageKey)
+    } catch {
+      savedThreadId = null
+    }
+    void listCopilotThreads(workspaceId)
       .then((items) => {
         if (!mounted) return
-        const saved = ids.flatMap((id) =>
-          items.filter((run) => run.id === id && run.workspace_id === workspaceId),
-        )
-        setRuns((current) => (current.length ? current : saved))
+        const list = Array.isArray(items) ? items : []
+        setThreads(list)
+        if (freshSessionRef.current) return
+        const targetId =
+          savedThreadId && list.some((th) => th.id === savedThreadId)
+            ? savedThreadId
+            : list[0]?.id ?? null
+        if (targetId) {
+          return getCopilotThread(targetId)
+            .then((res) => {
+              if (!mounted || freshSessionRef.current) return
+              setActiveThreadId(res.thread.id)
+              setRuns((current) => (current.length ? current : res.runs ?? []))
+            })
+            .catch(() => {})
+        }
+        const ids = sessionStorage.getItem(storageKey)?.split(',')
+        if (!ids || ids.length === 0) return
+        return listCopilotRuns()
+          .then((runItems) => {
+            if (!mounted) return
+            const saved = ids.flatMap((id) =>
+              runItems.filter((run) => run.id === id && run.workspace_id === workspaceId),
+            )
+            setRuns((current) => (current.length ? current : saved))
+          })
+          .catch(() => {})
       })
-      .catch(() => {})
+      .catch(() => {
+        const ids = sessionStorage.getItem(storageKey)?.split(',')
+        if (!ids) return
+        void listCopilotRuns()
+          .then((items) => {
+            if (!mounted) return
+            const saved = ids.flatMap((id) =>
+              items.filter((run) => run.id === id && run.workspace_id === workspaceId),
+            )
+            setRuns((current) => (current.length ? current : saved))
+          })
+          .catch(() => {})
+      })
     return () => {
       mounted = false
     }
-  }, [storageKey, workspaceId])
+  }, [storageKey, threadStorageKey, workspaceId])
 
   useEffect(() => {
     logEnd.current?.scrollIntoView?.({ block: 'nearest' })
@@ -186,6 +277,16 @@ export function CopilotPanel({
     }
     const next = [...runs.filter((previous) => previous.id !== run.id), run]
     sessionStorage.setItem(storageKey, next.slice(-9).map((item) => item.id).join(','))
+    if (run.thread_id) {
+      setActiveThreadId(run.thread_id)
+      freshSessionRef.current = false
+      try {
+        localStorage.setItem(threadStorageKey, run.thread_id)
+      } catch {
+        /* ignore storage errors */
+      }
+      void refreshThreads()
+    }
     setRuns(next)
     setStreamEvents([])
   }
@@ -332,6 +433,7 @@ export function CopilotPanel({
       const run = await startCopilotRun(
         {
           workspace_id: workspaceId || 'ws_default',
+          thread_id: activeThreadId ?? undefined,
           studio_domain: studioDomain || 'home',
           skill_slug: selectedSkillSlug ?? undefined,
           prompt: requestPrompt,
@@ -429,17 +531,38 @@ export function CopilotPanel({
           {mcps.map((m) => (
             <StudioTag key={m.id}>MCP: {m.server_code}</StudioTag>
           ))}
-          {runs.length > 0 && (
+          <StudioButton
+            size="small"
+            disabled={running}
+            onClick={() => {
+              setHistoryOpen((open) => {
+                const next = !open
+                if (next) void refreshThreads()
+                return next
+              })
+            }}
+          >
+            {threads.length > 0 ? `${t('历史对话')} (${threads.length})` : t('历史对话')}
+          </StudioButton>
+          {(runs.length > 0 || activeThreadId) && (
             <StudioButton
               size="small"
               disabled={running || !!activeRun?.pending_interrupt}
               onClick={() => {
+                freshSessionRef.current = true
                 sessionStorage.removeItem(storageKey)
+                try {
+                  localStorage.removeItem(threadStorageKey)
+                } catch {
+                  /* ignore storage errors */
+                }
+                setActiveThreadId(null)
                 setRuns([])
                 setPrompt('')
                 setAttachments([])
                 setPendingTurn(null)
                 setStreamEvents([])
+                setHistoryOpen(false)
                 setError(undefined)
               }}
             >
@@ -447,6 +570,133 @@ export function CopilotPanel({
             </StudioButton>
           )}
         </div>
+
+        {historyOpen && (
+          <div className="studio-director-history" data-testid="copilot-history-drawer">
+            <StudioInput
+              aria-label={t('搜索历史对话')}
+              placeholder={t('搜索历史对话')}
+              value={historySearch}
+              onChange={setHistorySearch}
+            />
+            {threads.filter((th) => {
+              const q = historySearch.trim().toLowerCase()
+              return !q || th.title.toLowerCase().includes(q) || (th.last_prompt ?? '').toLowerCase().includes(q)
+            }).length === 0 ? (
+              <div className="studio-director-history-meta">{t('暂无历史对话')}</div>
+            ) : (
+              threads
+                .filter((th) => {
+                  const q = historySearch.trim().toLowerCase()
+                  return !q || th.title.toLowerCase().includes(q) || (th.last_prompt ?? '').toLowerCase().includes(q)
+                })
+                .map((th) => (
+                  <div
+                    key={th.id}
+                    className="studio-director-history-item"
+                    data-active={th.id === activeThreadId}
+                    onClick={() => {
+                      if (renamingThreadId === th.id || confirmDeleteThreadId === th.id) return
+                      void loadThread(th.id)
+                    }}
+                  >
+                    {renamingThreadId === th.id ? (
+                      <div className="studio-director-history-row" onClick={(e) => e.stopPropagation()}>
+                        <StudioInput
+                          aria-label={t('重命名对话')}
+                          value={renameDraft}
+                          onChange={setRenameDraft}
+                        />
+                        <StudioButton
+                          size="small"
+                          variant="primary"
+                          onClick={() => {
+                            const nextTitle = renameDraft.trim()
+                            if (!nextTitle) return
+                            void renameCopilotThread(th.id, nextTitle)
+                              .then((updated) => {
+                                threadsSeqRef.current += 1
+                                setThreads((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+                                setRenamingThreadId(null)
+                              })
+                              .catch(setError)
+                          }}
+                        >
+                          {t('保存')}
+                        </StudioButton>
+                        <StudioButton size="small" onClick={() => setRenamingThreadId(null)}>
+                          {t('取消')}
+                        </StudioButton>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="studio-director-history-row">
+                          <span className="studio-director-history-title" title={th.title}>
+                            {th.title}
+                          </span>
+                          <div className="studio-director-history-actions" onClick={(e) => e.stopPropagation()}>
+                            {confirmDeleteThreadId === th.id ? (
+                              <>
+                                <StudioButton
+                                  size="small"
+                                  variant="danger"
+                                  onClick={() => {
+                                    void deleteCopilotThread(th.id)
+                                      .then(() => {
+                                        threadsSeqRef.current += 1
+                                        setThreads((prev) => prev.filter((item) => item.id !== th.id))
+                                        setConfirmDeleteThreadId(null)
+                                        if (activeThreadId === th.id) {
+                                          setActiveThreadId(null)
+                                          setRuns([])
+                                          try {
+                                            localStorage.removeItem(threadStorageKey)
+                                          } catch {
+                                            /* ignore */
+                                          }
+                                        }
+                                      })
+                                      .catch(setError)
+                                  }}
+                                >
+                                  {t('确认删除')}
+                                </StudioButton>
+                                <StudioButton size="small" onClick={() => setConfirmDeleteThreadId(null)}>
+                                  {t('取消')}
+                                </StudioButton>
+                              </>
+                            ) : (
+                              <>
+                                <StudioButton
+                                  size="small"
+                                  onClick={() => {
+                                    setRenamingThreadId(th.id)
+                                    setRenameDraft(th.title)
+                                  }}
+                                >
+                                  {t('重命名')}
+                                </StudioButton>
+                                <StudioButton
+                                  size="small"
+                                  variant="danger"
+                                  onClick={() => setConfirmDeleteThreadId(th.id)}
+                                >
+                                  {t('删除')}
+                                </StudioButton>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="studio-director-history-meta studio-tabular">
+                          {`${th.run_count} ${t('轮对话')}`}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))
+            )}
+          </div>
+        )}
 
         <StudioField label={t('调用 @Skill 技能')}>
           {(p) => (

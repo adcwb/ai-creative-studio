@@ -65,6 +65,7 @@ type UpdateMCPServerInput struct {
 
 type StartCopilotRunInput struct {
 	WorkspaceID   string                           `json:"workspace_id"`
+	ThreadID      string                           `json:"thread_id,omitempty"`
 	StudioDomain  string                           `json:"studio_domain,omitempty"`
 	SkillSlug     string                           `json:"skill_slug,omitempty"`
 	Prompt        string                           `json:"prompt"`
@@ -134,6 +135,16 @@ type Store interface {
 	CreateInterrupt(ctx context.Context, prop agentic.InterruptProposal) error
 	GetInterruptByCheckpoint(ctx context.Context, runID, checkpointID string) (*agentic.InterruptProposal, error)
 	DecideInterrupt(ctx context.Context, interruptID string, nextStatus agentic.InterruptStatus, actorUserID, note string, decidedAt time.Time) error
+}
+
+// ThreadStore persists multi-turn AI Director conversation threads.
+type ThreadStore interface {
+	CreateCopilotThread(ctx context.Context, thread agentic.CopilotThread) (*agentic.CopilotThread, error)
+	GetCopilotThread(ctx context.Context, id string) (*agentic.CopilotThread, error)
+	ListCopilotThreads(ctx context.Context, userID, workspaceID string, limit int) ([]agentic.CopilotThread, error)
+	UpdateCopilotThread(ctx context.Context, id, title, skillSlug string, updatedAt time.Time) (*agentic.CopilotThread, error)
+	DeleteCopilotThread(ctx context.Context, id string) error
+	ListCopilotRunsByThread(ctx context.Context, threadID string, limit int) ([]agentic.CopilotRun, error)
 }
 
 type SecretCipher interface {

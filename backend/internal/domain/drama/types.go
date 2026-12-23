@@ -84,6 +84,7 @@ type ShotCandidate struct {
 	ErrorMessage string    `json:"error_message,omitempty"`
 	ModelCode    string    `json:"model_code,omitempty"`
 	MediaURL     string    `json:"media_url"`
+	LastFrameURL string    `json:"last_frame_url,omitempty"`
 	Seed         int64     `json:"seed,omitempty"`
 	Selected     bool      `json:"selected"`
 	CreatedAt    time.Time `json:"created_at,omitempty"`

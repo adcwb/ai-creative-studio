@@ -51,9 +51,21 @@ func (g *DramaScriptGenerator) GenerateScript(ctx context.Context, req dramaapp.
 				existingHint = "\n已有固定设定库（续写时请优先沿用完全一致的名称，不要重复新建同名角色，也不要把已有合并道具重复拆成新条目）：\n" + strings.Join(lines, "\n")
 			}
 		}
+		prevHint := ""
+		if len(req.PreviousEpisodes) > 0 {
+			lines := make([]string, 0, len(req.PreviousEpisodes))
+			for _, pe := range req.PreviousEpisodes {
+				line := fmt.Sprintf("- 第%d集《%s》：%s", pe.EpisodeNumber, pe.Title, pe.ScriptSummary)
+				if strings.TrimSpace(pe.EndingShotAction) != "" || strings.TrimSpace(pe.EndingDialogue) != "" {
+					line += fmt.Sprintf("（本集结尾镜头「%s」：%s；尾句对白：%s）", pe.EndingShotTitle, pe.EndingShotAction, pe.EndingDialogue)
+				}
+				lines = append(lines, line)
+			}
+			prevHint = "\n前情提要与上集结尾承接（强制剧情与视觉连贯——本集第1镜必须直接从上一集结尾画面、地点、人物状态与悬念顺接，禁止跳跃式重开；集内相邻镜头也必须保持服装、光影与动作因果连贯）：\n" + strings.Join(lines, "\n")
+		}
 		prompt := fmt.Sprintf(
 			"你是专业漫剧编剧与分镜导演。根据系列《%s》（世界观：%s，风格：%s，题材：%s）及场景灵感「%s」，共生成 %d 个分镜镜头。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容视频生成模型）。输出严格 JSON（不加 markdown 代码块）：\n"+
-				`{"episode_title":"第1集 ...","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`+existingHint,
+				`{"episode_title":"第1集 ...","script_text":"角色A：台词\n旁白：...","assets":[{"kind":"character|scene|prop","name":"名称","description":"三视图与外观描述","voice_id":"voice_corp_narrator"}],"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`+existingHint+prevHint,
 			req.SeriesTitle, req.WorldSetting, req.StyleGuide, req.Genre, req.SceneIdea, targetShots,
 		)
 		raw, err := g.callJSONCompletion(ctx, slot, prompt)
@@ -94,7 +106,7 @@ func (g *DramaScriptGenerator) GenerateStoryboard(ctx context.Context, req drama
 	if slot := g.resolveLiveSlot(ctx, "drama.storyboard_director"); slot != nil {
 		paraBytes, _ := json.Marshal(req.Paragraphs)
 		prompt := fmt.Sprintf(
-			"你是漫剧分镜导演。将系列《%s》分集《%s》的剧本段落 %s 拆解为逐镜十要素分镜数组。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容视频生成模型）。输出严格 JSON："+
+			"你是漫剧分镜导演。将系列《%s》分集《%s》的剧本段落 %s 拆解为逐镜十要素分镜数组。每个镜头 duration_sec 必须在 4 到 10 之间（推荐 5 或 8 秒，以兼容视频生成模型）。相邻镜头必须保持服装、光影、空间方位与动作因果连贯（尾帧与下一镜首帧自然承接）。输出严格 JSON："+
 				`{"shots":[{"paragraph_index":0,"title":"镜头标题","ten_elements":{"shot_size":"中近景","camera_angle":"平视","camera_movement":"缓慢推进","subject_action":"画面动作","dialogue":"对白","lighting":"光影","atmosphere":"氛围","sound_fx":"音效","duration_sec":5,"aspect_ratio":"16:9"}}]}`,
 			req.SeriesTitle, req.Episode.Title, string(paraBytes),
 		)
