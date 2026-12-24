@@ -749,6 +749,20 @@ func (b dramaTaskBridge) GetTaskStatus(ctx context.Context, actor iam.SubjectCon
 		if lf, ok := t.Result["last_frame_url"].(string); ok && strings.TrimSpace(lf) != "" {
 			snap.LastFrameURL = strings.TrimSpace(lf)
 		}
+		switch d := t.Result["duration_ms"].(type) {
+		case float64:
+			if d > 0 {
+				snap.DurationMS = int(d)
+			}
+		case int:
+			if d > 0 {
+				snap.DurationMS = d
+			}
+		case int64:
+			if d > 0 {
+				snap.DurationMS = int(d)
+			}
+		}
 	}
 	return snap, nil
 }

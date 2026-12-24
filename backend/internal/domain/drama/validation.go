@@ -256,6 +256,7 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 		selectedVideo := ""
 		selectedImage := ""
 		voiceAudioURL := ""
+		voiceDurationMS := 0
 		bestVideo := ""
 		bestImage := ""
 		for _, c := range s.Candidates {
@@ -267,6 +268,9 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 			switch c.Kind {
 			case "audio":
 				voiceAudioURL = url
+				if c.DurationMS > 0 {
+					voiceDurationMS = c.DurationMS
+				}
 			case "image":
 				bestImage = url
 				if selected {
@@ -303,6 +307,9 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 		durMS := int(s.TenElements.DurationSec * 1000)
 		if durMS <= 0 {
 			durMS = 4000
+		}
+		if voiceDurationMS > 0 && voiceDurationMS+200 > durMS {
+			durMS = voiceDurationMS + 200
 		}
 		ar := strings.TrimSpace(s.TenElements.AspectRatio)
 		if ar == "" {

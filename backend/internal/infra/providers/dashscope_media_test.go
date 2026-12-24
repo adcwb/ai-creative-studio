@@ -212,6 +212,31 @@ func TestUnknownCloneNeverUsesPreset(t *testing.T) {
 	}
 }
 
+func TestMaleVoiceFallbackPoolsAreIsolatedAndDistinct(t *testing.T) {
+	narratorPool := qwenAudioTTSVoices("voice_corp_narrator")
+	leadPool := qwenAudioTTSVoices("voice_drama_lead")
+	if len(narratorPool) == 0 || len(leadPool) == 0 {
+		t.Fatal("expected non-empty male voice pools")
+	}
+	if narratorPool[0] == leadPool[0] {
+		t.Fatalf("expected distinct primary voices for narrator (%s) and youth lead (%s)", narratorPool[0], leadPool[0])
+	}
+	if normalizeDashScopeVoice("voice_corp_narrator") == normalizeDashScopeVoice("voice_drama_lead") {
+		t.Fatalf("expected distinct normalized voices for narrator and youth lead")
+	}
+	forbidden := []string{"longanhuan", "longanlingxin", "longxiaochun", "cherry"}
+	for _, pool := range [][]string{narratorPool, leadPool} {
+		for _, v := range pool {
+			lv := strings.ToLower(v)
+			for _, f := range forbidden {
+				if strings.Contains(lv, f) {
+					t.Fatalf("female voice %q leaked into male pool %v", v, pool)
+				}
+			}
+		}
+	}
+}
+
 func TestDashScopeVoiceMultimodalFallbackAndErrorPrecedence(t *testing.T) {
 	t.Run("multimodal retries Ethan and accepts audio.data base64", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +312,7 @@ func TestDashScopeTokenPlanTTSContract(t *testing.T) {
 		}
 		voice, _ := payload.Input["voice"].(string)
 		seen = append(seen, voice)
-		if voice == "longanhuan_v3.6" {
+		if voice == "longshuo" {
 			_, _ = w.Write([]byte(`{"output":{"audio":{"url":"https://cdn.example.com/token-plan.mp3"}}}`))
 			return
 		}
@@ -300,7 +325,7 @@ func TestDashScopeTokenPlanTTSContract(t *testing.T) {
 	if err != nil || got != "https://cdn.example.com/token-plan.mp3" {
 		t.Fatalf("expected token-plan.mp3, got url=%q err=%v seen=%v", got, err, seen)
 	}
-	if len(seen) < 2 || seen[0] != "longanlufeng" || seen[1] != "longanhuan_v3.6" {
+	if len(seen) < 2 || seen[0] != "longanlufeng" || seen[1] != "longshuo" {
 		t.Fatalf("unexpected voice order: %v", seen)
 	}
 }

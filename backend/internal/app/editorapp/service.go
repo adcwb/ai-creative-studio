@@ -273,6 +273,11 @@ func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext,
 		if dur <= 0 {
 			dur = 4000
 		}
+		hasVoiceAudio := strings.TrimSpace(c.Dialogue) != "" && strings.TrimSpace(c.VoiceAudioURL) != ""
+		videoVolume := 1.0
+		if hasVoiceAudio {
+			videoVolume = 0
+		}
 		vClip := editor.TimelineClip{
 			ID:         fmt.Sprintf("v_%s_%d", c.ShotID, i+1),
 			Label:      c.Title,
@@ -281,12 +286,12 @@ func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext,
 			DurationMS: dur,
 			TrimInMS:   0,
 			TrimOutMS:  dur,
-			Volume:     1,
+			Volume:     videoVolume,
 		}
 		videoClips = append(videoClips, vClip)
 
 		if strings.TrimSpace(c.Dialogue) != "" {
-			if strings.TrimSpace(c.VoiceAudioURL) != "" {
+			if hasVoiceAudio {
 				voiceClips = append(voiceClips, editor.TimelineClip{
 					ID:         fmt.Sprintf("vo_%s_%d", c.ShotID, i+1),
 					Label:      c.Title + " · 配音",
@@ -321,9 +326,23 @@ func (s *Service) ImportFromDrama(ctx context.Context, actor iam.SubjectContext,
 		{ID: "tr_sub", Kind: editor.TrackSubtitle, Name: "字幕轨", Clips: subClips},
 	}
 
+	width, height := 1920, 1080
+	switch strings.TrimSpace(clips[0].AspectRatio) {
+	case "9:16":
+		width, height = 1080, 1920
+	case "3:4":
+		width, height = 1080, 1440
+	case "4:3":
+		width, height = 1440, 1080
+	case "1:1":
+		width, height = 1080, 1080
+	}
+
 	return s.CreateProject(ctx, actor, CreateProjectInput{
 		WorkspaceID: workspaceID,
 		Title:       title,
+		Width:       width,
+		Height:      height,
 		Tracks:      tracks,
 	})
 }
@@ -410,6 +429,7 @@ func (s *Service) ApplyDramaMedia(ctx context.Context, actor iam.SubjectContext,
 			voiceURL := strings.TrimSpace(source.VoiceAudioURL)
 			if voiceTrack != nil && voiceURL != "" && !strings.HasPrefix(voiceURL, "s3://") && !voiceBackfilled[shotID] && !hasVoiceForShot(shotID) {
 				voiceBackfilled[shotID] = true
+				clip.Volume = 0
 				voiceTrack.Clips = append(voiceTrack.Clips, editor.TimelineClip{
 					ID:         fmt.Sprintf("vo_%s_%d", shotID, ci+1),
 					Label:      source.Title + " · 配音",

@@ -511,6 +511,11 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 					c.LastFrameURL = strings.TrimSpace(snap.LastFrameURL)
 					changed = true
 				}
+			} else if c.Kind == "audio" && c.DurationMS <= 0 && c.TaskID != "" {
+				if snap, err := s.taskReader.GetTaskStatus(ctx, actor, workspaceID, c.TaskID); err == nil && snap != nil && snap.DurationMS > 0 {
+					c.DurationMS = snap.DurationMS
+					changed = true
+				}
 			}
 			continue
 		}
@@ -532,11 +537,16 @@ func (s *Service) reconcileShotCandidates(ctx context.Context, actor iam.Subject
 				changed = true
 			}
 		case "succeeded":
-			if c.Status != "succeeded" || c.MediaURL != snap.MediaURL || (strings.TrimSpace(snap.LastFrameURL) != "" && c.LastFrameURL != strings.TrimSpace(snap.LastFrameURL)) {
+			if c.Status != "succeeded" || c.MediaURL != snap.MediaURL ||
+				(strings.TrimSpace(snap.LastFrameURL) != "" && c.LastFrameURL != strings.TrimSpace(snap.LastFrameURL)) ||
+				(snap.DurationMS > 0 && c.DurationMS != snap.DurationMS) {
 				c.Status = "succeeded"
 				c.MediaURL = snap.MediaURL
 				if strings.TrimSpace(snap.LastFrameURL) != "" {
 					c.LastFrameURL = strings.TrimSpace(snap.LastFrameURL)
+				}
+				if snap.DurationMS > 0 {
+					c.DurationMS = snap.DurationMS
 				}
 				c.ModelCode = snap.ModelCode
 				c.ErrorMessage = ""
@@ -1023,11 +1033,8 @@ func (s *Service) GenerateShotCandidate(ctx context.Context, actor iam.SubjectCo
 		}
 		if normalizedKind == "audio" {
 			prompt, aspect, refURLs = strings.TrimSpace(ten.Dialogue), "", nil
-			for _, pin := range sh.PinnedAssets {
-				if pin.AssetKind == drama.AssetCharacter && strings.TrimSpace(pin.VoiceID) != "" {
-					extra["voice_id"] = strings.TrimSpace(pin.VoiceID)
-					break
-				}
+			if voiceID := resolveShotVoiceID(ep, sh, assets); voiceID != "" {
+				extra["voice_id"] = voiceID
 			}
 		} else if normalizedKind == "video" && hasVideoFirstFrame {
 			// Subtraction I2V prompt: keep camera vector, single motion directive, and subtle atmosphere;
@@ -2083,6 +2090,94 @@ func trimTitle(s string, maxRunes int) string {
 		return string(r)
 	}
 	return string(r[:maxRunes])
+}
+
+func resolveShotVoiceID(ep *drama.Episode, sh *drama.Shot, assets []drama.BibleAsset) string {
+	if sh == nil {
+		return ""
+	}
+	assetByID := make(map[string]drama.BibleAsset, len(assets))
+	for _, a := range assets {
+		assetByID[a.ID] = a
+	}
+
+	speaker := ""
+	if ep != nil && strings.TrimSpace(sh.SourceParagraphID) != "" {
+		for _, p := range ep.Paragraphs {
+			if p.ID == sh.SourceParagraphID && strings.TrimSpace(p.Speaker) != "" {
+				speaker = strings.TrimSpace(p.Speaker)
+				break
+			}
+		}
+	}
+	if speaker == "" {
+		dialogue := strings.TrimSpace(sh.TenElements.Dialogue)
+		for _, sep := range []string{"：", ":"} {
+			if pos := strings.Index(dialogue, sep); pos > 0 && pos < 24 {
+				speaker = strings.TrimSpace(dialogue[:pos])
+				break
+			}
+		}
+	}
+
+	matchSpeaker := func(name, spk string) bool {
+		n := strings.ToLower(strings.TrimSpace(name))
+		s := strings.ToLower(strings.TrimSpace(spk))
+		if n == "" || s == "" {
+			return false
+		}
+		return n == s || strings.Contains(n, s) || strings.Contains(s, n)
+	}
+
+	lowerSpeaker := strings.ToLower(speaker)
+	if lowerSpeaker == "旁白" || lowerSpeaker == "narrator" {
+		for _, pin := range sh.PinnedAssets {
+			if a, ok := assetByID[pin.AssetID]; ok && a.Kind == drama.AssetCharacter && matchSpeaker(a.Name, speaker) {
+				if v := strings.TrimSpace(pin.VoiceID); v != "" {
+					return v
+				}
+				if v := strings.TrimSpace(a.VoiceID); v != "" {
+					return v
+				}
+			}
+		}
+		for _, a := range assets {
+			if a.Kind == drama.AssetCharacter && matchSpeaker(a.Name, speaker) && strings.TrimSpace(a.VoiceID) != "" {
+				return strings.TrimSpace(a.VoiceID)
+			}
+		}
+		return "voice_corp_narrator"
+	}
+
+	if speaker != "" {
+		for _, pin := range sh.PinnedAssets {
+			a, ok := assetByID[pin.AssetID]
+			if !ok || a.Kind != drama.AssetCharacter || !matchSpeaker(a.Name, speaker) {
+				continue
+			}
+			if v := strings.TrimSpace(pin.VoiceID); v != "" {
+				return v
+			}
+			if v := strings.TrimSpace(a.VoiceID); v != "" {
+				return v
+			}
+		}
+		for _, a := range assets {
+			if a.Kind == drama.AssetCharacter && matchSpeaker(a.Name, speaker) && strings.TrimSpace(a.VoiceID) != "" {
+				return strings.TrimSpace(a.VoiceID)
+			}
+		}
+	}
+
+	for _, pin := range sh.PinnedAssets {
+		if pin.AssetKind == drama.AssetCharacter && strings.TrimSpace(pin.VoiceID) != "" {
+			return strings.TrimSpace(pin.VoiceID)
+		}
+		if a, ok := assetByID[pin.AssetID]; ok && a.Kind == drama.AssetCharacter && strings.TrimSpace(a.VoiceID) != "" {
+			return strings.TrimSpace(a.VoiceID)
+		}
+	}
+	return ""
 }
 
 func sanitizeVisualAssetDesc(raw string) string {

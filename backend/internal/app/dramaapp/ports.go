@@ -127,6 +127,7 @@ type TaskStatusSnapshot struct {
 	Status       string
 	MediaURL     string
 	LastFrameURL string
+	DurationMS   int
 	ModelCode    string
 	ErrorMessage string
 }

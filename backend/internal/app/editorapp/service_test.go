@@ -121,6 +121,19 @@ func TestImportFromDramaRenderAndExportJianYing(t *testing.T) {
 	if len(proj.Tracks) != 4 || editor.ComputeTotalDurationMS(*proj) != 6000 {
 		t.Fatalf("unexpected imported project tracks/duration: %+v dur=%d", proj.Tracks, editor.ComputeTotalDurationMS(*proj))
 	}
+	if proj.Tracks[0].Clips[0].Volume != 0 {
+		t.Fatalf("expected video clip with voiceover muted (volume=0), got %v", proj.Tracks[0].Clips[0].Volume)
+	}
+	if proj.Tracks[0].Clips[1].Volume != 1 {
+		t.Fatalf("expected video clip without voiceover to stay volume=1, got %v", proj.Tracks[0].Clips[1].Volume)
+	}
+
+	portrait, err := svc.ImportFromDrama(ctx, actor, "ws_demo", "竖屏剧", []DramaClipImport{
+		{ShotID: "p1", Title: "竖屏镜", MediaURL: "/api/v1/media/outputs/ws_demo/s1.mp4", DurationMS: 5000, AspectRatio: "9:16"},
+	})
+	if err != nil || portrait.Width != 1080 || portrait.Height != 1920 {
+		t.Fatalf("expected 9:16 import to create 1080x1920 project, got %dx%d err=%v", portrait.Width, portrait.Height, err)
+	}
 
 	taskID, updated, err := svc.TriggerRenderMP4(ctx, actor, proj.ID, "embedded")
 	if err != nil || taskID == "" || updated.LastRenderURL != "" {
@@ -217,8 +230,8 @@ func TestApplyDramaMediaFillsOriginalProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgraded, _ := service.GetProject(ctx, actor, stillProj.ID)
-	if upgraded.Tracks[0].Clips[0].MediaURL != "/api/v1/media/outputs/ws_demo/video.mp4" || len(upgraded.Tracks[1].Clips) != 1 {
-		t.Fatalf("expected still image upgraded to video and voice backfilled, got %+v", upgraded.Tracks)
+	if upgraded.Tracks[0].Clips[0].MediaURL != "/api/v1/media/outputs/ws_demo/video.mp4" || len(upgraded.Tracks[1].Clips) != 1 || upgraded.Tracks[0].Clips[0].Volume != 0 {
+		t.Fatalf("expected still image upgraded to video, muted, and voice backfilled, got %+v", upgraded.Tracks)
 	}
 	readOnly := iam.SubjectContext{UserID: "u_ro", Access: iam.EffectiveAccess{
 		PermissionSet: map[string]bool{PermissionWorkspaceRead: true},

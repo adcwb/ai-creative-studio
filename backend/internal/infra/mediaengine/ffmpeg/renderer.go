@@ -279,7 +279,11 @@ func BuildTimelineWithOptions(p editor.Project, outputPath string, sourceAudio m
 					}
 				}
 				filters = append(filters, picture+fmt.Sprintf(",setpts=PTS+%s/TB[pic%d]", sec(c.StartMS), idx))
-				filters = append(filters, fmt.Sprintf("[base%d][pic%d]overlay=x='%s':y='%s':eof_action=pass:repeatlast=0:enable='gte(t,%s)*lt(t,%s)'[base%d]", layers, idx, x, y, sec(c.StartMS), sec(c.StartMS+c.DurationMS), layers+1))
+				eofMode := "eof_action=repeat:repeatlast=1"
+				if isOverlay {
+					eofMode = "eof_action=pass:repeatlast=0"
+				}
+				filters = append(filters, fmt.Sprintf("[base%d][pic%d]overlay=x='%s':y='%s':%s:enable='gte(t,%s)*lt(t,%s)'[base%d]", layers, idx, x, y, eofMode, sec(c.StartMS), sec(c.StartMS+c.DurationMS), layers+1))
 				layers++
 			}
 			if !video || sourceAudio[c.MediaURL] {

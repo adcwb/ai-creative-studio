@@ -211,3 +211,47 @@ func TestRenderActualTimeline(t *testing.T) {
 		t.Fatal("expected no subtitles")
 	}
 }
+
+func TestRenderNoBlackFlashWhenVideoShorterThanSlot(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " unavailable")
+		}
+	}
+	dir := t.TempDir()
+	run := func(args ...string) []byte {
+		cmd := exec.Command("ffmpeg", append([]string{"-loglevel", "info"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("ffmpeg failed: %s %v", out, err)
+		}
+		return out
+	}
+	run("-f", "lavfi", "-i", "color=c=red:s=320x568:d=1", "-c:v", "libx264", "short_red.mp4")
+	run("-f", "lavfi", "-i", "color=c=blue:s=320x568:d=1", "-c:v", "libx264", "blue.mp4")
+	p := editor.Project{
+		Title:  "NoBlackFlash",
+		Width:  320,
+		Height: 568,
+		FPS:    25,
+		Tracks: []editor.TimelineTrack{
+			{Kind: editor.TrackVideo, Clips: []editor.TimelineClip{
+				{MediaURL: "short_red.mp4", StartMS: 0, DurationMS: 2000, TrimInMS: 0, TrimOutMS: 2000, Volume: 0},
+				{MediaURL: "blue.mp4", StartMS: 2000, DurationMS: 1000, TrimInMS: 0, TrimOutMS: 1000, Volume: 0},
+			}},
+		},
+	}
+	plan, err := BuildTimeline(p, "noblack.mp4", nil, "off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(run(plan.Args...))
+	if strings.Contains(log, "black_start:") {
+		t.Fatalf("unexpected black interval when holding last frame: %s", log)
+	}
+	held := run("-ss", "1.6", "-i", "noblack.mp4", "-vframes", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+	if len(held) < 3 || held[0] < 180 || held[2] > 40 {
+		t.Fatalf("expected held red frame at 1.6s, got rgb=(%d,%d,%d)", held[0], held[1], held[2])
+	}
+}

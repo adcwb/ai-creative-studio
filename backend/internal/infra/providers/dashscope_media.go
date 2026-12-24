@@ -341,13 +341,29 @@ func GenerateShotVideoWithUsageAndTail(ctx context.Context, client *http.Client,
 	}, nil
 }
 
+func isMaleDashScopeVoice(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	switch lower {
+	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead", "ethan", "ryan":
+		return true
+	}
+	for _, prefix := range []string{"longanlufeng", "longanyang", "longcheng", "longshuo", "longshu", "xunanchuan"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeDashScopeVoice(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	switch trimmed {
 	case "", "voice_brand_warm":
 		return "Cherry"
-	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
+	case "voice_corp_narrator":
 		return "Ethan"
+	case "voice_drama_hero", "voice_drama_lead":
+		return "Ryan"
 	default:
 		if strings.HasPrefix(trimmed, "voice_") || strings.HasPrefix(trimmed, "voc_") {
 			return ""
@@ -361,12 +377,14 @@ func qwenAudioTTSVoices(voice string) []string {
 	lower := strings.ToLower(trimmed)
 	var base []string
 	switch lower {
-	case "voice_corp_narrator", "voice_drama_hero", "voice_drama_lead":
-		base = []string{"longanlufeng", "longanhuan_v3.6", "longanlingxin", "xunanchuan_v3.1", "longanyang", "longcheng"}
+	case "voice_corp_narrator":
+		base = []string{"longanlufeng", "longshuo", "longshu", "xunanchuan_v3.1", "longcheng", "longanyang"}
+	case "voice_drama_hero", "voice_drama_lead":
+		base = []string{"longanyang", "longcheng", "longanlufeng", "xunanchuan_v3.1", "longshuo"}
 	case "", "voice_brand_warm":
 		base = []string{"longanhuan_v3.6", "longanlingxin", "longanlingxin_v3.1", "longanhuan_v3.1", "longxiaochun"}
 	case "ethan", "ryan":
-		base = []string{trimmed, "longanlufeng", "longanhuan_v3.6", "longanlingxin"}
+		base = []string{trimmed, "longanlufeng", "longanyang", "longcheng"}
 	default:
 		base = []string{trimmed}
 	}
@@ -523,7 +541,10 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 				}
 			}
 		}
-		mmVoices := dedupeStrings(candidates[0], resolvedVoice, "Cherry", "Ethan")
+		mmVoices := dedupeStrings(candidates[0], resolvedVoice, "Cherry")
+		if isMaleDashScopeVoice(voice) {
+			mmVoices = dedupeStrings(candidates[0], resolvedVoice, "Ethan", "Ryan")
+		}
 		for _, candidate := range mmVoices {
 			fallbackInput := map[string]any{"text": text, "voice": candidate, "language_type": "Auto"}
 			fbOut, fbErr := dashScopeRequest(ctx, client, provider, key, "services/aigc/multimodal-generation/generation", map[string]any{"model": model, "input": fallbackInput}, false)
@@ -566,7 +587,10 @@ func GenerateShotVoiceWithOptions(ctx context.Context, client *http.Client, prov
 	}
 	switch {
 	case strings.HasPrefix(lowerModel, "qwen3-tts-") || strings.HasPrefix(lowerModel, "qwen-tts"):
-		mmVoices := dedupeStrings(resolvedVoice, "Cherry", "Ethan")
+		mmVoices := dedupeStrings(resolvedVoice, "Cherry")
+		if isMaleDashScopeVoice(voice) {
+			mmVoices = dedupeStrings(resolvedVoice, "Ethan", "Ryan")
+		}
 		var lastErr error
 		for _, candidate := range mmVoices {
 			input := map[string]any{"text": text, "voice": candidate, "language_type": "Auto"}

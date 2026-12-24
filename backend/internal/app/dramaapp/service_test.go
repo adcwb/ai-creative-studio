@@ -693,3 +693,74 @@ func TestEpisodeAndShotContinuityChain(t *testing.T) {
 		t.Fatalf("expected Ep1 tail frame used as video first_frame, got refs=%+v first_frame=%v", vRefs, disp.lastReq.Extra["first_frame"])
 	}
 }
+
+func TestResolveShotVoiceIDAndPushVoiceDuration(t *testing.T) {
+	assets := []drama.BibleAsset{
+		{ID: "a_mom", Kind: drama.AssetCharacter, Name: "母亲", VoiceID: "voice_brand_warm"},
+		{ID: "a_dad", Kind: drama.AssetCharacter, Name: "父亲", VoiceID: "voice_corp_narrator"},
+		{ID: "a_lead", Kind: drama.AssetCharacter, Name: "主角林远", VoiceID: "voice_drama_lead"},
+	}
+	ep := &drama.Episode{
+		Paragraphs: []drama.ScriptParagraph{
+			{ID: "para_1", Index: 1, Speaker: "林远", Text: "今年攒了多少钱？"},
+			{ID: "para_2", Index: 2, Speaker: "旁白", Text: "散席后，你爸妈坐在一边没吭声。"},
+			{ID: "para_3", Index: 3, Speaker: "父亲", Text: "昨晚刚扣了200美元。"},
+		},
+	}
+
+	// #5 binds Mother first, but speaker is Narrator -> must pick narrator male voice, not Mother.
+	shNarrator := &drama.Shot{
+		ID:                "s5",
+		SourceParagraphID: "para_2",
+		PinnedAssets: []drama.AssetPinRef{
+			{AssetID: "a_mom", AssetKind: drama.AssetCharacter, VoiceID: "voice_brand_warm"},
+			{AssetID: "a_dad", AssetKind: drama.AssetCharacter, VoiceID: "voice_corp_narrator"},
+		},
+	}
+	if got := resolveShotVoiceID(ep, shNarrator, assets); got != "voice_corp_narrator" {
+		t.Fatalf("expected narrator voice_corp_narrator, got %q", got)
+	}
+
+	// Speaker 林远 matches 主角林远 -> voice_drama_lead.
+	shLead := &drama.Shot{
+		ID:                "s2",
+		SourceParagraphID: "para_1",
+		PinnedAssets: []drama.AssetPinRef{
+			{AssetID: "a_mom", AssetKind: drama.AssetCharacter, VoiceID: "voice_brand_warm"},
+			{AssetID: "a_lead", AssetKind: drama.AssetCharacter, VoiceID: "voice_drama_lead"},
+		},
+	}
+	if got := resolveShotVoiceID(ep, shLead, assets); got != "voice_drama_lead" {
+		t.Fatalf("expected lead voice_drama_lead, got %q", got)
+	}
+
+	// Speaker 父亲 matches 父亲 even when Mother is pinned first.
+	shDad := &drama.Shot{
+		ID:                "s6",
+		SourceParagraphID: "para_3",
+		PinnedAssets: []drama.AssetPinRef{
+			{AssetID: "a_mom", AssetKind: drama.AssetCharacter, VoiceID: "voice_brand_warm"},
+			{AssetID: "a_dad", AssetKind: drama.AssetCharacter, VoiceID: "voice_corp_narrator"},
+		},
+	}
+	if got := resolveShotVoiceID(ep, shDad, assets); got != "voice_corp_narrator" {
+		t.Fatalf("expected dad voice_corp_narrator, got %q", got)
+	}
+
+	// BuildPushClips expands clip duration to match longer TTS audio (+200ms margin).
+	clips := drama.BuildPushClips([]drama.Shot{
+		{
+			ID:          "s_long_vo",
+			SequenceNo:  1,
+			Title:       "长台词",
+			TenElements: drama.TenElements{DurationSec: 5, Dialogue: "一段较长的旁白", AspectRatio: "9:16"},
+			Candidates: []drama.ShotCandidate{
+				{ID: "cv", Kind: "video", Status: "succeeded", MediaURL: "/api/v1/media/outputs/w/v.mp4"},
+				{ID: "ca", Kind: "audio", Status: "succeeded", MediaURL: "/api/v1/media/outputs/w/a.mp3", DurationMS: 8300},
+			},
+		},
+	}, assets)
+	if len(clips) != 1 || clips[0].DurationMS != 8500 || clips[0].AspectRatio != "9:16" {
+		t.Fatalf("expected DurationMS=8500 (8300+200) and 9:16, got %+v", clips)
+	}
+}
