@@ -3264,7 +3264,7 @@ components:
         display_name: { type: string }
         protocol:
           type: string
-          enum: [openai_chat, anthropic_messages, gemini_native, ark_visual, minimax_video, kling_video, comfyui_http]
+          enum: [openai_chat, anthropic_messages, gemini_native, ark_visual, minimax_video, kling_video, comfyui_http, autodl_comfyui]
         base_url: { type: string }
         has_credential: { type: boolean }
         max_concurrency: { type: integer }

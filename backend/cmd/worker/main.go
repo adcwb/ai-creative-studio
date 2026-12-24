@@ -296,11 +296,11 @@ func run(parent context.Context) (resultErr error) {
 	}
 
 	imageTransport := http.DefaultTransport.(*http.Transport).Clone()
-	imageTransport.ResponseHeaderTimeout = 5 * time.Minute
-	imageTransport.IdleConnTimeout = 30 * time.Second
-	imageTransport.TLSHandshakeTimeout = 15 * time.Second
+	imageTransport.ResponseHeaderTimeout = 8 * time.Minute
+	imageTransport.IdleConnTimeout = 60 * time.Second
+	imageTransport.TLSHandshakeTimeout = 30 * time.Second
 	imageHTTPClient := &http.Client{
-		Timeout:   6 * time.Minute,
+		Timeout:   10 * time.Minute,
 		Transport: imageTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
@@ -334,7 +334,7 @@ func run(parent context.Context) (resultErr error) {
 				case <-ctx.Done():
 					return
 				case <-pollTicker.C:
-					claimCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+					claimCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 					worked, claimErr := processNextTaskWithExecutor(claimCtx, catalogRepo, executor, time.Now().UTC())
 					cancel()
 					if claimErr != nil {
@@ -1043,7 +1043,7 @@ func persistGeneratedImageOnce(
 			return blob.ObjectInfo{}, fmt.Errorf("invalid generated media URL: %w", err)
 		}
 		if httpClient == nil {
-			httpClient = &http.Client{Timeout: 5 * time.Minute}
+			httpClient = &http.Client{Timeout: 10 * time.Minute}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, mediaURL, nil)
 		if err != nil {

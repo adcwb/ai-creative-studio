@@ -166,7 +166,7 @@ func dashScopeRequestOnce(ctx context.Context, client *http.Client, provider cat
 }
 
 func dashScopeJob(ctx context.Context, client *http.Client, provider catalog.Provider, key, endpoint string, payload any) (*dashScopeResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, 16*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	out, err := dashScopeRequest(ctx, client, provider, key, endpoint, payload, true)
 	if err != nil {

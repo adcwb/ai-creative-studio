@@ -56,7 +56,7 @@ func IsSupportedDashScopeVideoModel(modelCode string) bool {
 // IsSupportedVideoExecution is the unified routing check shared by workers and providers.
 func IsSupportedVideoExecution(provider catalog.Provider, modelCode string) bool {
 	switch provider.Protocol {
-	case catalog.ProtocolKlingVideo, catalog.ProtocolMinimaxVideo, catalog.ProtocolArkVisual, catalog.ProtocolComfyUIHTTP:
+	case catalog.ProtocolKlingVideo, catalog.ProtocolMinimaxVideo, catalog.ProtocolArkVisual, catalog.ProtocolComfyUIHTTP, catalog.ProtocolAutoDLComfyUI:
 		return true
 	default:
 		return IsSupportedDashScopeVideoModel(modelCode)
@@ -202,7 +202,7 @@ func CompileImagePromptDialect(protocol catalog.Protocol, modelCode string, req 
 		} else if len(out.ReferenceBindings) > 0 && !containsPromptMarker(out.Prompt, "single clean") {
 			out.Prompt = out.Prompt + " " + DefaultSingleFramePurityClause
 		}
-	case catalog.ProtocolArkVisual, catalog.ProtocolComfyUIHTTP:
+	case catalog.ProtocolArkVisual, catalog.ProtocolComfyUIHTTP, catalog.ProtocolAutoDLComfyUI:
 		if strings.TrimSpace(out.NegativePrompt) == "" && len(out.ReferenceBindings) > 0 {
 			out.NegativePrompt = DefaultAntiArtifactNegativePrompt
 		}
@@ -245,7 +245,7 @@ func CompileVideoPromptDialect(protocol catalog.Protocol, modelCode string, req 
 		}
 	}
 
-	if strings.TrimSpace(out.NegativePrompt) == "" && (protocol == catalog.ProtocolArkVisual || protocol == catalog.ProtocolComfyUIHTTP || IsSupportedDashScopeVideoModel(modelCode)) {
+	if strings.TrimSpace(out.NegativePrompt) == "" && (protocol == catalog.ProtocolArkVisual || protocol == catalog.ProtocolComfyUIHTTP || protocol == catalog.ProtocolAutoDLComfyUI || IsSupportedDashScopeVideoModel(modelCode)) {
 		if len(opts.ReferenceBindings) > 0 || opts.FirstFrame {
 			out.NegativePrompt = DefaultAntiArtifactNegativePrompt
 		}

@@ -12,6 +12,7 @@ const (
 	ProtocolMinimaxVideo      Protocol = "minimax_video"
 	ProtocolKlingVideo        Protocol = "kling_video"
 	ProtocolComfyUIHTTP       Protocol = "comfyui_http"
+	ProtocolAutoDLComfyUI     Protocol = "autodl_comfyui"
 )
 
 type Modality string

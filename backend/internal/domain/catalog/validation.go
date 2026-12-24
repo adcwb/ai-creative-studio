@@ -13,7 +13,7 @@ const DefaultHeartbeatTimeout = 45 * time.Second
 func IsValidProtocol(p Protocol) bool {
 	switch p {
 	case ProtocolOpenAIChat, ProtocolAnthropicMessages, ProtocolGeminiNative,
-		ProtocolArkVisual, ProtocolMinimaxVideo, ProtocolKlingVideo, ProtocolComfyUIHTTP:
+		ProtocolArkVisual, ProtocolMinimaxVideo, ProtocolKlingVideo, ProtocolComfyUIHTTP, ProtocolAutoDLComfyUI:
 		return true
 	default:
 		return false

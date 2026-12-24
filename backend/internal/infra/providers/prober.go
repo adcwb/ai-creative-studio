@@ -26,7 +26,7 @@ type Prober struct {
 
 func NewProber(client *http.Client) *Prober {
 	if client == nil {
-		client = &http.Client{Timeout: 8 * time.Second}
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &Prober{Client: client}
 }
@@ -41,6 +41,8 @@ func applyProviderAuthHeaders(req *http.Request, proto catalog.Protocol, apiKey 
 		req.Header.Set("anthropic-version", "2023-06-01")
 	case catalog.ProtocolGeminiNative:
 		req.Header.Set("x-goog-api-key", apiKey)
+	case catalog.ProtocolAutoDLComfyUI:
+		req.Header.Set("Authorization", apiKey)
 	default:
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
@@ -95,8 +97,8 @@ func resolveProbeTimeout(timeoutMS int) time.Duration {
 	if timeout < 2*time.Second {
 		return 2 * time.Second
 	}
-	if timeout > 30*time.Second {
-		return 30 * time.Second
+	if timeout > 60*time.Second {
+		return 60 * time.Second
 	}
 	return timeout
 }
@@ -113,7 +115,13 @@ func (p *Prober) ProbeProvider(ctx context.Context, provider catalog.Provider, a
 	defer cancel()
 
 	var targets []string
-	if provider.Protocol == catalog.ProtocolComfyUIHTTP {
+	if provider.Protocol == catalog.ProtocolAutoDLComfyUI {
+		origin, err := autoDLOrigin(base)
+		if err != nil {
+			return err
+		}
+		targets = []string{origin + autoDLWorkflowResultPrefix + "probe"}
+	} else if provider.Protocol == catalog.ProtocolComfyUIHTTP {
 		targets = []string{base + probePathForProtocol(provider.Protocol)}
 	} else {
 		targets = candidateModelPaths(base, provider.Protocol)
@@ -137,6 +145,10 @@ func (p *Prober) ProbeProvider(ctx context.Context, provider catalog.Provider, a
 		resp.Body.Close()
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return nil
+		}
+		if provider.Protocol == catalog.ProtocolAutoDLComfyUI &&
+			(resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) {
 			return nil
 		}
 		lastStatus = resp.StatusCode
@@ -163,6 +175,8 @@ func (p *Prober) DiscoverModels(ctx context.Context, provider catalog.Provider, 
 	)
 
 	switch provider.Protocol {
+	case catalog.ProtocolAutoDLComfyUI:
+		return curatedAutoDLModels(), nil
 	case catalog.ProtocolComfyUIHTTP:
 		raw, err = p.discoverComfyUIModels(reqCtx, base, provider.Protocol, apiKey)
 	case catalog.ProtocolGeminiNative:

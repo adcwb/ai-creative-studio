@@ -42,7 +42,7 @@ func GenerateProviderVideo(
 	opts VideoGenOptions,
 ) (*MediaGenResult, error) {
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = &http.Client{Timeout: 120 * time.Second}
 	}
 	req = CompileVideoPromptDialect(provider.Protocol, modelCode, req, opts)
 	switch provider.Protocol {
@@ -52,6 +52,8 @@ func GenerateProviderVideo(
 		return generateMinimaxVideo(ctx, client, provider, apiKey, modelCode, req, opts)
 	case catalog.ProtocolArkVisual:
 		return generateArkVideo(ctx, client, provider, apiKey, modelCode, req, opts)
+	case catalog.ProtocolAutoDLComfyUI:
+		return GenerateAutoDLComfyUIVideo(ctx, client, provider, apiKey, modelCode, req, opts)
 	case catalog.ProtocolComfyUIHTTP:
 		firstURL, lastURL := resolveVideoFrames(req, opts)
 		res, err := ExecuteComfyUIMediaWorkflow(ctx, client, provider, apiKey, opts.WorkflowJSON, ComfyUIParams{
@@ -182,7 +184,7 @@ func generateKlingVideo(
 	taskID := strings.TrimSpace(submitResp.Data.TaskID)
 	pollURL := fmt.Sprintf("%s/%s", base+subPath, url.PathEscape(taskID))
 
-	pollCtx, cancel := context.WithTimeout(ctx, 16*time.Minute)
+	pollCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(resolveProviderPollInterval(provider))
 	defer tick.Stop()
@@ -268,7 +270,7 @@ func generateMinimaxVideo(
 	taskID := strings.TrimSpace(submitResp.TaskID)
 	pollURL := fmt.Sprintf("%s/query/video_generation?task_id=%s", base, url.QueryEscape(taskID))
 
-	pollCtx, cancel := context.WithTimeout(ctx, 16*time.Minute)
+	pollCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(resolveProviderPollInterval(provider))
 	defer tick.Stop()
@@ -391,7 +393,7 @@ func generateArkVideo(
 	}
 	pollURL := fmt.Sprintf("%s/contents/generations/tasks/%s", base, url.PathEscape(strings.TrimSpace(submitResp.ID)))
 
-	pollCtx, cancel := context.WithTimeout(ctx, 16*time.Minute)
+	pollCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(resolveProviderPollInterval(provider))
 	defer tick.Stop()

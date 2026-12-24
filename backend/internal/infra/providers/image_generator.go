@@ -158,6 +158,9 @@ func GenerateImage(
 	if provider.Protocol == catalog.ProtocolArkVisual {
 		return GenerateArkImage(reqCtx, client, provider, apiKey, trimmedModel, req, w, h)
 	}
+	if provider.Protocol == catalog.ProtocolAutoDLComfyUI {
+		return GenerateAutoDLComfyUIImage(reqCtx, client, provider, apiKey, trimmedModel, req)
+	}
 
 	var status int
 	var body []byte

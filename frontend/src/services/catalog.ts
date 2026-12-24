@@ -8,6 +8,7 @@ export type ProviderProtocol =
   | 'minimax_video'
   | 'kling_video'
   | 'comfyui_http'
+  | 'autodl_comfyui'
 
 export type ModelModality =
   | 'text_chat'

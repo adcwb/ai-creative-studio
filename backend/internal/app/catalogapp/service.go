@@ -638,6 +638,17 @@ func inferDefaultCapability(proto catalog.Protocol, modelCode string) (catalog.M
 			SupportsFirstLastFrame: true,
 			MaxPromptChars:         4000,
 		}
+	case proto == catalog.ProtocolAutoDLComfyUI && !containsAny("image", "flux", "sdxl", "qwen-image"):
+		return catalog.ModalityVideoGeneration, catalog.CapabilitySpec{
+			Modality:                 catalog.ModalityVideoGeneration,
+			AspectRatios:             []string{"9:16", "16:9"},
+			Resolutions:              []string{"768p竖", "768p横"},
+			Durations:                []int{5, 10, 15},
+			MaxReferenceImages:       9,
+			SupportsMultiSubjectRef:  true,
+			SupportsAudioDrivenVideo: true,
+			MaxPromptChars:           15000,
+		}
 	case proto == catalog.ProtocolMinimaxVideo || proto == catalog.ProtocolKlingVideo ||
 		containsAny("video", "sora", "veo", "kling", "minimax-video", "i2v", "t2v") ||
 		(containsAny("wan2") && !containsAny("image")):

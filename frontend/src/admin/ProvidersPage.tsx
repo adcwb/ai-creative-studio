@@ -462,6 +462,7 @@ export function ProvidersPage() {
                     { value: 'minimax_video', label: 'minimax_video' },
                     { value: 'kling_video', label: 'kling_video' },
                     { value: 'comfyui_http', label: 'comfyui_http' },
+                    { value: 'autodl_comfyui', label: 'autodl_comfyui' },
                   ]}
                 />
               )}
