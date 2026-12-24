@@ -555,7 +555,7 @@ describe('DramaStudioPage', () => {
     fireEvent.click(screen.getByTestId('drama-repair-all-conflicts'))
     await waitFor(() => expect(screen.getByText(/已自动修复连续性冲突: 1/)).toBeTruthy())
     expect(screen.getByText(/连续性检查通过：所有固定设定版本与音色绑定一致/)).toBeTruthy()
-    expect(screen.getByText('asset_char_1 @ v2')).toBeTruthy()
+    expect(screen.getByText('林岚 @ v2')).toBeTruthy()
   })
 
   it('supports candidate preview/selection, entity deletion, 240s run status recovery, and empty workspace reset', async () => {

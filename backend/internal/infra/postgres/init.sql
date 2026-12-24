@@ -323,7 +323,7 @@ CREATE TABLE IF NOT EXISTS ai_providers (
     display_name TEXT NOT NULL,
     protocol TEXT NOT NULL CHECK (protocol IN (
         'openai_chat', 'anthropic_messages', 'gemini_native',
-        'ark_visual', 'minimax_video', 'kling_video', 'comfyui_http'
+        'ark_visual', 'minimax_video', 'kling_video', 'comfyui_http', 'autodl_comfyui'
     )),
     base_url TEXT NOT NULL,
     encrypted_credential TEXT NOT NULL DEFAULT '',
@@ -962,7 +962,10 @@ VALUES
  ('skill_douyin_assistant', 'douyin-assistant', '抖音选题与账号联动', 'drama', 'drama', '通过内置 douyin-open-cli 读取已授权抖音作品、收藏对标与官方逐字稿，辅助漫剧选题与脚本改写。', 'company', 'skv_douyin_assistant_100', 'active', 'system'),
  ('skill_feishu_assistant', 'feishu-assistant', '飞书文档与知识库联动', 'drama', 'drama', '通过连接器中心调用内置 lark-cli 检索与读取飞书云文档、规划表及项目策划，辅助漫剧剧本创作与设定提取。', 'company', 'skv_feishu_assistant_100', 'active', 'system'),
  ('skill_xiaohongshu_assistant', 'xiaohongshu-assistant', '小红书热点与图文灵感', 'image', 'image', '通过连接器中心调用 xiaohongshu-cli 检索小红书爆款笔记与视觉构图参考，提炼生图提示词或短剧选题。', 'company', 'skv_xiaohongshu_assistant_100', 'active', 'system'),
- ('skill_studio_autopilot', 'studio-autopilot', '全站自动创作导演', 'general', 'home', '默认全站自动操作技能：根据自然语言自动跳转左侧工作台、填入提示词与参数，并在对话窗口持续汇报创作进度。', 'company', 'skv_studio_autopilot_100', 'active', 'system')
+ ('skill_studio_autopilot', 'studio-autopilot', '全站自动创作导演', 'general', 'home', '默认全站自动操作技能：根据自然语言自动跳转左侧工作台、填入提示词与参数，并在对话窗口持续汇报创作进度。', 'company', 'skv_studio_autopilot_100', 'active', 'system'),
+ ('skill_visual_composition', 'visual-composition-architect', '通用视觉构图师', 'image', 'image', '跨模型通用的高采纳率图像美学编译规范，含光影焦段、多图参考锚定与单张精出成本纪律。', 'company', 'skv_visual_composition_100', 'active', 'system'),
+ ('skill_drama_continuity', 'drama-continuity-director', '漫剧轴线与连载导演', 'drama', 'drama', '执行影视 180° 轴线规则、静动分镜解耦、角色视觉 DNA 锁定与跨集状态一致性核查。', 'company', 'skv_drama_continuity_100', 'active', 'system'),
+ ('skill_motion_choreographer', 'cinematic-motion-choreographer', '电影运镜与音画编导', 'drama', 'drama', '控制 5-10 秒单一物理动作预算、标准运镜词法、首尾帧接力与对白口型/音效协同。', 'company', 'skv_motion_choreographer_100', 'active', 'system')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO agent_skill_versions (id, skill_id, semver, skill_markdown, input_schema_json, bound_tool_names, published_by)
@@ -975,9 +978,31 @@ FROM (VALUES
  ('skv_xiaohongshu_assistant_100','skill_xiaohongshu_assistant',
   E'---\nname: 小红书热点与图文灵感\nslug: xiaohongshu-assistant\ncategory: image\nstudio_domain: image\ndescription: 检索小红书爆款图文笔记并提取视觉构图与文案灵感。\ntools: [connector_list_available, connector_search_resources, connector_read_resource]\n---\n先调用 connector_list_available 检查 xiaohongshu 连接器状态。已就绪时调用 connector_search_resources(code="xiaohongshu", query=...) 搜索相关笔记，再用 connector_read_resource 读取正文与参考配图，帮助用户提炼可执行的高质量生图提示词或视觉分镜参考。'),
  ('skv_studio_autopilot_100','skill_studio_autopilot',
-  E'---\nname: 全站自动创作导演\nslug: studio-autopilot\ncategory: general\nstudio_domain: home\ndescription: 根据用户自然语言指令自动切换工作台、填写提示词与参数并发起创作，同时保持右侧对话窗口实时反馈。\ntools: [studio_navigate, studio_create_image, studio_canvas_generate, studio_create_drama, studio_editor_action, studio_audio_generate]\n---\n当用户要求切换页面或直接创作内容时，请优先调用对应的 studio_* 工具完成页面联动与自动填参执行，不要让用户手动去左侧页面重新输入。')
+  E'---\nname: 全站自动创作导演\nslug: studio-autopilot\ncategory: general\nstudio_domain: home\ndescription: 根据用户自然语言指令自动切换工作台、填写提示词与参数并发起创作，同时保持右侧对话窗口实时反馈。\ntools: [studio_navigate, studio_create_image, studio_canvas_generate, studio_create_drama, studio_editor_action, studio_audio_generate]\n---\n当用户要求切换页面或直接创作内容时，请优先调用对应的 studio_* 工具完成页面联动与自动填参执行，不要让用户手动去左侧页面重新输入。'),
+ ('skv_visual_composition_100','skill_visual_composition',
+  E'---\nname: 通用视觉构图师\nslug: visual-composition-architect\ncategory: image\nstudio_domain: image\ndescription: 跨模型通用的高采纳率视觉构图、光影焦段与单张精出规范。\ntools: [studio_create_image, studio_canvas_generate]\n---\n按「主体定格→空间站位→光学镜头→光影色温→材质画风」编译提示词；默认 count=1 单张精出。'),
+ ('skv_drama_continuity_100','skill_drama_continuity',
+  E'---\nname: 漫剧轴线与连载导演\nslug: drama-continuity-director\ncategory: drama\nstudio_domain: drama\ndescription: 保障漫剧跨镜头角色一致、180° 轴线正反打正确与跨集状态延续。\ntools: [read_story_bible, studio_create_drama, studio_drama_batch_generate]\n---\n先读故事圣经再续写；静动解耦拆镜；遵守 180° 对话轴线；继承跨集状态快照。'),
+ ('skv_motion_choreographer_100','skill_motion_choreographer',
+  E'---\nname: 电影运镜与音画编导\nslug: cinematic-motion-choreographer\ncategory: drama\nstudio_domain: drama\ndescription: 优化 5-10 秒视频物理运镜、首尾帧接力与对白口型/音效对齐。\ntools: [read_story_bible, studio_drama_batch_generate, studio_drama_push_editor]\n---\n5 秒单动作预算；I2V 减法提示词；优先 TTS 音频驱动口型；首尾帧接力避免跳戏。')
 ) AS v(id, skill_id, markdown)
 JOIN agent_skills s ON s.id=v.skill_id
 ON CONFLICT DO NOTHING;
+
+INSERT INTO ai_providers (id, provider_code, display_name, protocol, base_url, encrypted_credential, max_concurrency, timeout_ms, status, last_probe_status)
+VALUES ('prov_autodl_art', 'autodl_art', 'AutoDL.Art ComfyUI', 'autodl_comfyui', 'https://www.autodl.art', '', 5, 1800000, 'active', 'unknown')
+ON CONFLICT (provider_code) DO NOTHING;
+
+INSERT INTO ai_models (id, provider_id, model_code, display_name, brand_icon, status)
+SELECT 'mdl_autodl_minimax_h3_int8', p.id, 'minimax_h3_adl_int8', 'MiniMax H3 多图多音视频 (INT8)', 'autodl', 'active'
+FROM ai_providers p WHERE p.provider_code = 'autodl_art'
+ON CONFLICT (provider_id, model_code) DO NOTHING;
+
+INSERT INTO ai_model_capabilities (id, model_id, modality, capability_spec, enabled)
+SELECT 'cap_autodl_minimax_h3_int8_video', m.id, 'video_generation',
+  '{"modality":"video_generation","aspectRatios":["9:16","16:9"],"resolutions":["768p竖","768p横"],"durations":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],"maxReferenceImages":9,"supportsMultiSubjectRef":true,"supportsAudioDrivenVideo":true,"maxPromptChars":15000}'::jsonb, TRUE
+FROM ai_models m JOIN ai_providers p ON p.id = m.provider_id
+WHERE p.provider_code = 'autodl_art' AND m.model_code = 'minimax_h3_adl_int8'
+ON CONFLICT (model_id, modality) DO NOTHING;
 
 COMMIT;

@@ -307,8 +307,12 @@ export function ProvidersPage() {
                 {
                   title: t('协议'),
                   dataIndex: 'protocol',
-                  width: 120,
-                  render: (val: string) => <StudioTag>{val}</StudioTag>,
+                  width: 168,
+                  render: (val: string) => (
+                    <span style={{ whiteSpace: 'nowrap', display: 'inline-block' }}>
+                      <StudioTag>{val}</StudioTag>
+                    </span>
+                  ),
                 },
                 { title: t('基地址'), dataIndex: 'base_url', width: 200, ellipsis: true },
                 {

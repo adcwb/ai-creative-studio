@@ -538,6 +538,7 @@ const messages: Record<string, string> = {
   '查询最新生成状态': 'Check Latest Status',
   '最近生成记录': 'Recent Generation Runs',
   '绑定角色/场景资产': 'Pin Characters & Scenes',
+  '可多选绑定角色/场景/道具资产': 'Select multiple character, scene, or prop assets',
   '展开更多导演参数': 'More Director Controls',
   '收起更多导演参数': 'Hide Extra Controls',
   '剧本生成正在执行（最长 5 分钟），可切换页面后返回查询结果':

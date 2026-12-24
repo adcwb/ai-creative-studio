@@ -1640,6 +1640,7 @@ export function DramaStudioPage() {
                       maxTagCount="responsive"
                       popupMatchSelectWidth={false}
                       style={{ width: '100%' }}
+                      placeholder={t('可多选绑定角色/场景/道具资产')}
                       aria-label={t('绑定角色/场景资产')}
                       value={shotPinnedAssetIds}
                       options={assets.map((a) => ({
@@ -1733,11 +1734,14 @@ export function DramaStudioPage() {
                         style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {sh.pinned_assets_json.map((pin) => (
-                          <StudioTag key={pin.asset_id} tone="warning">
-                            {`${pin.asset_id} @ v${pin.pinned_version}`}
-                          </StudioTag>
-                        ))}
+                        {sh.pinned_assets_json.map((pin) => {
+                          const assetName = assets.find((a) => a.id === pin.asset_id)?.name ?? pin.asset_id
+                          return (
+                            <StudioTag key={pin.asset_id} tone="warning">
+                              {`${assetName} @ v${pin.pinned_version}`}
+                            </StudioTag>
+                          )
+                        })}
                         {sh.candidates_json.length > 0 && (
                           <StudioTag tone="success">{`${sh.candidates_json.length} ${t('组候选生成')}`}</StudioTag>
                         )}
