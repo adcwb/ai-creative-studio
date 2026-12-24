@@ -760,7 +760,23 @@ func TestResolveShotVoiceIDAndPushVoiceDuration(t *testing.T) {
 			},
 		},
 	}, assets)
-	if len(clips) != 1 || clips[0].DurationMS != 8500 || clips[0].AspectRatio != "9:16" {
-		t.Fatalf("expected DurationMS=8500 (8300+200) and 9:16, got %+v", clips)
+	if len(clips) != 1 || clips[0].DurationMS != 8420 || clips[0].AspectRatio != "9:16" {
+		t.Fatalf("expected DurationMS=8420 (8300+120) and 9:16, got %+v", clips)
+	}
+
+	short := drama.BuildPushClips([]drama.Shot{
+		{
+			ID:          "s_short_vo",
+			SequenceNo:  1,
+			Title:       "短台词",
+			TenElements: drama.TenElements{DurationSec: 5, Dialogue: "走吧", AspectRatio: "9:16"},
+			Candidates: []drama.ShotCandidate{
+				{ID: "cv", Kind: "video", Status: "succeeded", MediaURL: "/api/v1/media/outputs/w/v.mp4"},
+				{ID: "ca", Kind: "audio", Status: "succeeded", MediaURL: "/api/v1/media/outputs/w/a.mp3", DurationMS: 3000},
+			},
+		},
+	}, assets)
+	if len(short) != 1 || short[0].DurationMS != 3120 {
+		t.Fatalf("expected short voice to shrink slot to 3120, got %+v", short)
 	}
 }

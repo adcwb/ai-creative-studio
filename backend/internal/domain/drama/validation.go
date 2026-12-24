@@ -308,8 +308,8 @@ func BuildPushClips(shots []Shot, assets []BibleAsset) []PushTimelineClip {
 		if durMS <= 0 {
 			durMS = 4000
 		}
-		if voiceDurationMS > 0 && voiceDurationMS+200 > durMS {
-			durMS = voiceDurationMS + 200
+		if voiceDurationMS > 0 {
+			durMS = max(1500, voiceDurationMS+120)
 		}
 		ar := strings.TrimSpace(s.TenElements.AspectRatio)
 		if ar == "" {

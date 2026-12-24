@@ -336,7 +336,9 @@ export function EditorStudioPage() {
       const video = videoPreviewRef.current.get(clip.id)
       if (!video) continue
       const elapsed = playheadMs - clip.start_ms
-      const target = Math.max(0, (elapsed + clip.trim_in_ms) / 1000)
+      const rawTarget = Math.max(0, (elapsed + clip.trim_in_ms) / 1000)
+      const target = Number.isFinite(video.duration) && video.duration > 0.1
+        ? Math.min(rawTarget, video.duration - 0.05) : rawTarget
       audioEngineRef.current?.setLevel(video, keyed(clip, 'volume', elapsed, clip.volume ?? 1))
       video.playbackRate = playbackRate
       if (video.readyState >= 1 && Math.abs(video.currentTime - target) > (playing ? 0.08 : 0.025)) {

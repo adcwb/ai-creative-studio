@@ -220,9 +220,9 @@ func TestRenderNoBlackFlashWhenVideoShorterThanSlot(t *testing.T) {
 	}
 	dir := t.TempDir()
 	run := func(args ...string) []byte {
-		cmd := exec.Command("ffmpeg", append([]string{"-loglevel", "info"}, args...)...)
+		cmd := exec.Command("ffmpeg", append([]string{"-loglevel", "error"}, args...)...)
 		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
+		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("ffmpeg failed: %s %v", out, err)
 		}
@@ -246,12 +246,33 @@ func TestRenderNoBlackFlashWhenVideoShorterThanSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := string(run(plan.Args...))
-	if strings.Contains(log, "black_start:") {
-		t.Fatalf("unexpected black interval when holding last frame: %s", log)
+	cmd := exec.Command("ffmpeg", plan.Args...)
+	cmd.Dir = dir
+	renderLog, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("render failed: %s %v", renderLog, err)
+	}
+	if strings.Contains(string(renderLog), "black_start:") {
+		t.Fatalf("unexpected black interval when holding last frame: %s", renderLog)
 	}
 	held := run("-ss", "1.6", "-i", "noblack.mp4", "-vframes", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
 	if len(held) < 3 || held[0] < 180 || held[2] > 40 {
 		t.Fatalf("expected held red frame at 1.6s, got rgb=(%d,%d,%d)", held[0], held[1], held[2])
+	}
+}
+
+func TestSubtitleWrapKeepsCJKInsideFrame(t *testing.T) {
+	long := "发小们一沓一沓往外掏钱吃喝玩乐，你缩在墙角找插座，听着风扇呼呼转，默默指挥大模型重写Minecraft。"
+	p := editor.Project{Width: 1080, Height: 1920, SubtitleStyle: &editor.SubtitleStyle{FontSize: 42}, Tracks: []editor.TimelineTrack{
+		{Kind: editor.TrackSubtitle, Clips: []editor.TimelineClip{{Text: long, StartMS: 0, DurationMS: 5000}}},
+	}}
+	ass := subtitles(p)
+	if !strings.Contains(ass, `\N`) || !strings.Contains(ass, ",90,90,") {
+		t.Fatalf("expected wrapped subtitle with 90px side margins: %s", ass)
+	}
+	for _, line := range strings.Split(wrapSubtitleText(long, 21), "\n") {
+		if len([]rune(line)) > 21 {
+			t.Fatalf("line too long (%d): %s", len([]rune(line)), line)
+		}
 	}
 }

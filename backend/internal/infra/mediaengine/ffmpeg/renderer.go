@@ -114,24 +114,31 @@ func atempoChain(speed float64) string {
 	return strings.Join(parts, ",")
 }
 
-func subtitles(p editor.Project) string {
-	var lines strings.Builder
-	for _, tr := range p.Tracks {
-		if tr.Muted || tr.Kind != editor.TrackSubtitle {
-			continue
-		}
-		for _, c := range tr.Clips {
-			text := strings.TrimSpace(c.Text)
-			if text == "" {
-				continue
+// wrapSubtitleText inserts hard line breaks so long CJK lines stay inside the frame.
+func wrapSubtitleText(text string, maxRunes int) string {
+	if maxRunes < 4 {
+		return text
+	}
+	var out []string
+	for _, para := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		runes := []rune(strings.TrimSpace(para))
+		for len(runes) > maxRunes {
+			cut := maxRunes
+			for i := maxRunes; i > maxRunes/2; i-- {
+				if strings.ContainsRune("，。！？、；：,.!?;: ", runes[i-1]) {
+					cut = i
+					break
+				}
 			}
-			text = strings.NewReplacer("\r", "", "\n", `\N`, `\`, "＼", "{", "｛", "}", "｝").Replace(text)
-			fmt.Fprintf(&lines, "Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n", assTime(c.StartMS), assTime(c.StartMS+c.DurationMS), text)
+			out = append(out, strings.TrimSpace(string(runes[:cut])))
+			runes = []rune(strings.TrimSpace(string(runes[cut:])))
 		}
+		out = append(out, string(runes))
 	}
-	if lines.Len() == 0 {
-		return ""
-	}
+	return strings.Join(out, "\n")
+}
+
+func subtitles(p editor.Project) string {
 	fontName := "Noto Sans CJK SC"
 	fontSize := max(14, p.Height/20)
 	primary := "&H00FFFFFF"
@@ -154,6 +161,26 @@ func subtitles(p editor.Project) string {
 			marginV = st.MarginV
 		}
 	}
+	marginLR := max(10, p.Width/12)
+	maxRunes := max(4, (p.Width-2*marginLR)/fontSize)
+	var lines strings.Builder
+	for _, tr := range p.Tracks {
+		if tr.Muted || tr.Kind != editor.TrackSubtitle {
+			continue
+		}
+		for _, c := range tr.Clips {
+			text := strings.TrimSpace(c.Text)
+			if text == "" {
+				continue
+			}
+			text = wrapSubtitleText(text, maxRunes)
+			text = strings.NewReplacer("\r", "", "\n", `\N`, `\`, "＼", "{", "｛", "}", "｝").Replace(text)
+			fmt.Fprintf(&lines, "Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n", assTime(c.StartMS), assTime(c.StartMS+c.DurationMS), text)
+		}
+	}
+	if lines.Len() == 0 {
+		return ""
+	}
 	outline := max(1, fontSize/24)
 	return fmt.Sprintf(`[Script Info]
 ScriptType: v4.00+
@@ -162,11 +189,11 @@ PlayResY: %d
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Default,%s,%d,%s,%s,%s,&H00000000,0,0,0,0,100,100,0,0,1,%d,0,%d,10,10,%d,1
+Style: Default,%s,%d,%s,%s,%s,&H00000000,0,0,0,0,100,100,0,0,1,%d,0,%d,%d,%d,%d,1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
-%s`, p.Width, p.Height, fontName, fontSize, primary, primary, outlineColor, outline, alignment, marginV, lines.String())
+%s`, p.Width, p.Height, fontName, fontSize, primary, primary, outlineColor, outline, alignment, marginLR, marginLR, marginV, lines.String())
 }
 
 // MasteringOptions enables zero-cost local CPU post-processing filters on rendered MP4 outputs.
