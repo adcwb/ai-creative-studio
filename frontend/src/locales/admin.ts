@@ -19,6 +19,7 @@ const messages: Record<string, string> = {
   '删除部门': 'Delete Department',
   '上级部门': 'Parent Department',
   '待分配部门': 'Pending Assignment',
+  '所属厂商': 'Provider',
   '待归属自主注册员工': 'Pending Self-Registered Employees',
   '分配部门与角色': 'Assign Department & Roles',
   '员工仅通过注册页自主注册，后台不提供批量导入或代建账号': 'Employees register via self-registration only; bulk import and admin user creation are disabled.',

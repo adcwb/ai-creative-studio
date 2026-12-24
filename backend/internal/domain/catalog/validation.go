@@ -93,8 +93,8 @@ func ValidateProviderInput(code, displayName string, protocol Protocol, baseURL 
 	if maxConc < 1 || maxConc > 500 {
 		return ErrInvalidInput("max_concurrency", "最大并发数需在 1 至 500 之间")
 	}
-	if timeoutMS < 1000 || timeoutMS > 600000 {
-		return ErrInvalidInput("timeout_ms", "超时时间需在 1000 至 600000 毫秒之间")
+	if timeoutMS < 1000 || timeoutMS > 3600000 {
+		return ErrInvalidInput("timeout_ms", "超时时间需在 1000 至 3600000 毫秒之间")
 	}
 	return nil
 }

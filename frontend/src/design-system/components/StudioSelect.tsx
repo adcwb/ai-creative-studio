@@ -1,5 +1,5 @@
 import { Select } from 'antd'
-import { Children, isValidElement, type ReactNode } from 'react'
+import { Children, isValidElement, useState, type ReactNode } from 'react'
 import { Icon } from './Icon'
 
 export interface StudioOption {
@@ -41,6 +41,8 @@ export function StudioSelect({
   'aria-describedby'?: string
   'aria-invalid'?: boolean | 'true' | 'false'
 }) {
+  const [open, setOpen] = useState(false)
+
   const choices =
     options ??
     Children.toArray(children)
@@ -59,13 +61,20 @@ export function StudioSelect({
   return (
     <Select
       id={id}
+      open={open}
+      onOpenChange={setOpen}
       value={normalizedValue}
       data-selected-value={String(value ?? '')}
       options={choices}
       optionRender={(option) => <span data-select-value={option.value}>{option.label}</span>}
       virtual={false}
       suffix={<Icon name="chevron" />}
-      onChange={onChange}
+      onSelect={() => setOpen(false)}
+      onChange={(nextValue) => {
+        setOpen(false)
+        onChange(nextValue)
+      }}
+      onBlur={() => setOpen(false)}
       size={size}
       placeholder={placeholder}
       loading={loading}

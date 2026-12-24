@@ -21,6 +21,7 @@ import {
   upsertCapability,
   type ModelItem,
   type ModelModality,
+  type ProviderItem,
   type UpstreamModelItem,
 } from '../services/catalog'
 
@@ -102,6 +103,14 @@ export function ModelsPage() {
       setUpstreamError(null)
     }
   }, [createOpen, providerID, loadUpstreamModels])
+
+  const providerByID = useMemo(() => {
+    const map = new Map<string, ProviderItem>()
+    for (const p of data?.providers ?? []) {
+      map.set(p.id, p)
+    }
+    return map
+  }, [data?.providers])
 
   const existingCodesForProvider = useMemo(() => {
     const set = new Set<string>()
@@ -313,9 +322,37 @@ export function ModelsPage() {
             rowKey="id"
             size="small"
             pagination={false}
-            scroll={{ x: 900 }}
+            scroll={{ x: 1220 }}
             dataSource={data.models}
             columns={[
+              {
+                title: t('所属厂商'),
+                key: 'provider',
+                width: 170,
+                render: (_, r) => {
+                  const p = providerByID.get(r.provider_id)
+                  if (!p) return <span className="studio-muted">{r.provider_id}</span>
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span>{p.display_name}</span>
+                      <code className="studio-muted" style={{ fontSize: 11 }}>{p.provider_code}</code>
+                    </div>
+                  )
+                },
+              },
+              {
+                title: t('协议'),
+                key: 'protocol',
+                width: 168,
+                render: (_, r) => {
+                  const p = providerByID.get(r.provider_id)
+                  return (
+                    <span style={{ whiteSpace: 'nowrap', display: 'inline-block' }}>
+                      <StudioTag>{p?.protocol ?? '—'}</StudioTag>
+                    </span>
+                  )
+                },
+              },
               {
                 title: t('模型标识'),
                 dataIndex: 'model_code',

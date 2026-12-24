@@ -105,3 +105,15 @@ func TestSelectHealthyNode(t *testing.T) {
 		t.Fatal("expected unavailable error when no node supports engine")
 	}
 }
+
+func TestValidateProviderInput_TimeoutBounds(t *testing.T) {
+	if err := ValidateProviderInput("autodl_art", "AutoDL.Art ComfyUI", ProtocolAutoDLComfyUI, "https://www.autodl.art", 5, 1800000); err != nil {
+		t.Fatalf("expected 1800000ms timeout valid, got %v", err)
+	}
+	if err := ValidateProviderInput("autodl_art", "AutoDL.Art ComfyUI", ProtocolAutoDLComfyUI, "https://www.autodl.art", 5, 3600001); err == nil {
+		t.Fatal("expected 3600001ms timeout rejected")
+	}
+	if err := ValidateProviderInput("autodl_art", "AutoDL.Art ComfyUI", ProtocolAutoDLComfyUI, "https://www.autodl.art", 5, 999); err == nil {
+		t.Fatal("expected 999ms timeout rejected")
+	}
+}
